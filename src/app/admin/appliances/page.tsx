@@ -3,14 +3,17 @@ import type { Metadata } from 'next'
 import { requireAdminFeature } from '@/lib/auth/session'
 import { getAdminAppliances, getAdminUsers } from '@/lib/data/portal-data'
 import { AdminAppliancesPanel } from '@/features/admin/components/appliances-panel'
-import { PortalContentSkeleton } from '@/components/shared/page-skeleton'
+import {
+  AdminAppliancesFallback,
+  AdminCacheSeeder,
+} from '@/features/admin/components/admin-cached-fallbacks'
 
 export const metadata: Metadata = {
   title: 'Appliances Registry',
 }
 
 async function AdminAppliancesContent() {
-  await requireAdminFeature('appliances')
+  const profile = await requireAdminFeature('appliances')
 
   const [appliances, users] = await Promise.all([
     getAdminAppliances(),
@@ -28,6 +31,14 @@ async function AdminAppliancesContent() {
         </p>
       </div>
 
+      <AdminCacheSeeder
+        adminId={profile.user_id}
+        adminFirstName={profile.first_name}
+        adminPermissions={profile.admin_permissions}
+        appliances={appliances}
+        users={users}
+      />
+
       <AdminAppliancesPanel appliances={appliances} users={users} />
     </div>
   )
@@ -35,7 +46,7 @@ async function AdminAppliancesContent() {
 
 export default function AdminAppliancesPage() {
   return (
-    <Suspense fallback={<PortalContentSkeleton />}>
+    <Suspense fallback={<AdminAppliancesFallback />}>
       <AdminAppliancesContent />
     </Suspense>
   )

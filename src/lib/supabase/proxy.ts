@@ -39,9 +39,10 @@ export async function updateSession(request: NextRequest): Promise<NextResponse>
   }
 
   const pathname = request.nextUrl.pathname
-  const isCustomerOrTechRoute =
-    pathname.startsWith('/customer') || pathname.startsWith('/technician')
-  const isProtectedRoleRoute = isCustomerOrTechRoute || pathname.startsWith('/admin')
+  const isProtectedRoleRoute =
+    pathname.startsWith('/customer') ||
+    pathname.startsWith('/technician') ||
+    pathname.startsWith('/admin')
   const isOnboardingRoute = pathname.startsWith('/onboarding')
   const isAuthRoute = pathname === '/login' || pathname === '/signup'
 
@@ -93,9 +94,10 @@ export async function updateSession(request: NextRequest): Promise<NextResponse>
     return supabaseResponse
   }
 
-  // Customer and Technician layouts/pages enforce role, onboarding, and active status
-  // via the privately cached requireRole() helper, so skip the extra DB round-trip here.
-  if (isCustomerOrTechRoute) {
+  // Portal layouts/pages (/customer, /technician, /admin) enforce role, onboarding, active status,
+  // and admin permissions via the privately cached requireRole()/requireAdminFeature() helpers,
+  // so skip the extra DB round-trip here.
+  if (isProtectedRoleRoute) {
     return supabaseResponse
   }
 

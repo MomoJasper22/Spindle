@@ -10,7 +10,10 @@ import {
   getAdminUsers,
 } from '@/lib/data/portal-data'
 import { ExecutiveSummaryPanel } from '@/features/admin/components/executive-summary-panel'
-import { PortalContentSkeleton } from '@/components/shared/page-skeleton'
+import {
+  AdminCacheSeeder,
+  AdminDashboardFallback,
+} from '@/features/admin/components/admin-cached-fallbacks'
 
 export const metadata: Metadata = {
   title: 'Admin Overview',
@@ -39,6 +42,18 @@ async function AdminDashboardContent() {
         </p>
       </div>
 
+      <AdminCacheSeeder
+        adminId={profile.user_id}
+        adminFirstName={profile.first_name}
+        adminPermissions={profile.admin_permissions}
+        users={users}
+        techProfiles={techProfiles}
+        appliances={appliances}
+        repairs={repairs}
+        payments={payments}
+        activityLogs={activityLogs}
+      />
+
       <ExecutiveSummaryPanel
         users={users}
         techProfiles={techProfiles}
@@ -53,7 +68,7 @@ async function AdminDashboardContent() {
 
 export default function AdminDashboardPage() {
   return (
-    <Suspense fallback={<PortalContentSkeleton />}>
+    <Suspense fallback={<AdminDashboardFallback />}>
       <AdminDashboardContent />
     </Suspense>
   )

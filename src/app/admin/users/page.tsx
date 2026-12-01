@@ -3,7 +3,10 @@ import type { Metadata } from 'next'
 import { requireAdminFeature } from '@/lib/auth/session'
 import { getAdminUsers } from '@/lib/data/portal-data'
 import { UsersPanel } from '@/features/admin/components/users-panel'
-import { PortalContentSkeleton } from '@/components/shared/page-skeleton'
+import {
+  AdminCacheSeeder,
+  AdminUsersFallback,
+} from '@/features/admin/components/admin-cached-fallbacks'
 
 export const metadata: Metadata = {
   title: 'Users Directory',
@@ -24,6 +27,13 @@ async function AdminUsersContent() {
         </p>
       </div>
 
+      <AdminCacheSeeder
+        adminId={profile.user_id}
+        adminFirstName={profile.first_name}
+        adminPermissions={profile.admin_permissions}
+        users={users}
+      />
+
       <UsersPanel
         users={users}
         currentAdminId={profile.user_id}
@@ -35,7 +45,7 @@ async function AdminUsersContent() {
 
 export default function AdminUsersPage() {
   return (
-    <Suspense fallback={<PortalContentSkeleton />}>
+    <Suspense fallback={<AdminUsersFallback />}>
       <AdminUsersContent />
     </Suspense>
   )

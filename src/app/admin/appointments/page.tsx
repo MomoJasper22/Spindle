@@ -3,14 +3,17 @@ import type { Metadata } from 'next'
 import { requireAdminFeature } from '@/lib/auth/session'
 import { getAdminAppointments, getAdminUsers } from '@/lib/data/portal-data'
 import { AdminAppointmentsPanel } from '@/features/admin/components/appointments-panel'
-import { PortalContentSkeleton } from '@/components/shared/page-skeleton'
+import {
+  AdminAppointmentsFallback,
+  AdminCacheSeeder,
+} from '@/features/admin/components/admin-cached-fallbacks'
 
 export const metadata: Metadata = {
   title: 'Dispatch Schedule',
 }
 
 async function AdminAppointmentsContent() {
-  await requireAdminFeature('appointments')
+  const profile = await requireAdminFeature('appointments')
 
   const [appointments, users] = await Promise.all([
     getAdminAppointments(),
@@ -28,6 +31,14 @@ async function AdminAppointmentsContent() {
         </p>
       </div>
 
+      <AdminCacheSeeder
+        adminId={profile.user_id}
+        adminFirstName={profile.first_name}
+        adminPermissions={profile.admin_permissions}
+        appointments={appointments}
+        users={users}
+      />
+
       <AdminAppointmentsPanel appointments={appointments} users={users} />
     </div>
   )
@@ -35,7 +46,7 @@ async function AdminAppointmentsContent() {
 
 export default function AdminAppointmentsPage() {
   return (
-    <Suspense fallback={<PortalContentSkeleton />}>
+    <Suspense fallback={<AdminAppointmentsFallback />}>
       <AdminAppointmentsContent />
     </Suspense>
   )

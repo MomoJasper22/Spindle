@@ -43,28 +43,52 @@ export type AdminActionResult =
   | { success: true; message: string }
   | { success: false; error: string }
 
-function revalidateAdminPaths() {
-  updateTag('user-profile')
-  updateTag('admin-users')
-  updateTag('admin-tech-profiles')
-  updateTag('admin-repairs')
-  updateTag('admin-appointments')
-  updateTag('admin-payments')
-  updateTag('admin-appliances')
-  updateTag('admin-status-logs')
-  updateTag('admin-activity')
-  updateTag('technician-repairs')
-  updateTag('technician-appointments')
-  updateTag('technician-payments')
-  updateTag('technician-activity')
-  updateTag('customer-appliances')
-  updateTag('customer-repairs')
-  updateTag('customer-appointments')
-  updateTag('customer-payments')
-  updateTag('customer-activity')
-  revalidatePath('/admin', 'layout')
-  revalidatePath('/technician', 'layout')
-  revalidatePath('/customer', 'layout')
+function revalidateTags(tags: Iterable<string>, options?: { revalidateAdminLayout?: boolean }) {
+  for (const tag of new Set(tags)) {
+    updateTag(tag)
+  }
+  if (options?.revalidateAdminLayout) {
+    revalidatePath('/admin', 'layout')
+  }
+}
+
+function revalidateApplianceTags(customerId?: string | null) {
+  revalidateTags([
+    'admin-appliances',
+    'admin-activity',
+    customerId ? `customer-appliances:${customerId}` : 'customer-appliances',
+    customerId ? `customer-activity:${customerId}` : 'customer-activity',
+  ])
+}
+
+function revalidateTicketCrossPortalTags(options: {
+  customerId?: string | null
+  technicianIds?: Array<string | null | undefined>
+  includePayments?: boolean
+}) {
+  const tags = new Set<string>(['admin-repairs', 'admin-appointments', 'admin-activity'])
+  tags.add(options.customerId ? `customer-repairs:${options.customerId}` : 'customer-repairs')
+  tags.add(
+    options.customerId ? `customer-appointments:${options.customerId}` : 'customer-appointments'
+  )
+  tags.add(options.customerId ? `customer-activity:${options.customerId}` : 'customer-activity')
+
+  const techIds = options.technicianIds?.filter((id): id is string => Boolean(id)) ?? []
+  for (const techId of techIds) {
+    tags.add(`technician-repairs:${techId}`)
+    tags.add(`technician-appointments:${techId}`)
+    tags.add(`technician-activity:${techId}`)
+  }
+
+  if (options.includePayments) {
+    tags.add('admin-payments')
+    tags.add(options.customerId ? `customer-payments:${options.customerId}` : 'customer-payments')
+    for (const techId of techIds) {
+      tags.add(`technician-payments:${techId}`)
+    }
+  }
+
+  revalidateTags(tags)
 }
 
 function validateAdminPermissionsInput(
@@ -211,7 +235,11 @@ export async function adminCreateUserAction(
     description: `Admin created ${parsed.data.role} account for ${parsed.data.first_name} ${parsed.data.last_name} (${insertedUser.user_id}).`,
   })
 
-  revalidateAdminPaths()
+  revalidateTags([
+    'admin-users',
+    'admin-activity',
+    ...(parsed.data.role === 'technician' ? ['admin-tech-profiles'] : []),
+  ])
   return {
     success: true,
     message: `Created ${parsed.data.role} user ${insertedUser.user_id}.`,
@@ -250,7 +278,7 @@ export async function adminUpdateUserAction(
   }
 
   const supabase = await createClient()
-  const { error } = await supabase
+  const { data: updatedUser, error } = await supabase
     .from('users')
     .update({
       first_name: parsed.data.first_name,
@@ -268,6 +296,8 @@ export async function adminUpdateUserAction(
       is_active: parsed.data.is_active,
     })
     .eq('user_id', parsed.data.user_id)
+    .select('auth_user_id')
+    .maybeSingle()
 
   if (error) {
     return { success: false, error: error.message }
@@ -290,7 +320,15 @@ export async function adminUpdateUserAction(
     description: `Admin updated account ${parsed.data.user_id} (role: ${parsed.data.role}, active: ${parsed.data.is_active}).`,
   })
 
-  revalidateAdminPaths()
+  revalidateTags(
+    [
+      updatedUser?.auth_user_id ? `user-profile:${updatedUser.auth_user_id}` : 'user-profile',
+      'admin-users',
+      'admin-tech-profiles',
+      'admin-activity',
+    ],
+    { revalidateAdminLayout: isSelf }
+  )
   return { success: true, message: `Updated user ${parsed.data.user_id}.` }
 }
 
@@ -311,10 +349,12 @@ export async function adminToggleUserActiveAction(
   }
 
   const supabase = await createClient()
-  const { error } = await supabase
+  const { data: updatedUser, error } = await supabase
     .from('users')
     .update({ is_active: nextActive })
     .eq('user_id', userId)
+    .select('auth_user_id, user_type_id')
+    .maybeSingle()
 
   if (error) return { success: false, error: error.message }
 
@@ -326,7 +366,12 @@ export async function adminToggleUserActiveAction(
     description: `Admin ${nextActive ? 'activated' : 'deactivated'} user ${userId}.`,
   })
 
-  revalidateAdminPaths()
+  revalidateTags([
+    updatedUser?.auth_user_id ? `user-profile:${updatedUser.auth_user_id}` : 'user-profile',
+    'admin-users',
+    'admin-activity',
+    ...(updatedUser?.user_type_id === USER_TYPE_IDS.technician ? ['admin-tech-profiles'] : []),
+  ])
   return {
     success: true,
     message: `User ${userId} ${nextActive ? 'activated' : 'deactivated'}.`,
@@ -369,7 +414,12 @@ export async function adminDeleteUserAction(userId: string): Promise<AdminAction
     description: `Admin deleted user ${target.first_name} ${target.last_name} (${userId}).`,
   })
 
-  revalidateAdminPaths()
+  revalidateTags([
+    target.auth_user_id ? `user-profile:${target.auth_user_id}` : 'user-profile',
+    'admin-users',
+    'admin-tech-profiles',
+    'admin-activity',
+  ])
   return { success: true, message: `User ${userId} removed.` }
 }
 
@@ -390,10 +440,12 @@ export async function adminUpdateTechProfileAction(
     .eq('technician_id', parsed.data.technician_id)
     .maybeSingle()
 
-  const { error: userErr } = await supabase
+  const { data: updatedUser, error: userErr } = await supabase
     .from('users')
     .update({ branch_location: parsed.data.branch_location })
     .eq('user_id', parsed.data.technician_id)
+    .select('auth_user_id')
+    .maybeSingle()
 
   if (userErr) return { success: false, error: userErr.message }
 
@@ -428,7 +480,14 @@ export async function adminUpdateTechProfileAction(
     description: `Admin updated technician ${parsed.data.technician_id} (${parsed.data.branch_location}, ${parsed.data.availability_status}, max ${parsed.data.max_daily_jobs}/day).`,
   })
 
-  revalidateAdminPaths()
+  revalidateTags([
+    updatedUser?.auth_user_id ? `user-profile:${updatedUser.auth_user_id}` : 'user-profile',
+    'admin-users',
+    'admin-tech-profiles',
+    'admin-status-logs',
+    'admin-activity',
+    `technician-activity:${parsed.data.technician_id}`,
+  ])
   return { success: true, message: 'Technician profile updated.' }
 }
 
@@ -449,6 +508,12 @@ export async function adminAssignTechnicianAction(
   }
 
   const supabase = await createClient()
+  const { data: existingRepair } = await supabase
+    .from('repair')
+    .select('customer_id, technician_id')
+    .eq('ticket_id', parsed.data.ticket_id)
+    .maybeSingle()
+
   const { error } = await supabase.rpc('rpc_assign_technician_and_confirm_slot', {
     p_ticket_id: parsed.data.ticket_id,
     p_technician_id: parsed.data.technician_id,
@@ -460,7 +525,10 @@ export async function adminAssignTechnicianAction(
     return { success: false, error: error.message }
   }
 
-  revalidateAdminPaths()
+  revalidateTicketCrossPortalTags({
+    customerId: existingRepair?.customer_id,
+    technicianIds: [existingRepair?.technician_id, parsed.data.technician_id],
+  })
   return {
     success: true,
     message: `Assigned technician ${parsed.data.technician_id} to ${parsed.data.ticket_id} with slot lock verified.`,
@@ -518,7 +586,7 @@ export async function adminUpsertApplianceAction(
       description: `Admin updated appliance ${applianceId} (${parsed.data.registration_status}).`,
     })
 
-    revalidateAdminPaths()
+    revalidateApplianceTags(parsed.data.customer_id)
     return { success: true, message: `Appliance ${applianceId} updated.` }
   }
 
@@ -551,7 +619,7 @@ export async function adminUpsertApplianceAction(
     description: `Admin registered appliance ${created.appliance_id} for customer ${parsed.data.customer_id}.`,
   })
 
-  revalidateAdminPaths()
+  revalidateApplianceTags(parsed.data.customer_id)
   return { success: true, message: `Registered appliance ${created.appliance_id}.` }
 }
 
@@ -562,10 +630,12 @@ export async function adminSetApplianceStatusAction(
   const adminProfile = await requireAdminFeature('appliances')
   const supabase = await createClient()
 
-  const { error } = await supabase
+  const { data: updatedAppliance, error } = await supabase
     .from('customer_appliances')
     .update({ registration_status: status })
     .eq('appliance_id', applianceId)
+    .select('customer_id')
+    .maybeSingle()
 
   if (error) return { success: false, error: error.message }
 
@@ -577,7 +647,7 @@ export async function adminSetApplianceStatusAction(
     description: `Admin marked appliance registration ${applianceId} as ${status.replace('_', ' ')}.`,
   })
 
-  revalidateAdminPaths()
+  revalidateApplianceTags(updatedAppliance?.customer_id)
   return { success: true, message: `Appliance ${applianceId} marked ${status.replace('_', ' ')}.` }
 }
 
@@ -585,10 +655,12 @@ export async function adminDeleteApplianceAction(applianceId: string): Promise<A
   const adminProfile = await requireAdminFeature('appliances')
   const supabase = await createClient()
 
-  const { error } = await supabase
+  const { data: deletedAppliance, error } = await supabase
     .from('customer_appliances')
     .delete()
     .eq('appliance_id', applianceId)
+    .select('customer_id')
+    .maybeSingle()
 
   if (error) {
     return {
@@ -605,7 +677,7 @@ export async function adminDeleteApplianceAction(applianceId: string): Promise<A
     description: `Admin deleted appliance ${applianceId}.`,
   })
 
-  revalidateAdminPaths()
+  revalidateApplianceTags(deletedAppliance?.customer_id)
   return { success: true, message: `Appliance ${applianceId} deleted.` }
 }
 
@@ -634,7 +706,7 @@ export async function adminCreateRepairAction(
   if (error) return { success: false, error: error.message }
 
   const row = Array.isArray(data) ? data[0] : data
-  revalidateAdminPaths()
+  revalidateTicketCrossPortalTags({ customerId: parsed.data.customer_id })
   return {
     success: true,
     message: `Created walk-in ticket ${row?.ticket_id ?? ''} and appointment ${row?.appointment_id ?? ''}.`,
@@ -653,7 +725,7 @@ export async function adminUpdateRepairAction(
   const supabase = await createClient()
   const { data: existingRepair } = await supabase
     .from('v_repair_details')
-    .select('completed_at, verified_paid_php')
+    .select('customer_id, technician_id, completed_at, verified_paid_php')
     .eq('ticket_id', parsed.data.ticket_id)
     .maybeSingle()
 
@@ -705,7 +777,10 @@ export async function adminUpdateRepairAction(
     description: `Admin updated repair ${parsed.data.ticket_id} (status: ${resolvedStatus}, priority: ${parsed.data.priority}).`,
   })
 
-  revalidateAdminPaths()
+  revalidateTicketCrossPortalTags({
+    customerId: existingRepair?.customer_id,
+    technicianIds: [existingRepair?.technician_id],
+  })
   return {
     success: true,
     message: autoCompletedFromDeposit
@@ -727,7 +802,7 @@ export async function adminUpdateAppointmentAction(
 
   const { data: apt, error: fetchErr } = await supabase
     .from('appointments')
-    .select('appointment_id, ticket_id, technician_id, scheduled_date, time_slot')
+    .select('appointment_id, ticket_id, customer_id, technician_id, scheduled_date, time_slot')
     .eq('appointment_id', parsed.data.appointment_id)
     .single()
 
@@ -780,7 +855,10 @@ export async function adminUpdateAppointmentAction(
     description: `Admin updated appointment ${parsed.data.appointment_id} to ${parsed.data.appointment_status} (${parsed.data.scheduled_date} · ${parsed.data.time_slot}).`,
   })
 
-  revalidateAdminPaths()
+  revalidateTicketCrossPortalTags({
+    customerId: apt.customer_id,
+    technicianIds: [apt.technician_id],
+  })
   return { success: true, message: `Appointment ${parsed.data.appointment_id} updated.` }
 }
 
@@ -806,7 +884,17 @@ export async function adminVerifyPaymentAction(
   if (error) return { success: false, error: error.message }
 
   const row = Array.isArray(data) ? data[0] : data
-  revalidateAdminPaths()
+  const { data: repairInfo } = await supabase
+    .from('repair')
+    .select('customer_id, technician_id')
+    .eq('ticket_id', ticketId)
+    .maybeSingle()
+
+  revalidateTicketCrossPortalTags({
+    customerId: repairInfo?.customer_id,
+    technicianIds: [repairInfo?.technician_id],
+    includePayments: true,
+  })
   return {
     success: true,
     message:
@@ -839,7 +927,17 @@ export async function adminRecordPaymentAction(
 
   if (error) return { success: false, error: error.message }
 
-  revalidateAdminPaths()
+  const { data: repairInfo } = await supabase
+    .from('repair')
+    .select('customer_id, technician_id')
+    .eq('ticket_id', parsed.data.ticket_id)
+    .maybeSingle()
+
+  revalidateTicketCrossPortalTags({
+    customerId: repairInfo?.customer_id,
+    technicianIds: [repairInfo?.technician_id],
+    includePayments: true,
+  })
   return { success: true, message: `Recorded payment for ${parsed.data.ticket_id}.` }
 }
 
@@ -905,7 +1003,17 @@ export async function adminCancelPaymentAction(
     description: `Admin cancelled payment ${paymentId}.`,
   })
 
-  revalidateAdminPaths()
+  const { data: repairInfo } = await supabase
+    .from('repair')
+    .select('customer_id, technician_id')
+    .eq('ticket_id', existingPayment.ticket_id)
+    .maybeSingle()
+
+  revalidateTicketCrossPortalTags({
+    customerId: repairInfo?.customer_id,
+    technicianIds: [repairInfo?.technician_id],
+    includePayments: true,
+  })
   return { success: true, message: `Payment ${paymentId} cancelled.` }
 }
 
@@ -953,6 +1061,13 @@ export async function updateAdminProfileAction(
     description: `Administrator updated profile and primary managed branch (${parsed.data.branch_location}).`,
   })
 
-  revalidateAdminPaths()
+  revalidateTags(
+    [
+      profile.auth_user_id ? `user-profile:${profile.auth_user_id}` : 'user-profile',
+      'admin-users',
+      'admin-activity',
+    ],
+    { revalidateAdminLayout: true }
+  )
   return { success: true, message: 'Administrator profile saved.' }
 }

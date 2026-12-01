@@ -3,14 +3,17 @@ import type { Metadata } from 'next'
 import { requireAdminFeature } from '@/lib/auth/session'
 import { getAdminPayments, getAdminRepairs } from '@/lib/data/portal-data'
 import { AdminPaymentsPanel } from '@/features/admin/components/payments-panel'
-import { PortalContentSkeleton } from '@/components/shared/page-skeleton'
+import {
+  AdminCacheSeeder,
+  AdminPaymentsFallback,
+} from '@/features/admin/components/admin-cached-fallbacks'
 
 export const metadata: Metadata = {
   title: 'Payment Ledger',
 }
 
 async function AdminPaymentsContent() {
-  await requireAdminFeature('payments')
+  const profile = await requireAdminFeature('payments')
 
   const [payments, repairs] = await Promise.all([
     getAdminPayments(),
@@ -28,6 +31,14 @@ async function AdminPaymentsContent() {
         </p>
       </div>
 
+      <AdminCacheSeeder
+        adminId={profile.user_id}
+        adminFirstName={profile.first_name}
+        adminPermissions={profile.admin_permissions}
+        payments={payments}
+        repairs={repairs}
+      />
+
       <AdminPaymentsPanel payments={payments} repairs={repairs} />
     </div>
   )
@@ -35,7 +46,7 @@ async function AdminPaymentsContent() {
 
 export default function AdminPaymentsPage() {
   return (
-    <Suspense fallback={<PortalContentSkeleton />}>
+    <Suspense fallback={<AdminPaymentsFallback />}>
       <AdminPaymentsContent />
     </Suspense>
   )

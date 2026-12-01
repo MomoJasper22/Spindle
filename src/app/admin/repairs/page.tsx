@@ -3,7 +3,10 @@ import type { Metadata } from 'next'
 import { requireAdminFeature } from '@/lib/auth/session'
 import { getAdminAppliances, getAdminRepairs, getAdminUsers } from '@/lib/data/portal-data'
 import { AdminRepairsPanel } from '@/features/admin/components/repairs-panel'
-import { PortalContentSkeleton } from '@/components/shared/page-skeleton'
+import {
+  AdminCacheSeeder,
+  AdminRepairsFallback,
+} from '@/features/admin/components/admin-cached-fallbacks'
 import { REPAIR_STATUSES } from '@/lib/constants'
 
 export const metadata: Metadata = {
@@ -22,7 +25,7 @@ async function AdminRepairsContent({
 }: {
   searchParams: Promise<{ status?: string }>
 }) {
-  const [, params] = await Promise.all([requireAdminFeature('repairs'), searchParams])
+  const [profile, params] = await Promise.all([requireAdminFeature('repairs'), searchParams])
 
   const [repairs, users, appliances] = await Promise.all([
     getAdminRepairs(),
@@ -43,6 +46,15 @@ async function AdminRepairsContent({
         </p>
       </div>
 
+      <AdminCacheSeeder
+        adminId={profile.user_id}
+        adminFirstName={profile.first_name}
+        adminPermissions={profile.admin_permissions}
+        repairs={repairs}
+        users={users}
+        appliances={appliances}
+      />
+
       <AdminRepairsPanel
         key={initialStatusFilter}
         repairs={repairs}
@@ -60,7 +72,7 @@ export default function AdminRepairsPage({
   searchParams: Promise<{ status?: string }>
 }) {
   return (
-    <Suspense fallback={<PortalContentSkeleton />}>
+    <Suspense fallback={<AdminRepairsFallback />}>
       <AdminRepairsContent searchParams={searchParams} />
     </Suspense>
   )

@@ -84,7 +84,7 @@ const ROLE_LABELS: Partial<Record<UserRole, string>> = {
   admin: 'Operations Admin',
 }
 
-function TechNavPendingDot({ enabled }: { enabled: boolean }) {
+function PortalNavPendingDot({ enabled }: { enabled: boolean }) {
   const { pending } = useLinkStatus()
   if (!enabled || !pending) return null
   return (
@@ -109,25 +109,26 @@ export function PortalShell({
 }: PortalShellProps) {
   const pathname = usePathname()
   const [mobileOpen, setMobileOpen] = React.useState(false)
-  const [pendingHref, setPendingHref] = React.useState<string | null>(null)
-  const isTechnician = role === 'technician'
-  const linkPrefetch = isTechnician ? true : undefined
+  const [pendingNav, setPendingNav] = React.useState<{
+    href: string
+    fromPathname: string
+  } | null>(null)
+  const enableOptimisticNav = role === 'technician' || role === 'admin'
+  const linkPrefetch = enableOptimisticNav ? true : undefined
   const roleLabel = roleBadgeLabel ?? ROLE_LABELS[role]
 
-  React.useEffect(() => {
-    setPendingHref(null)
-  }, [pathname])
+  const activePendingHref = pendingNav?.fromPathname === pathname ? pendingNav.href : null
 
   function isLinkActive(href: string) {
-    if (isTechnician && pendingHref) {
-      return pendingHref === href
+    if (enableOptimisticNav && activePendingHref) {
+      return activePendingHref === href
     }
     return pathname === href || pathname.startsWith(`${href}/`)
   }
 
   function handleNavClick(href: string, onNavigate?: () => void) {
-    if (isTechnician && pathname !== href) {
-      setPendingHref(href)
+    if (enableOptimisticNav && pathname !== href) {
+      setPendingNav({ href, fromPathname: pathname })
     }
     onNavigate?.()
   }
@@ -169,7 +170,7 @@ export function PortalShell({
             >
               <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span className="truncate">{item.label}</span>
-              <TechNavPendingDot enabled={isTechnician} />
+              <PortalNavPendingDot enabled={enableOptimisticNav} />
             </Link>
           )
         })}

@@ -114,7 +114,7 @@ export function ExecutiveSummaryPanel({
           <span className="font-semibold text-foreground mr-2">Quick dispatch queues:</span>
           {pendingPayments > 0 && (
             <Button asChild size="sm" variant="outline">
-              <Link href="/admin/payments">
+              <Link href="/admin/payments" prefetch={true}>
                 <span>Verify Payments ({pendingPayments})</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
@@ -122,14 +122,14 @@ export function ExecutiveSummaryPanel({
           )}
           {pendingAppliances > 0 && (
             <Button asChild size="sm" variant="outline">
-              <Link href="/admin/appliances">
+              <Link href="/admin/appliances" prefetch={true}>
                 <span>Verify Appliances ({pendingAppliances})</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
             </Button>
           )}
           <Button asChild size="sm" variant="ghost">
-            <Link href="/admin/repairs">
+            <Link href="/admin/repairs" prefetch={true}>
               <span>Manage Repairs ({activeRepairs} active)</span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
@@ -154,6 +154,7 @@ export function ExecutiveSummaryPanel({
                 <Link
                   key={status}
                   href={`/admin/repairs?status=${status}`}
+                  prefetch={true}
                   aria-label={`View ${humanizeLabel(status)} repair tickets (${count})`}
                   className="group -mx-2 block space-y-1 rounded-lg px-2 py-1.5 transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >

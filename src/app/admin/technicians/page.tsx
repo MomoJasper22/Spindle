@@ -10,14 +10,17 @@ import {
   getAdminUsers,
 } from '@/lib/data/portal-data'
 import { TechniciansPanel } from '@/features/admin/components/technicians-panel'
-import { PortalContentSkeleton } from '@/components/shared/page-skeleton'
+import {
+  AdminCacheSeeder,
+  AdminTechniciansFallback,
+} from '@/features/admin/components/admin-cached-fallbacks'
 
 export const metadata: Metadata = {
   title: 'Technician Roster',
 }
 
 async function AdminTechniciansContent() {
-  await requireAdminFeature('technicians')
+  const profile = await requireAdminFeature('technicians')
 
   const [users, techProfiles, repairs, appointments, payments, statusLogs] = await Promise.all([
     getAdminUsers(),
@@ -39,6 +42,18 @@ async function AdminTechniciansContent() {
         </p>
       </div>
 
+      <AdminCacheSeeder
+        adminId={profile.user_id}
+        adminFirstName={profile.first_name}
+        adminPermissions={profile.admin_permissions}
+        users={users}
+        techProfiles={techProfiles}
+        repairs={repairs}
+        appointments={appointments}
+        payments={payments}
+        statusLogs={statusLogs}
+      />
+
       <TechniciansPanel
         users={users}
         techProfiles={techProfiles}
@@ -53,7 +68,7 @@ async function AdminTechniciansContent() {
 
 export default function AdminTechniciansPage() {
   return (
-    <Suspense fallback={<PortalContentSkeleton />}>
+    <Suspense fallback={<AdminTechniciansFallback />}>
       <AdminTechniciansContent />
     </Suspense>
   )
