@@ -1,9 +1,18 @@
 'use client'
 
 import * as React from 'react'
+import Link from 'next/link'
 import { useForm, Controller, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { CheckCircle2, ChevronDown, Clock, CreditCard, Loader2, Receipt } from 'lucide-react'
+import {
+  ArrowUpRight,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  CreditCard,
+  Loader2,
+  Receipt,
+} from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -24,10 +33,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { ApplianceIcon } from '@/components/shared/appliance-icons'
 import { EmptyState } from '@/components/shared/empty-state'
 import { FormBanner } from '@/components/shared/form-banner'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge } from '@/components/shared/status-badge'
+import { SERVICE_TYPES } from '@/lib/constants'
 import { formatManilaDate, formatPHP } from '@/lib/formatters'
 import { getTicketPaymentSummary } from '@/lib/payments'
 import { cn } from '@/lib/utils'
@@ -44,6 +55,12 @@ interface PaymentsPanelProps {
   initialNotice?: { type: 'error' | 'success'; message: string } | null
 }
 
+type PaymentFilter = 'all' | 'due' | 'settled'
+
+const SERVICE_LABEL_MAP = new Map<string, string>(
+  SERVICE_TYPES.map((s) => [s.value, s.label])
+)
+
 export function PaymentsPanel({
   customerId,
   repairs,
@@ -56,8 +73,82 @@ export function PaymentsPanel({
       seedCustomerCache({ customerId, repairs, payments })
     }
   }, [customerId, repairs, payments])
-  const billTickets = repairs.filter((r) => r.status !== 'cancelled')
-  const payableTickets = billTickets.filter((r) => getTicketPaymentSummary(r).canAcceptOnlinePayment)
+
+  const paymentsByTicket = React.useMemo(() => {
+    const map = new Map<string, PaymentDetailView[]>()
+    for (const payment of payments) {
+      const list = map.get(payment.ticket_id)
+      if (list) {
+        list.push(payment)
+      } else {
+        map.set(payment.ticket_id, [payment])
+      }
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => b.created_at.localeCompare(a.created_at))
+    }
+    return map
+  }, [payments])
+
+  const unifiedBills = React.useMemo(() => {
+    const visibleTickets = repairs.filter(
+      (r) => r.status !== 'cancelled' || (paymentsByTicket.get(r.ticket_id)?.length ?? 0) > 0
+    )
+
+    return visibleTickets
+      .map((ticket) => ({
+        ticket,
+        summary: getTicketPaymentSummary(ticket),
+        ticketPayments: paymentsByTicket.get(ticket.ticket_id) ?? [],
+      }))
+      .sort((a, b) => {
+        const rank = (item: typeof a) => {
+          if (item.summary.canAcceptOnlinePayment) return 0
+          if (item.ticket.status !== 'completed' && item.ticket.status !== 'cancelled') return 1
+          return 2
+        }
+        const diff = rank(a) - rank(b)
+        if (diff !== 0) return diff
+        return b.ticket.created_at.localeCompare(a.ticket.created_at)
+      })
+  }, [repairs, paymentsByTicket])
+
+  const payableTickets = React.useMemo(
+    () => unifiedBills.filter((b) => b.summary.canAcceptOnlinePayment).map((b) => b.ticket),
+    [unifiedBills]
+  )
+
+  const settledBillsCount = React.useMemo(
+    () => unifiedBills.filter((b) => b.summary.isSettled).length,
+    [unifiedBills]
+  )
+
+  const totalDuePhp = React.useMemo(
+    () =>
+      unifiedBills.reduce(
+        (sum, b) => sum + (b.summary.canAcceptOnlinePayment ? b.summary.payableRemaining : 0),
+        0
+      ),
+    [unifiedBills]
+  )
+
+  const verifiedPayments = React.useMemo(
+    () => payments.filter((p) => p.payment_status === 'verified'),
+    [payments]
+  )
+
+  const totalVerifiedPhp = React.useMemo(
+    () => verifiedPayments.reduce((sum, p) => sum + Number(p.amount_php), 0),
+    [verifiedPayments]
+  )
+
+  const totalPendingPhp = React.useMemo(
+    () =>
+      payments
+        .filter((p) => p.payment_status === 'pending_verification')
+        .reduce((sum, p) => sum + Number(p.amount_php), 0),
+    [payments]
+  )
 
   const preselected = defaultTicketId
     ? payableTickets.find((t) => t.ticket_id === defaultTicketId)
@@ -69,13 +160,20 @@ export function PaymentsPanel({
       ? getTicketPaymentSummary(payableTickets[0]).payableRemaining
       : 0
 
+  const [filter, setFilter] = React.useState<PaymentFilter>('all')
   const [dialogOpen, setDialogOpen] = React.useState(Boolean(preselected))
-  const [expandedId, setExpandedId] = React.useState<string | null>(null)
+  const [expandedReceiptId, setExpandedReceiptId] = React.useState<string | null>(null)
   const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
     initialNotice
   )
   const [isRedirecting, setIsRedirecting] = React.useState(false)
   const [isPending, startTransition] = React.useTransition()
+
+  const filteredBills = React.useMemo(() => {
+    if (filter === 'due') return unifiedBills.filter((b) => b.summary.canAcceptOnlinePayment)
+    if (filter === 'settled') return unifiedBills.filter((b) => b.summary.isSettled)
+    return unifiedBills
+  }, [filter, unifiedBills])
 
   const {
     register,
@@ -131,210 +229,350 @@ export function PaymentsPanel({
 
   return (
     <div className="space-y-6">
+      {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
             My Payments
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Track your booking deposits, check remaining balances, and pay safely with PayMongo.
+            See your balance due, pay online with PayMongo, and view receipts for each booking.
           </p>
         </div>
 
-        <Button
-          onClick={() => openPaymentDialog()}
-          disabled={payableTickets.length === 0}
-          className="w-full sm:w-auto"
-        >
-          <CreditCard className="h-4 w-4" aria-hidden="true" />
-          <span>Pay Remaining Balance</span>
-        </Button>
+        {payableTickets.length > 0 && (
+          <Button onClick={() => openPaymentDialog()} className="w-full sm:w-auto">
+            <CreditCard className="h-4 w-4" aria-hidden="true" />
+            <span>Pay Balance ({formatPHP(totalDuePhp)})</span>
+          </Button>
+        )}
       </div>
 
       {feedback && !dialogOpen && <FormBanner type={feedback.type} message={feedback.message} />}
 
-      {/* Bills Summary */}
-      <section aria-labelledby="bills-heading" className="space-y-3">
-        <h2 id="bills-heading" className="font-heading text-lg font-bold text-foreground">
-          Service Bills
-        </h2>
-
-        {billTickets.length === 0 ? (
-          <EmptyState
-            icon={Receipt}
-            title="No bills right now"
-            description="When you book a home visit, your booking payment and any remaining service balance will show up here."
-          />
-        ) : (
-          <ScrollableList
-            regionLabel="Service bills summary"
-            maxHeightClassName="max-h-[min(55dvh,30rem)]"
-            className="p-0.5 pr-1.5"
+      {/* Compact Overview Totals */}
+      {unifiedBills.length > 0 && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Card
+            className={cn(
+              totalDuePhp > 0 ? 'border-amber-200 bg-amber-50/40' : 'border-border'
+            )}
           >
-            <div className="grid gap-4 md:grid-cols-2">
-              {billTickets.map((ticket) => {
-              const summary = getTicketPaymentSummary(ticket)
+            <CardContent standalone className="flex items-center justify-between gap-3 py-4">
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">Balance Due</p>
+                <p className="mt-0.5 font-heading text-2xl font-bold tabular-nums text-foreground">
+                  {formatPHP(totalDuePhp)}
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {payableTickets.length > 0
+                    ? `${payableTickets.length} ${payableTickets.length === 1 ? 'booking' : 'bookings'} ready to pay`
+                    : 'All caught up'}
+                </p>
+              </div>
+              <div
+                className={cn(
+                  'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl',
+                  totalDuePhp > 0 ? 'bg-amber-100 text-amber-800' : 'bg-muted text-muted-foreground'
+                )}
+              >
+                <CreditCard className="h-5 w-5" aria-hidden="true" />
+              </div>
+            </CardContent>
+          </Card>
 
-              return (
-                <Card key={ticket.ticket_id}>
-                  <CardHeader className="pb-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <CardTitle className="text-base">
-                          {ticket.appliance_brand} {ticket.appliance_category}
-                        </CardTitle>
-                        <CardDescription>
-                          Model {ticket.appliance_model_number} &middot; {formatManilaDate(ticket.scheduled_date)}
-                        </CardDescription>
-                      </div>
-                      <StatusBadge status={ticket.status} audience="customer" />
-                    </div>
-                  </CardHeader>
-                  <CardContent className="space-y-3 text-sm">
-                    <div className="grid grid-cols-3 gap-2 rounded-lg border border-dashed border-border bg-muted/50 p-3">
-                      <div>
-                        <p className="text-xs text-muted-foreground">
-                          {summary.hasFinalBill ? 'Final bill' : 'Booking deposit'}
-                        </p>
-                        <p className="mt-0.5 font-semibold tabular-nums text-foreground">
-                          {summary.targetTotal > 0 ? formatPHP(summary.targetTotal) : 'Pending'}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">Paid</p>
-                        <p className="mt-0.5 font-semibold tabular-nums text-emerald-700">
-                          {formatPHP(summary.verifiedPaid)}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">Balance</p>
-                        <p className="mt-0.5 font-semibold tabular-nums text-foreground">
-                          {formatPHP(summary.payableRemaining)}
-                        </p>
-                      </div>
-                    </div>
+          <Card>
+            <CardContent standalone className="flex items-center justify-between gap-3 py-4">
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">Total Paid</p>
+                <p className="mt-0.5 font-heading text-2xl font-bold tabular-nums text-emerald-700">
+                  {formatPHP(totalVerifiedPhp)}
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {verifiedPayments.length} confirmed{' '}
+                  {verifiedPayments.length === 1 ? 'payment' : 'payments'}
+                  {totalPendingPhp > 0 ? ` · ${formatPHP(totalPendingPhp)} confirming` : ''}
+                </p>
+              </div>
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
 
-                    {summary.pendingPaid > 0 && (
-                      <p className="flex items-center gap-1.5 text-xs font-medium text-amber-800">
-                        <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>
-                          {formatPHP(summary.pendingPaid)} is currently being confirmed — no duplicate payment needed.
-                        </span>
-                      </p>
-                    )}
+      {/* Unified Booking Bills & Receipts */}
+      {unifiedBills.length === 0 ? (
+        <EmptyState
+          icon={Receipt}
+          title="No bills or payments yet"
+          description="When you book a home visit, your bill summary and payment receipts will appear together here."
+        />
+      ) : (
+        <section aria-labelledby="unified-payments-heading" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 id="unified-payments-heading" className="font-heading text-lg font-bold text-foreground">
+              Bills &amp; Receipts
+            </h2>
 
-                    {summary.canAcceptOnlinePayment ? (
-                      <Button
-                        type="button"
-                        variant={ticket.status === 'awaiting_payment' ? 'default' : 'outline'}
-                        size="sm"
-                        className="w-full"
-                        onClick={() => openPaymentDialog(ticket)}
-                      >
-                        <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Pay {formatPHP(summary.payableRemaining)} with PayMongo</span>
-                      </Button>
-                    ) : summary.isSettled ? (
-                      <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
-                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>Paid in full</span>
-                      </div>
-                    ) : summary.isCoveredByPending ? (
-                      <Badge variant="amber">Payment confirmation in progress</Badge>
-                    ) : !summary.hasFinalBill && summary.verifiedPaid > 0 ? (
-                      <p className="text-xs text-muted-foreground">
-                        Upfront booking fee paid. Final balance will be unlocked after your technician checks the appliance.
-                      </p>
-                    ) : null}
-                  </CardContent>
-                </Card>
-              )
-              })}
-            </div>
-          </ScrollableList>
-        )}
-      </section>
-
-      {/* Payment History Cards */}
-      <section aria-labelledby="history-heading" className="space-y-3">
-        <h2 id="history-heading" className="font-heading text-lg font-bold text-foreground">
-          Past Payments
-        </h2>
-
-        {payments.length === 0 ? (
-          <EmptyState
-            icon={CreditCard}
-            title="No payments sent yet"
-            description="Your confirmed PayMongo and on-site receipts will appear here."
-          />
-        ) : (
-          <ScrollableList
-            regionLabel="Past payments ledger"
-            maxHeightClassName="max-h-[min(55dvh,30rem)]"
-            className="border border-border bg-card"
-          >
-            <div className="divide-y divide-dashed divide-border">
-              {payments.map((pay) => {
-              const isExpanded = expandedId === pay.payment_id
-              return (
-                <div key={pay.payment_id} className="p-4 sm:p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-heading text-lg font-bold tabular-nums text-foreground">
-                          {formatPHP(pay.amount_php)}
-                        </span>
-                        <StatusBadge status={pay.payment_status} audience="customer" />
-                      </div>
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        {pay.appliance_brand} {pay.appliance_category} &middot; {pay.payment_method} &middot;{' '}
-                        {formatManilaDate(pay.payment_date)}
-                      </p>
-                    </div>
-
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      aria-expanded={isExpanded}
-                      onClick={() => setExpandedId(isExpanded ? null : pay.payment_id)}
-                      className="text-xs text-muted-foreground"
-                    >
-                      <span>{isExpanded ? 'Hide receipt details' : 'Receipt details'}</span>
-                      <ChevronDown
-                        className={cn('h-3.5 w-3.5 transition-transform', isExpanded && 'rotate-180')}
-                        aria-hidden="true"
-                      />
-                    </Button>
-                  </div>
-
-                  {isExpanded && (
-                    <dl className="mt-3 grid gap-2 rounded-lg bg-muted/60 p-3 text-xs sm:grid-cols-3">
-                      <div>
-                        <dt className="text-muted-foreground">Reference number</dt>
-                        <dd className="mt-0.5 font-mono font-medium text-foreground">
-                          {pay.reference_no || 'Cash payment'}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-muted-foreground">Receipt number</dt>
-                        <dd className="mt-0.5 font-mono font-medium text-foreground">{pay.payment_id}</dd>
-                      </div>
-                      <div>
-                        <dt className="text-muted-foreground">Note</dt>
-                        <dd className="mt-0.5 text-foreground">
-                          {pay.remarks || (pay.installment_no ? `Part payment #${pay.installment_no}` : 'None')}
-                        </dd>
-                      </div>
-                    </dl>
+            <div
+              role="tablist"
+              aria-label="Filter payments"
+              className="inline-flex rounded-lg border border-border bg-muted/60 p-1 text-xs font-semibold"
+            >
+              {(
+                [
+                  { id: 'all', label: `All (${unifiedBills.length})` },
+                  { id: 'due', label: `Needs Payment (${payableTickets.length})` },
+                  { id: 'settled', label: `Paid in Full (${settledBillsCount})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === tab.id}
+                  onClick={() => setFilter(tab.id)}
+                  className={cn(
+                    'rounded-md px-3 py-1.5 transition-colors',
+                    filter === tab.id
+                      ? 'bg-card text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
                   )}
-                </div>
-              )
-              })}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
-          </ScrollableList>
-        )}
-      </section>
+          </div>
+
+          {filteredBills.length === 0 ? (
+            <EmptyState
+              icon={Receipt}
+              title={filter === 'due' ? 'Nothing due right now' : 'No fully paid bookings yet'}
+              description={
+                filter === 'due'
+                  ? 'You do not have any pending balances to pay.'
+                  : 'Bookings marked paid in full will appear here.'
+              }
+            />
+          ) : (
+            <ScrollableList
+              regionLabel="Booking bills and payment receipts"
+              maxHeightClassName="max-h-[min(68dvh,42rem)]"
+              className="p-0.5 pr-1.5"
+            >
+              <div className="space-y-4">
+                {filteredBills.map(({ ticket, summary, ticketPayments }) => {
+                  const serviceLabel =
+                    SERVICE_LABEL_MAP.get(ticket.service_type) ?? ticket.service_type
+                  const isCancelled = ticket.status === 'cancelled'
+
+                  return (
+                    <Card
+                      key={ticket.ticket_id}
+                      className={cn(
+                        summary.canAcceptOnlinePayment && 'border-primary/40 shadow-xs'
+                      )}
+                    >
+                      <CardHeader className="pb-3">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border bg-primary-tint/40">
+                              <ApplianceIcon
+                                icon={ticket.appliance_icon}
+                                category={ticket.appliance_category}
+                                className="h-7 w-7"
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <CardTitle className="text-base">
+                                {ticket.appliance_brand} {ticket.appliance_category}
+                              </CardTitle>
+                              <CardDescription className="mt-0.5">
+                                {serviceLabel} &middot; {formatManilaDate(ticket.scheduled_date)}
+                              </CardDescription>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <StatusBadge status={ticket.status} audience="customer" />
+                            <Button
+                              asChild
+                              variant="ghost"
+                              size="sm"
+                              className="h-8 px-2 text-xs text-muted-foreground"
+                            >
+                              <Link href={`/customer/bookings/${ticket.ticket_id}`} prefetch={true}>
+                                <span>Booking</span>
+                                <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                              </Link>
+                            </Button>
+                          </div>
+                        </div>
+                      </CardHeader>
+
+                      <CardContent className="space-y-3 text-sm">
+                        {/* Clean 3-number Bill Strip */}
+                        <div className="grid grid-cols-3 gap-2 rounded-lg border border-border/70 bg-muted/40 px-3.5 py-2.5">
+                          <div>
+                            <p className="text-xs text-muted-foreground">
+                              {summary.hasFinalBill ? 'Total bill' : 'Booking fee'}
+                            </p>
+                            <p className="mt-0.5 font-semibold tabular-nums text-foreground">
+                              {summary.targetTotal > 0 ? formatPHP(summary.targetTotal) : 'Pending'}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-muted-foreground">Paid</p>
+                            <p className="mt-0.5 font-semibold tabular-nums text-emerald-700">
+                              {formatPHP(summary.verifiedPaid)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-muted-foreground">Balance</p>
+                            <p
+                              className={cn(
+                                'mt-0.5 font-semibold tabular-nums',
+                                summary.payableRemaining > 0 && !isCancelled
+                                  ? 'text-primary'
+                                  : 'text-foreground'
+                              )}
+                            >
+                              {isCancelled ? '—' : formatPHP(summary.payableRemaining)}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Status Guidance / Primary CTA */}
+                        {summary.pendingPaid > 0 && (
+                          <p className="flex items-center gap-1.5 text-xs font-medium text-amber-800">
+                            <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>
+                              {formatPHP(summary.pendingPaid)} is being confirmed — no extra payment needed.
+                            </span>
+                          </p>
+                        )}
+
+                        {summary.canAcceptOnlinePayment ? (
+                          <Button
+                            type="button"
+                            variant={ticket.status === 'awaiting_payment' ? 'default' : 'outline'}
+                            size="sm"
+                            className="w-full sm:w-auto"
+                            onClick={() => openPaymentDialog(ticket)}
+                          >
+                            <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Pay {formatPHP(summary.payableRemaining)} with PayMongo</span>
+                          </Button>
+                        ) : summary.isSettled ? (
+                          <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>Paid in full</span>
+                          </div>
+                        ) : summary.isCoveredByPending ? (
+                          <Badge variant="amber">Payment confirmation in progress</Badge>
+                        ) : !isCancelled && !summary.hasFinalBill && summary.verifiedPaid > 0 ? (
+                          <p className="text-xs text-muted-foreground">
+                            Booking fee paid. Final balance unlocks after your technician checks the unit.
+                          </p>
+                        ) : null}
+
+                        {/* Integrated Receipts for This Booking */}
+                        {ticketPayments.length > 0 && (
+                          <div className="border-t border-border/70 pt-3 space-y-2">
+                            <p className="text-xs font-semibold text-muted-foreground">
+                              Receipts ({ticketPayments.length})
+                            </p>
+
+                            <ul className="divide-y divide-dashed divide-border rounded-lg border border-border/70 bg-card">
+                              {ticketPayments.map((pay) => {
+                                const isExpanded = expandedReceiptId === pay.payment_id
+                                const hasExtraNote = Boolean(
+                                  pay.remarks || pay.installment_no || pay.reference_no
+                                )
+
+                                return (
+                                  <li key={pay.payment_id} className="px-3 py-2.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
+                                        <span className="font-semibold tabular-nums text-foreground">
+                                          {formatPHP(pay.amount_php)}
+                                        </span>
+                                        <StatusBadge
+                                          status={pay.payment_status}
+                                          audience="customer"
+                                        />
+                                        <span className="text-xs text-muted-foreground">
+                                          {pay.payment_method} &middot;{' '}
+                                          {formatManilaDate(pay.payment_date)}
+                                        </span>
+                                      </div>
+
+                                      <button
+                                        type="button"
+                                        aria-expanded={isExpanded}
+                                        onClick={() =>
+                                          setExpandedReceiptId(
+                                            isExpanded ? null : pay.payment_id
+                                          )
+                                        }
+                                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                                      >
+                                        <span>{isExpanded ? 'Hide' : 'Details'}</span>
+                                        <ChevronDown
+                                          className={cn(
+                                            'h-3.5 w-3.5 transition-transform',
+                                            isExpanded && 'rotate-180'
+                                          )}
+                                          aria-hidden="true"
+                                        />
+                                      </button>
+                                    </div>
+
+                                    {isExpanded && (
+                                      <dl className="mt-2.5 grid gap-2 rounded-md bg-muted/50 p-2.5 text-xs sm:grid-cols-3">
+                                        <div>
+                                          <dt className="text-muted-foreground">Reference #</dt>
+                                          <dd className="mt-0.5 font-mono font-medium text-foreground break-all">
+                                            {pay.reference_no || 'Cash payment'}
+                                          </dd>
+                                        </div>
+                                        <div>
+                                          <dt className="text-muted-foreground">Receipt ID</dt>
+                                          <dd className="mt-0.5 font-mono font-medium text-foreground">
+                                            {pay.payment_id}
+                                          </dd>
+                                        </div>
+                                        <div>
+                                          <dt className="text-muted-foreground">Note</dt>
+                                          <dd className="mt-0.5 text-foreground">
+                                            {hasExtraNote
+                                              ? pay.remarks ||
+                                                (pay.installment_no
+                                                  ? `Payment #${pay.installment_no}`
+                                                  : 'None')
+                                              : 'None'}
+                                          </dd>
+                                        </div>
+                                      </dl>
+                                    )}
+                                  </li>
+                                )
+                              })}
+                            </ul>
+                          </div>
+                        )}
+                      </CardContent>
+                    </Card>
+                  )
+                })}
+              </div>
+            </ScrollableList>
+          )}
+        </section>
+      )}
 
       {/* PayMongo Balance Checkout Modal */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
