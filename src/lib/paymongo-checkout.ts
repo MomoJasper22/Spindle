@@ -1,5 +1,5 @@
 import 'server-only'
-import { revalidatePath, updateTag } from 'next/cache'
+import { revalidatePath, revalidateTag, updateTag } from 'next/cache'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { retrievePayMongoCheckoutSession } from '@/lib/paymongo'
 
@@ -32,24 +32,38 @@ export type FinalizePayMongoOutcome =
       reason: string
     }
 
+function expireTag(tag: string) {
+  try {
+    updateTag(tag)
+  } catch {
+    // Route handlers (/api/paymongo/callback, /api/paymongo/webhook) cannot call updateTag;
+    // revalidateTag with { expire: 0 } purges the cache tag immediately without throwing.
+    revalidateTag(tag, { expire: 0 })
+  }
+}
+
 export function revalidatePaymentPortalTags(
   customerId?: string | null,
   technicianId?: string | null
 ) {
-  updateTag(customerId ? `customer-appliances:${customerId}` : 'customer-appliances')
-  updateTag(customerId ? `customer-repairs:${customerId}` : 'customer-repairs')
-  updateTag(customerId ? `customer-appointments:${customerId}` : 'customer-appointments')
-  updateTag(customerId ? `customer-payments:${customerId}` : 'customer-payments')
-  updateTag(customerId ? `customer-activity:${customerId}` : 'customer-activity')
-  updateTag(technicianId ? `technician-repairs:${technicianId}` : 'technician-repairs')
-  updateTag(technicianId ? `technician-appointments:${technicianId}` : 'technician-appointments')
-  updateTag(technicianId ? `technician-payments:${technicianId}` : 'technician-payments')
-  updateTag(technicianId ? `technician-activity:${technicianId}` : 'technician-activity')
-  updateTag('admin-repairs')
-  updateTag('admin-appointments')
-  updateTag('admin-payments')
-  updateTag('admin-activity')
-  revalidatePath('/admin', 'layout')
+  expireTag(customerId ? `customer-appliances:${customerId}` : 'customer-appliances')
+  expireTag(customerId ? `customer-repairs:${customerId}` : 'customer-repairs')
+  expireTag(customerId ? `customer-appointments:${customerId}` : 'customer-appointments')
+  expireTag(customerId ? `customer-payments:${customerId}` : 'customer-payments')
+  expireTag(customerId ? `customer-activity:${customerId}` : 'customer-activity')
+  expireTag(technicianId ? `technician-repairs:${technicianId}` : 'technician-repairs')
+  expireTag(technicianId ? `technician-appointments:${technicianId}` : 'technician-appointments')
+  expireTag(technicianId ? `technician-payments:${technicianId}` : 'technician-payments')
+  expireTag(technicianId ? `technician-activity:${technicianId}` : 'technician-activity')
+  expireTag('admin-repairs')
+  expireTag('admin-appointments')
+  expireTag('admin-payments')
+  expireTag('admin-activity')
+  try {
+    revalidatePath('/admin', 'layout')
+  } catch {
+    // ignore if called outside request context
+  }
 }
 
 export async function finalizePayMongoCheckoutSession(options: {
@@ -95,9 +109,16 @@ export async function finalizePayMongoCheckoutSession(options: {
     }
   }
 
-  const pmSession = await retrievePayMongoCheckoutSession(session.paymongo_checkout_id)
-  const isPaid =
+  let pmSession = await retrievePayMongoCheckoutSession(session.paymongo_checkout_id)
+  let isPaid =
     Boolean(pmSession.paidPayment) || pmSession.paymentIntentStatus === 'succeeded'
+
+  if (!isPaid) {
+    // Brief retry in case PayMongo's checkout redirect races ahead of payment settlement
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    pmSession = await retrievePayMongoCheckoutSession(session.paymongo_checkout_id)
+    isPaid = Boolean(pmSession.paidPayment) || pmSession.paymentIntentStatus === 'succeeded'
+  }
 
   if (!isPaid) {
     return {

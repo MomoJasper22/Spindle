@@ -82,7 +82,8 @@ export async function GET(request: NextRequest) {
     const fallbackUrl = new URL(fallbackPath, request.url)
     fallbackUrl.searchParams.set('payment_pending', '1')
     return NextResponse.redirect(fallbackUrl)
-  } catch {
+  } catch (err) {
+    console.error('[paymongo/callback] verification error:', err)
     const errUrl = new URL(
       profile.role === 'technician' ? '/technician/jobs' : '/customer/bookings',
       request.url
