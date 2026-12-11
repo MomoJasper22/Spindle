@@ -70,6 +70,7 @@ interface PortalShellProps {
   role: UserRole
   roleBadgeLabel?: string
   userName: string
+  mobileProfileName?: string
   userEmail: string
   avatarUrl?: string | null
   avatarPosition?: AvatarPosition | null
@@ -99,6 +100,7 @@ export function PortalShell({
   role,
   roleBadgeLabel,
   userName,
+  mobileProfileName,
   userEmail,
   avatarUrl,
   avatarPosition,
@@ -113,7 +115,8 @@ export function PortalShell({
     href: string
     fromPathname: string
   } | null>(null)
-  const enableOptimisticNav = role === 'technician' || role === 'admin'
+  const isTechnician = role === 'technician'
+  const enableOptimisticNav = isTechnician || role === 'admin'
   const linkPrefetch = enableOptimisticNav ? true : undefined
   const roleLabel = roleBadgeLabel ?? ROLE_LABELS[role]
 
@@ -250,31 +253,33 @@ export function PortalShell({
       {/* Mobile & Tablet Compact Header */}
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-card/95 px-4 backdrop-blur-xs lg:hidden">
         <div className="flex items-center gap-2.5">
-          <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-            <SheetTrigger asChild>
-              <Button variant="outline" size="icon" aria-label="Open navigation menu" className="h-9 w-9">
-                <Menu className="h-5 w-5" aria-hidden="true" />
-              </Button>
-            </SheetTrigger>
-            <SheetContent side="left" className="bg-sidebar text-sidebar-foreground border-slate-800 p-0 flex flex-col">
-              <SheetHeader className="px-5 py-5 border-b border-slate-800">
-                <SheetTitle className="text-left">
-                  <SpindleLogo variant="light" showTagline />
-                </SheetTitle>
-                <SheetDescription
-                  className={cn(
-                    !roleLabel
-                      ? 'sr-only'
-                      : 'text-left text-xs text-teal-300 font-semibold uppercase tracking-wider pt-1'
-                  )}
-                >
-                  {roleLabel ?? 'Account navigation'}
-                </SheetDescription>
-              </SheetHeader>
-              {renderNavLinks(() => setMobileOpen(false))}
-              {renderUserFooter(() => setMobileOpen(false))}
-            </SheetContent>
-          </Sheet>
+          {!isTechnician && (
+            <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+              <SheetTrigger asChild>
+                <Button variant="outline" size="icon" aria-label="Open navigation menu" className="h-9 w-9">
+                  <Menu className="h-5 w-5" aria-hidden="true" />
+                </Button>
+              </SheetTrigger>
+              <SheetContent side="left" className="bg-sidebar text-sidebar-foreground border-slate-800 p-0 flex flex-col">
+                <SheetHeader className="px-5 py-5 border-b border-slate-800">
+                  <SheetTitle className="text-left">
+                    <SpindleLogo variant="light" showTagline />
+                  </SheetTitle>
+                  <SheetDescription
+                    className={cn(
+                      !roleLabel
+                        ? 'sr-only'
+                        : 'text-left text-xs text-teal-300 font-semibold uppercase tracking-wider pt-1'
+                    )}
+                  >
+                    {roleLabel ?? 'Account navigation'}
+                  </SheetDescription>
+                </SheetHeader>
+                {renderNavLinks(() => setMobileOpen(false))}
+                {renderUserFooter(() => setMobileOpen(false))}
+              </SheetContent>
+            </Sheet>
+          )}
           <Link
             href={navItems[0]?.href ?? '/'}
             prefetch={linkPrefetch}
@@ -299,11 +304,17 @@ export function PortalShell({
             name={userName}
             size="sm"
           />
-          <span className="hidden sm:inline max-w-[140px] truncate">{userName}</span>
-          {roleLabel && (
-            <span className="rounded-full bg-primary-tint px-2 py-0.5 text-[10px] font-semibold uppercase text-primary">
-              {role}
-            </span>
+          {isTechnician ? (
+            <span className="max-w-[140px] truncate">{mobileProfileName || userName}</span>
+          ) : (
+            <>
+              <span className="hidden sm:inline max-w-[140px] truncate">{userName}</span>
+              {roleLabel && (
+                <span className="rounded-full bg-primary-tint px-2 py-0.5 text-[10px] font-semibold uppercase text-primary">
+                  {role}
+                </span>
+              )}
+            </>
           )}
         </Link>
       </header>

@@ -8,7 +8,6 @@ import {
   CreditCard,
   Home,
   Laptop,
-  User,
 } from 'lucide-react'
 import { SpindleLogo } from '@/components/shared/spindle-logo'
 import { UserAvatar } from '@/components/shared/user-avatar'
@@ -42,11 +41,13 @@ function NavLinkPendingDot() {
 }
 
 export function CustomerShell({
+  firstName,
   userName,
   avatarUrl,
   avatarPosition,
   children,
 }: CustomerShellProps) {
+  const mobileFirstName = firstName?.trim() || userName.split(' ')[0] || userName
   const pathname = usePathname()
   const [pendingNav, setPendingNav] = React.useState<{
     href: string
@@ -131,6 +132,7 @@ export function CustomerShell({
                 name={userName}
                 size="sm"
               />
+              <span className="sm:hidden max-w-[110px] truncate">{mobileFirstName}</span>
               <span className="hidden sm:inline max-w-[220px] truncate">{userName}</span>
               <NavLinkPendingDot />
             </Link>
@@ -150,7 +152,7 @@ export function CustomerShell({
         aria-label="Mobile navigation"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card/95 backdrop-blur-md pb-safe md:hidden"
       >
-        <div className="grid grid-cols-5">
+        <div className="grid grid-cols-4">
           {CUSTOMER_TABS.map((item) => {
             const Icon = item.icon
             const active = isActive(item.href)
@@ -177,26 +179,6 @@ export function CustomerShell({
               </Link>
             )
           })}
-
-          <Link
-            href="/customer/profile"
-            prefetch={true}
-            onClick={() => handleNavClick('/customer/profile')}
-            aria-current={profileActive ? 'page' : undefined}
-            className={cn(
-              'relative flex min-h-[54px] flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px] font-semibold transition-colors',
-              profileActive ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            {profileActive && (
-              <span
-                aria-hidden="true"
-                className="absolute top-0 h-0.5 w-8 rounded-full bg-primary"
-              />
-            )}
-            <User className="h-5 w-5 shrink-0" aria-hidden="true" />
-            <span className="truncate">Profile</span>
-          </Link>
         </div>
       </nav>
     </div>

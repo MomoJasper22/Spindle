@@ -1,6 +1,6 @@
 import { Suspense } from 'react'
 import { requireRole } from '@/lib/auth/session'
-import { formatFullName } from '@/lib/formatters'
+import { formatFullName, formatTechnicianGreetingName } from '@/lib/formatters'
 import { PortalShell, type PortalNavItem } from '@/components/shared/portal-shell'
 import { PageSkeleton } from '@/components/shared/page-skeleton'
 
@@ -16,6 +16,7 @@ async function TechnicianLayoutGuard({ children }: { children: React.ReactNode }
     <PortalShell
       role="technician"
       userName={formatFullName(profile)}
+      mobileProfileName={formatTechnicianGreetingName(profile)}
       userEmail={profile.email}
       avatarUrl={profile.avatar_url}
       avatarPosition={profile.avatar_position}
