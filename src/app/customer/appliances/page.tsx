@@ -6,7 +6,7 @@ import { AppliancesPanel } from '@/features/customer/components/appliances-panel
 import { CustomerAppliancesFallback } from '@/features/customer/components/customer-cached-fallbacks'
 
 export const metadata: Metadata = {
-  title: 'My Appliances',
+  title: 'Appliances',
 }
 
 async function CustomerAppliancesContent({

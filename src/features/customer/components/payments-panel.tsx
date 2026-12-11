@@ -228,9 +228,9 @@ export function PaymentsPanel({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 md:flex md:h-[calc(100dvh-8.75rem)] md:min-h-[34rem] md:flex-col md:gap-4 md:space-y-0 md:overflow-hidden">
       {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex shrink-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
             My Payments
@@ -241,30 +241,34 @@ export function PaymentsPanel({
         </div>
 
         {payableTickets.length > 0 && (
-          <Button onClick={() => openPaymentDialog()} className="w-full sm:w-auto">
+          <Button onClick={() => openPaymentDialog()} size="sm" className="w-full sm:w-auto">
             <CreditCard className="h-4 w-4" aria-hidden="true" />
             <span>Pay Balance ({formatPHP(totalDuePhp)})</span>
           </Button>
         )}
       </div>
 
-      {feedback && !dialogOpen && <FormBanner type={feedback.type} message={feedback.message} />}
+      {feedback && !dialogOpen && (
+        <div className="shrink-0">
+          <FormBanner type={feedback.type} message={feedback.message} />
+        </div>
+      )}
 
       {/* Compact Overview Totals */}
       {unifiedBills.length > 0 && (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid shrink-0 gap-3 sm:grid-cols-2">
           <Card
             className={cn(
               totalDuePhp > 0 ? 'border-amber-200 bg-amber-50/40' : 'border-border'
             )}
           >
-            <CardContent standalone className="flex items-center justify-between gap-3 py-4">
+            <CardContent standalone className="flex items-center justify-between gap-3 px-4 py-3">
               <div>
                 <p className="text-xs font-medium text-muted-foreground">Balance Due</p>
-                <p className="mt-0.5 font-heading text-2xl font-bold tabular-nums text-foreground">
+                <p className="mt-0.5 font-heading text-xl font-bold tabular-nums text-foreground">
                   {formatPHP(totalDuePhp)}
                 </p>
-                <p className="mt-0.5 text-xs text-muted-foreground">
+                <p className="text-[11px] text-muted-foreground">
                   {payableTickets.length > 0
                     ? `${payableTickets.length} ${payableTickets.length === 1 ? 'booking' : 'bookings'} ready to pay`
                     : 'All caught up'}
@@ -272,30 +276,30 @@ export function PaymentsPanel({
               </div>
               <div
                 className={cn(
-                  'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl',
+                  'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
                   totalDuePhp > 0 ? 'bg-amber-100 text-amber-800' : 'bg-muted text-muted-foreground'
                 )}
               >
-                <CreditCard className="h-5 w-5" aria-hidden="true" />
+                <CreditCard className="h-4 w-4" aria-hidden="true" />
               </div>
             </CardContent>
           </Card>
 
           <Card>
-            <CardContent standalone className="flex items-center justify-between gap-3 py-4">
+            <CardContent standalone className="flex items-center justify-between gap-3 px-4 py-3">
               <div>
                 <p className="text-xs font-medium text-muted-foreground">Total Paid</p>
-                <p className="mt-0.5 font-heading text-2xl font-bold tabular-nums text-emerald-700">
+                <p className="mt-0.5 font-heading text-xl font-bold tabular-nums text-emerald-700">
                   {formatPHP(totalVerifiedPhp)}
                 </p>
-                <p className="mt-0.5 text-xs text-muted-foreground">
+                <p className="text-[11px] text-muted-foreground">
                   {verifiedPayments.length} confirmed{' '}
                   {verifiedPayments.length === 1 ? 'payment' : 'payments'}
                   {totalPendingPhp > 0 ? ` · ${formatPHP(totalPendingPhp)} confirming` : ''}
                 </p>
               </div>
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-                <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
               </div>
             </CardContent>
           </Card>
@@ -310,9 +314,12 @@ export function PaymentsPanel({
           description="When you book a home visit, your bill summary and payment receipts will appear together here."
         />
       ) : (
-        <section aria-labelledby="unified-payments-heading" className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 id="unified-payments-heading" className="font-heading text-lg font-bold text-foreground">
+        <section
+          aria-labelledby="unified-payments-heading"
+          className="space-y-3 md:flex md:min-h-0 md:flex-1 md:flex-col md:gap-3 md:space-y-0"
+        >
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
+            <h2 id="unified-payments-heading" className="font-heading text-base font-bold text-foreground sm:text-lg">
               Bills &amp; Receipts
             </h2>
 
@@ -335,7 +342,7 @@ export function PaymentsPanel({
                   aria-selected={filter === tab.id}
                   onClick={() => setFilter(tab.id)}
                   className={cn(
-                    'rounded-md px-3 py-1.5 transition-colors',
+                    'rounded-md px-2.5 py-1 transition-colors',
                     filter === tab.id
                       ? 'bg-card text-foreground shadow-xs'
                       : 'text-muted-foreground hover:text-foreground'
@@ -360,10 +367,10 @@ export function PaymentsPanel({
           ) : (
             <ScrollableList
               regionLabel="Booking bills and payment receipts"
-              maxHeightClassName="max-h-[min(68dvh,42rem)]"
+              maxHeightClassName="max-h-[min(62dvh,34rem)] md:max-h-none md:flex-1 md:min-h-0"
               className="p-0.5 pr-1.5"
             >
-              <div className="space-y-4">
+              <div className="grid gap-3.5 lg:grid-cols-2">
                 {filteredBills.map(({ ticket, summary, ticketPayments }) => {
                   const serviceLabel =
                     SERVICE_LABEL_MAP.get(ticket.service_type) ?? ticket.service_type
@@ -373,51 +380,52 @@ export function PaymentsPanel({
                     <Card
                       key={ticket.ticket_id}
                       className={cn(
+                        'flex flex-col justify-between',
                         summary.canAcceptOnlinePayment && 'border-primary/40 shadow-xs'
                       )}
                     >
-                      <CardHeader className="pb-3">
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div className="flex items-start gap-3 min-w-0">
-                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border bg-primary-tint/40">
+                      <CardHeader className="p-4 pb-2.5">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-primary-tint/40">
                               <ApplianceIcon
                                 icon={ticket.appliance_icon}
                                 category={ticket.appliance_category}
-                                className="h-7 w-7"
+                                className="h-6 w-6"
                               />
                             </div>
                             <div className="min-w-0">
-                              <CardTitle className="text-base">
+                              <CardTitle className="text-sm font-bold leading-snug">
                                 {ticket.appliance_brand} {ticket.appliance_category}
                               </CardTitle>
-                              <CardDescription className="mt-0.5">
+                              <CardDescription className="mt-0.5 text-xs">
                                 {serviceLabel} &middot; {formatManilaDate(ticket.scheduled_date)}
                               </CardDescription>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1.5">
                             <StatusBadge status={ticket.status} audience="customer" />
                             <Button
                               asChild
                               variant="ghost"
                               size="sm"
-                              className="h-8 px-2 text-xs text-muted-foreground"
+                              className="h-7 px-2 text-xs text-muted-foreground"
                             >
                               <Link href={`/customer/bookings/${ticket.ticket_id}`} prefetch={true}>
                                 <span>Booking</span>
-                                <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                                <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
                               </Link>
                             </Button>
                           </div>
                         </div>
                       </CardHeader>
 
-                      <CardContent className="space-y-3 text-sm">
+                      <CardContent className="space-y-2.5 p-4 pt-0 text-xs sm:text-sm">
                         {/* Clean 3-number Bill Strip */}
-                        <div className="grid grid-cols-3 gap-2 rounded-lg border border-border/70 bg-muted/40 px-3.5 py-2.5">
+                        <div className="grid grid-cols-3 gap-2 rounded-lg border border-border/70 bg-muted/40 px-3 py-2 text-xs">
                           <div>
-                            <p className="text-xs text-muted-foreground">
+                            <p className="text-[11px] text-muted-foreground">
                               {summary.hasFinalBill ? 'Total bill' : 'Booking fee'}
                             </p>
                             <p className="mt-0.5 font-semibold tabular-nums text-foreground">
@@ -425,13 +433,13 @@ export function PaymentsPanel({
                             </p>
                           </div>
                           <div>
-                            <p className="text-xs text-muted-foreground">Paid</p>
+                            <p className="text-[11px] text-muted-foreground">Paid</p>
                             <p className="mt-0.5 font-semibold tabular-nums text-emerald-700">
                               {formatPHP(summary.verifiedPaid)}
                             </p>
                           </div>
                           <div>
-                            <p className="text-xs text-muted-foreground">Balance</p>
+                            <p className="text-[11px] text-muted-foreground">Balance</p>
                             <p
                               className={cn(
                                 'mt-0.5 font-semibold tabular-nums',
@@ -460,7 +468,7 @@ export function PaymentsPanel({
                             type="button"
                             variant={ticket.status === 'awaiting_payment' ? 'default' : 'outline'}
                             size="sm"
-                            className="w-full sm:w-auto"
+                            className="w-full"
                             onClick={() => openPaymentDialog(ticket)}
                           >
                             <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
@@ -475,14 +483,14 @@ export function PaymentsPanel({
                           <Badge variant="amber">Payment confirmation in progress</Badge>
                         ) : !isCancelled && !summary.hasFinalBill && summary.verifiedPaid > 0 ? (
                           <p className="text-xs text-muted-foreground">
-                            Booking fee paid. Final balance unlocks after your technician checks the unit.
+                            Booking fee paid. Final balance unlocks after technician inspection.
                           </p>
                         ) : null}
 
                         {/* Integrated Receipts for This Booking */}
                         {ticketPayments.length > 0 && (
-                          <div className="border-t border-border/70 pt-3 space-y-2">
-                            <p className="text-xs font-semibold text-muted-foreground">
+                          <div className="border-t border-border/70 pt-2.5 space-y-1.5">
+                            <p className="text-[11px] font-semibold text-muted-foreground">
                               Receipts ({ticketPayments.length})
                             </p>
 
@@ -494,17 +502,17 @@ export function PaymentsPanel({
                                 )
 
                                 return (
-                                  <li key={pay.payment_id} className="px-3 py-2.5">
+                                  <li key={pay.payment_id} className="px-2.5 py-2">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
-                                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
-                                        <span className="font-semibold tabular-nums text-foreground">
+                                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+                                        <span className="text-xs font-semibold tabular-nums text-foreground">
                                           {formatPHP(pay.amount_php)}
                                         </span>
                                         <StatusBadge
                                           status={pay.payment_status}
                                           audience="customer"
                                         />
-                                        <span className="text-xs text-muted-foreground">
+                                        <span className="text-[11px] text-muted-foreground">
                                           {pay.payment_method} &middot;{' '}
                                           {formatManilaDate(pay.payment_date)}
                                         </span>
@@ -518,12 +526,12 @@ export function PaymentsPanel({
                                             isExpanded ? null : pay.payment_id
                                           )
                                         }
-                                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                                        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
                                       >
                                         <span>{isExpanded ? 'Hide' : 'Details'}</span>
                                         <ChevronDown
                                           className={cn(
-                                            'h-3.5 w-3.5 transition-transform',
+                                            'h-3 w-3 transition-transform',
                                             isExpanded && 'rotate-180'
                                           )}
                                           aria-hidden="true"
@@ -532,7 +540,7 @@ export function PaymentsPanel({
                                     </div>
 
                                     {isExpanded && (
-                                      <dl className="mt-2.5 grid gap-2 rounded-md bg-muted/50 p-2.5 text-xs sm:grid-cols-3">
+                                      <dl className="mt-2 grid gap-2 rounded-md bg-muted/50 p-2 text-[11px] sm:grid-cols-3">
                                         <div>
                                           <dt className="text-muted-foreground">Reference #</dt>
                                           <dd className="mt-0.5 font-mono font-medium text-foreground break-all">

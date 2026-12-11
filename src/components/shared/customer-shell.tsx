@@ -25,7 +25,7 @@ interface CustomerShellProps {
 
 const CUSTOMER_TABS = [
   { label: 'Home', mobileLabel: 'Home', href: '/customer/home', icon: Home },
-  { label: 'My Appliances', mobileLabel: 'Appliances', href: '/customer/appliances', icon: Laptop },
+  { label: 'Appliances', mobileLabel: 'Appliances', href: '/customer/appliances', icon: Laptop },
   { label: 'Bookings', mobileLabel: 'Bookings', href: '/customer/bookings', icon: CalendarCheck },
   { label: 'Payments', mobileLabel: 'Payments', href: '/customer/payments', icon: CreditCard },
 ] as const
@@ -48,22 +48,23 @@ export function CustomerShell({
   children,
 }: CustomerShellProps) {
   const pathname = usePathname()
-  const [pendingHref, setPendingHref] = React.useState<string | null>(null)
+  const [pendingNav, setPendingNav] = React.useState<{
+    href: string
+    fromPathname: string
+  } | null>(null)
 
-  React.useEffect(() => {
-    setPendingHref(null)
-  }, [pathname])
+  const activePendingHref = pendingNav?.fromPathname === pathname ? pendingNav.href : null
 
   function isActive(href: string) {
-    if (pendingHref) {
-      return pendingHref === href
+    if (activePendingHref) {
+      return activePendingHref === href
     }
     return pathname === href || pathname.startsWith(`${href}/`)
   }
 
   function handleNavClick(href: string) {
     if (pathname !== href) {
-      setPendingHref(href)
+      setPendingNav({ href, fromPathname: pathname })
     }
   }
 

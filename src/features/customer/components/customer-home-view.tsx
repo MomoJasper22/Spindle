@@ -166,7 +166,7 @@ export function CustomerHomeView({
           className="group rounded-2xl border border-border bg-card p-5 shadow-2xs transition-colors hover:border-primary/50"
         >
           <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold text-muted-foreground">My Appliances</span>
+            <span className="text-sm font-semibold text-muted-foreground">Appliances</span>
             <Laptop className="h-5 w-5 text-primary" aria-hidden="true" />
           </div>
           <p className="mt-2 font-heading text-2xl font-bold text-foreground tabular-nums">

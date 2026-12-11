@@ -168,7 +168,7 @@ export function AppliancesPanel({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-            My Appliances
+            Appliances
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
             Save the appliances in your home or shop so booking a visit takes one tap.
@@ -219,7 +219,7 @@ export function AppliancesPanel({
           description="Try searching another brand, appliance type, or model."
         />
       ) : (
-        <ScrollableList regionLabel="My appliances list" className="p-0.5 pr-1.5">
+        <ScrollableList regionLabel="Appliances list" className="p-0.5 pr-1.5">
           <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
             {filtered.map((item) => (
             <Card
