@@ -3,11 +3,12 @@
 import * as React from 'react'
 import {
   ArrowDownUp,
+  CalendarRange,
   CheckCircle2,
   CreditCard,
-  Download,
   RotateCcw,
   TrendingUp,
+  X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -35,15 +36,13 @@ import {
   SERVICE_TYPES,
   type RevenueGranularity,
 } from '@/lib/constants'
-import { formatManilaDate, formatPHP, getManilaTodayISO, humanizeLabel } from '@/lib/formatters'
-import { cn } from '@/lib/utils'
+import { formatManilaDate, formatPHP, humanizeLabel } from '@/lib/formatters'
 import type { PaymentDetailView } from '@/types/database'
 
 interface AdminRevenuePanelProps {
   payments: PaymentDetailView[]
 }
 
-type DatePreset = 'all' | 'today' | '7d' | '30d' | 'year' | 'custom'
 type RevenueSortKey = 'period_desc' | 'period_asc' | 'revenue_desc' | 'revenue_asc'
 
 interface RevenueBucket {
@@ -76,12 +75,6 @@ const SERVICE_LABEL_MAP = new Map<string, string>(
 function parseISODateUTC(iso: string): Date {
   const [y, m, d] = iso.slice(0, 10).split('-').map(Number)
   return new Date(Date.UTC(y || 2026, (m || 1) - 1, d || 1))
-}
-
-function shiftISO(iso: string, deltaDays: number): string {
-  const dt = parseISODateUTC(iso)
-  dt.setUTCDate(dt.getUTCDate() + deltaDays)
-  return dt.toISOString().slice(0, 10)
 }
 
 function getPeriodBucket(
@@ -122,45 +115,21 @@ function isSettledRevenueStatus(status: PaymentDetailView['payment_status']): bo
 }
 
 export function AdminRevenuePanel({ payments }: AdminRevenuePanelProps) {
-  const todayISO = getManilaTodayISO()
-  const [preset, setPreset] = React.useState<DatePreset>('all')
   const [dateFrom, setDateFrom] = React.useState('')
   const [dateTo, setDateTo] = React.useState('')
   const [granularity, setGranularity] = React.useState<RevenueGranularity>('months')
   const [sortBy, setSortBy] = React.useState<RevenueSortKey>('period_desc')
-
-  function applyPreset(nextPreset: DatePreset) {
-    setPreset(nextPreset)
-    if (nextPreset === 'all') {
-      setDateFrom('')
-      setDateTo('')
-    } else if (nextPreset === 'today') {
-      setDateFrom(todayISO)
-      setDateTo(todayISO)
-      setGranularity('days')
-    } else if (nextPreset === '7d') {
-      setDateFrom(shiftISO(todayISO, -6))
-      setDateTo(todayISO)
-      setGranularity('days')
-    } else if (nextPreset === '30d') {
-      setDateFrom(shiftISO(todayISO, -29))
-      setDateTo(todayISO)
-      setGranularity('weeks')
-    } else if (nextPreset === 'year') {
-      setDateFrom(`${todayISO.slice(0, 4)}-01-01`)
-      setDateTo(todayISO)
-      setGranularity('months')
-    }
-  }
+  const hasDateRange = Boolean(dateFrom || dateTo)
 
   const scopedPayments = React.useMemo(() => {
+    if (!hasDateRange) return []
     return payments.filter((p) => {
       const pDate = p.payment_date.slice(0, 10)
       if (dateFrom && pDate < dateFrom) return false
       if (dateTo && pDate > dateTo) return false
       return true
     })
-  }, [payments, dateFrom, dateTo])
+  }, [payments, dateFrom, dateTo, hasDateRange])
 
   const settledPayments = React.useMemo(
     () => scopedPayments.filter((p) => isSettledRevenueStatus(p.payment_status)),
@@ -251,35 +220,6 @@ export function AdminRevenuePanel({ payments }: AdminRevenuePanelProps) {
     return Array.from(map.values()).sort((a, b) => b.net - a.net)
   }, [settledPayments])
 
-  function handleExportRevenueCsv() {
-    const header = [
-      'Period',
-      'Settled Count',
-      'Gross Collected (PHP)',
-      'Refunded (PHP)',
-      'Net Revenue (PHP)',
-      'Pending Verification (PHP)',
-    ]
-    const rows = buckets.map((b) => [
-      b.label,
-      String(b.verifiedCount),
-      b.grossTotal.toFixed(2),
-      b.refundedTotal.toFixed(2),
-      b.netTotal.toFixed(2),
-      b.pendingTotal.toFixed(2),
-    ])
-    const csv = [header, ...rows]
-      .map((line) => line.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
-      .join('\n')
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `spindle-revenue-${granularity}-${todayISO}.csv`
-    link.click()
-    URL.revokeObjectURL(url)
-  }
-
   return (
     <div className="space-y-6">
       {/* Unified Date Range & Period Breakdown Toolbar */}
@@ -291,50 +231,28 @@ export function AdminRevenuePanel({ payments }: AdminRevenuePanelProps) {
               <span>Date Range &amp; Period Breakdown</span>
             </CardTitle>
             <CardDescription>
-              Select a preset or custom date range to analyze collected revenue, refunds, and pending verifications.
+              Choose a start date, end date, or both to analyze collected revenue, refunds, and pending verifications.
             </CardDescription>
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={buckets.length === 0}
-            onClick={handleExportRevenueCsv}
-          >
-            <Download className="h-4 w-4" aria-hidden="true" />
-            <span>Export Revenue CSV</span>
-          </Button>
+          {hasDateRange && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setDateFrom('')
+                setDateTo('')
+              }}
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+              <span>Clear Dates</span>
+            </Button>
+          )}
         </CardHeader>
 
         <CardContent className="space-y-5">
           {/* Unified Date Range Controls */}
-          <div className="space-y-3 rounded-xl border border-border bg-muted/25 p-3.5 sm:p-4">
-            <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 spindle-scroll">
-              {(
-                [
-                  { key: 'all', label: 'All Time' },
-                  { key: 'today', label: 'Today' },
-                  { key: '7d', label: 'Last 7 Days' },
-                  { key: '30d', label: 'Last 30 Days' },
-                  { key: 'year', label: 'This Year' },
-                ] as const
-              ).map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => applyPreset(item.key)}
-                  className={cn(
-                    'shrink-0 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold transition-colors',
-                    preset === item.key
-                      ? 'border-primary bg-primary text-white shadow-xs'
-                      : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
-                  )}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-
+          <div className="rounded-xl border border-border bg-muted/25 p-3.5 sm:p-4">
             <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
               <div className="space-y-1">
                 <Label htmlFor="rev-from" className="text-xs leading-5">
@@ -344,10 +262,7 @@ export function AdminRevenuePanel({ payments }: AdminRevenuePanelProps) {
                   id="rev-from"
                   type="date"
                   value={dateFrom}
-                  onChange={(e) => {
-                    setPreset('custom')
-                    setDateFrom(e.target.value)
-                  }}
+                  onChange={(e) => setDateFrom(e.target.value)}
                 />
               </div>
 
@@ -359,10 +274,7 @@ export function AdminRevenuePanel({ payments }: AdminRevenuePanelProps) {
                   id="rev-to"
                   type="date"
                   value={dateTo}
-                  onChange={(e) => {
-                    setPreset('custom')
-                    setDateTo(e.target.value)
-                  }}
+                  onChange={(e) => setDateTo(e.target.value)}
                 />
               </div>
 
@@ -413,184 +325,196 @@ export function AdminRevenuePanel({ payments }: AdminRevenuePanelProps) {
             </div>
           </div>
 
-          {/* Revenue KPIs */}
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Card>
-              <CardContent standalone className="p-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-muted-foreground">Net Revenue</span>
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-                </div>
-                <p className="mt-1.5 font-heading text-lg sm:text-2xl font-bold tabular-nums text-emerald-700">
-                  {formatPHP(netRevenue)}
-                </p>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  Gross collected minus processed refunds
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardContent standalone className="p-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-muted-foreground">Gross Collected</span>
-                  <CreditCard className="h-4 w-4 text-primary" aria-hidden="true" />
-                </div>
-                <p className="mt-1.5 font-heading text-lg sm:text-2xl font-bold tabular-nums text-foreground">
-                  {formatPHP(grossRevenue)}
-                </p>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  {settledPayments.length} settled transactions
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardContent standalone className="p-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-muted-foreground">Total Refunded</span>
-                  <RotateCcw className="h-4 w-4 text-sky-600" aria-hidden="true" />
-                </div>
-                <p className="mt-1.5 font-heading text-lg sm:text-2xl font-bold tabular-nums text-sky-700">
-                  {formatPHP(totalRefunded)}
-                </p>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  {refundedPayments.length} refunded (non-refundable fee retained)
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardContent standalone className="p-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    Pending Verification
-                  </span>
-                  <TrendingUp className="h-4 w-4 text-amber-600" aria-hidden="true" />
-                </div>
-                <p className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-amber-700">
-                  {formatPHP(pendingRevenue)}
-                </p>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  {pendingPayments.length} pending entries
-                </p>
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Period Breakdown Table */}
-          {buckets.length === 0 ? (
+          {!hasDateRange ? (
             <EmptyState
-              icon={TrendingUp}
-              title="No revenue records in this date range"
-              description="Adjust your From / To date range to view revenue periods."
+              icon={CalendarRange}
+              title="Select a date range"
+              description="Choose a start date, end date, or both above to view revenue KPIs and period breakdowns."
             />
           ) : (
-            <ScrollableList regionLabel="Revenue breakdown by period" maxHeightClassName="max-h-96" className="pr-1">
-              <Table regionLabel="Revenue summary by selected date grouping">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Period</TableHead>
-                    <TableHead>Settled</TableHead>
-                    <TableHead>Gross (PHP)</TableHead>
-                    <TableHead>Refunded (PHP)</TableHead>
-                    <TableHead>Pending (PHP)</TableHead>
-                    <TableHead className="text-right">Net Revenue (PHP)</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {buckets.map((bucket) => (
-                    <TableRow key={bucket.key}>
-                      <TableCell className="font-medium text-foreground">{bucket.label}</TableCell>
-                      <TableCell className="text-xs text-muted-foreground tabular-nums">
-                        {bucket.verifiedCount}
-                        {bucket.refundCount > 0 ? ` (${bucket.refundCount} refunded)` : ''}
-                      </TableCell>
-                      <TableCell className="tabular-nums text-foreground">
-                        {formatPHP(bucket.grossTotal)}
-                      </TableCell>
-                      <TableCell className="tabular-nums text-sky-700">
-                        {bucket.refundedTotal > 0 ? `- ${formatPHP(bucket.refundedTotal)}` : '—'}
-                      </TableCell>
-                      <TableCell className="tabular-nums text-amber-700">
-                        {bucket.pendingTotal > 0 ? formatPHP(bucket.pendingTotal) : '—'}
-                      </TableCell>
-                      <TableCell className="text-right font-semibold tabular-nums text-emerald-700">
-                        {formatPHP(bucket.netTotal)}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </ScrollableList>
+            <>
+              {/* Revenue KPIs */}
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <Card>
+                  <CardContent standalone className="p-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-muted-foreground">Net Revenue</span>
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                    </div>
+                    <p className="mt-1.5 font-heading text-lg sm:text-2xl font-bold tabular-nums text-emerald-700">
+                      {formatPHP(netRevenue)}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      Gross collected minus processed refunds
+                    </p>
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardContent standalone className="p-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-muted-foreground">Gross Collected</span>
+                      <CreditCard className="h-4 w-4 text-primary" aria-hidden="true" />
+                    </div>
+                    <p className="mt-1.5 font-heading text-lg sm:text-2xl font-bold tabular-nums text-foreground">
+                      {formatPHP(grossRevenue)}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      {settledPayments.length} settled transactions
+                    </p>
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardContent standalone className="p-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-muted-foreground">Total Refunded</span>
+                      <RotateCcw className="h-4 w-4 text-sky-600" aria-hidden="true" />
+                    </div>
+                    <p className="mt-1.5 font-heading text-lg sm:text-2xl font-bold tabular-nums text-sky-700">
+                      {formatPHP(totalRefunded)}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      {refundedPayments.length} refunded (non-refundable fee retained)
+                    </p>
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardContent standalone className="p-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        Pending Verification
+                      </span>
+                      <TrendingUp className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                    </div>
+                    <p className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-amber-700">
+                      {formatPHP(pendingRevenue)}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      {pendingPayments.length} pending entries
+                    </p>
+                  </CardContent>
+                </Card>
+              </div>
+
+              {/* Period Breakdown Table */}
+              {buckets.length === 0 ? (
+                <EmptyState
+                  icon={TrendingUp}
+                  title="No revenue records in this date range"
+                  description="Adjust your From / To date range to view revenue periods."
+                />
+              ) : (
+                <ScrollableList regionLabel="Revenue breakdown by period" maxHeightClassName="max-h-96" className="pr-1">
+                  <Table regionLabel="Revenue summary by selected date grouping">
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Period</TableHead>
+                        <TableHead>Settled</TableHead>
+                        <TableHead>Gross (PHP)</TableHead>
+                        <TableHead>Refunded (PHP)</TableHead>
+                        <TableHead>Pending (PHP)</TableHead>
+                        <TableHead className="text-right">Net Revenue (PHP)</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {buckets.map((bucket) => (
+                        <TableRow key={bucket.key}>
+                          <TableCell className="font-medium text-foreground">{bucket.label}</TableCell>
+                          <TableCell className="text-xs text-muted-foreground tabular-nums">
+                            {bucket.verifiedCount}
+                            {bucket.refundCount > 0 ? ` (${bucket.refundCount} refunded)` : ''}
+                          </TableCell>
+                          <TableCell className="tabular-nums text-foreground">
+                            {formatPHP(bucket.grossTotal)}
+                          </TableCell>
+                          <TableCell className="tabular-nums text-sky-700">
+                            {bucket.refundedTotal > 0 ? `- ${formatPHP(bucket.refundedTotal)}` : '—'}
+                          </TableCell>
+                          <TableCell className="tabular-nums text-amber-700">
+                            {bucket.pendingTotal > 0 ? formatPHP(bucket.pendingTotal) : '—'}
+                          </TableCell>
+                          <TableCell className="text-right font-semibold tabular-nums text-emerald-700">
+                            {formatPHP(bucket.netTotal)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </ScrollableList>
+              )}
+            </>
           )}
         </CardContent>
       </Card>
 
       {/* Channel & Service Breakdown */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Net Revenue by Payment Channel</CardTitle>
-            <CardDescription>Distribution across GCash, Maya, QR Ph, Cards, Bank &amp; Cash.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {methodBreakdown.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No settled payments in selected range.</p>
-            ) : (
-              methodBreakdown.map((item) => {
-                const pct = netRevenue > 0 ? Math.round((item.net / netRevenue) * 100) : 0
-                return (
-                  <div key={item.method} className="space-y-1 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium text-foreground">
-                        {item.method} ({item.count})
-                      </span>
-                      <span className="font-semibold tabular-nums text-foreground">
-                        {formatPHP(item.net)} ({pct}%)
-                      </span>
+      {hasDateRange && (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Net Revenue by Payment Channel</CardTitle>
+              <CardDescription>Distribution across GCash, Maya, QR Ph, Cards, Bank &amp; Cash.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {methodBreakdown.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No settled payments in selected range.</p>
+              ) : (
+                methodBreakdown.map((item) => {
+                  const pct = netRevenue > 0 ? Math.round((item.net / netRevenue) * 100) : 0
+                  return (
+                    <div key={item.method} className="space-y-1 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium text-foreground">
+                          {item.method} ({item.count})
+                        </span>
+                        <span className="font-semibold tabular-nums text-foreground">
+                          {formatPHP(item.net)} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                        <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
+                      </div>
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                      <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
-                    </div>
-                  </div>
-                )
-              })
-            )}
-          </CardContent>
-        </Card>
+                  )
+                })
+              )}
+            </CardContent>
+          </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Net Revenue by Service Type</CardTitle>
-            <CardDescription>Diagnostic, Repair, Maintenance Cleaning &amp; Installation.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {serviceBreakdown.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No settled payments in selected range.</p>
-            ) : (
-              serviceBreakdown.map((item) => {
-                const pct = netRevenue > 0 ? Math.round((item.net / netRevenue) * 100) : 0
-                return (
-                  <div key={item.service} className="space-y-1 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium text-foreground">
-                        {item.service} ({item.count})
-                      </span>
-                      <span className="font-semibold tabular-nums text-foreground">
-                        {formatPHP(item.net)} ({pct}%)
-                      </span>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Net Revenue by Service Type</CardTitle>
+              <CardDescription>Diagnostic, Repair, Maintenance Cleaning &amp; Installation.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {serviceBreakdown.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No settled payments in selected range.</p>
+              ) : (
+                serviceBreakdown.map((item) => {
+                  const pct = netRevenue > 0 ? Math.round((item.net / netRevenue) * 100) : 0
+                  return (
+                    <div key={item.service} className="space-y-1 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium text-foreground">
+                          {item.service} ({item.count})
+                        </span>
+                        <span className="font-semibold tabular-nums text-foreground">
+                          {formatPHP(item.net)} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                        <div className="h-full rounded-full bg-emerald-600" style={{ width: `${pct}%` }} />
+                      </div>
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                      <div className="h-full rounded-full bg-emerald-600" style={{ width: `${pct}%` }} />
-                    </div>
-                  </div>
-                )
-              })
-            )}
-          </CardContent>
-        </Card>
-      </div>
+                  )
+                })
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
     </div>
   )
 }

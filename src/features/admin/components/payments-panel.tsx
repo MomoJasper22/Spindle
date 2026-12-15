@@ -6,8 +6,6 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import {
   CheckCircle2,
   CreditCard,
-  Download,
-  Filter,
   Loader2,
   Plus,
   RotateCcw,
@@ -85,7 +83,6 @@ const LEDGER_STATUS_OPTIONS = [
 
 export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProps) {
   const [search, setSearch] = React.useState('')
-  const [filterOpen, setFilterOpen] = React.useState(false)
   const [statusFilter, setStatusFilter] = React.useState('all')
   const [dateFrom, setDateFrom] = React.useState('')
   const [dateTo, setDateTo] = React.useState('')
@@ -248,47 +245,6 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
     return { serviceFee, verifiedTotal, refundable, canRefund }
   }
 
-  function handleExportCsv() {
-    const header = [
-      'Payment ID',
-      'Ticket ID',
-      'Appliance',
-      'Customer',
-      'Method',
-      'Amount PHP',
-      'Service Fee (Non-Refundable)',
-      'Refunded PHP',
-      'Reference No',
-      'Refund Ref No',
-      'Payment Date',
-      'Status',
-    ]
-    const rows = filtered.map((p) => [
-      p.payment_id,
-      p.ticket_id,
-      getApplianceDisplayName(p),
-      `${p.customer_first_name} ${p.customer_last_name}`,
-      p.payment_method ?? 'Online',
-      String(p.amount_php),
-      String(p.service_fee_php ?? 0),
-      String(p.refund_amount_php ?? 0),
-      p.reference_no ?? '',
-      p.refund_reference_no ?? '',
-      p.payment_date,
-      p.payment_status,
-    ])
-    const csv = [header, ...rows]
-      .map((line) => line.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
-      .join('\n')
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `spindle-payments-ledger-${new Date().toISOString().slice(0, 10)}.csv`
-    link.click()
-    URL.revokeObjectURL(url)
-  }
-
   return (
     <div className="space-y-6">
       <Card>
@@ -300,135 +256,92 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
             </CardDescription>
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" onClick={handleExportCsv} disabled={filtered.length === 0}>
-              <Download className="h-4 w-4" aria-hidden="true" />
-              <span>Export CSV</span>
-            </Button>
-            <Button onClick={openRecordModal} disabled={activeTickets.length === 0}>
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>Record Payment</span>
-            </Button>
-          </div>
+          <Button onClick={openRecordModal} disabled={activeTickets.length === 0}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Record Payment</span>
+          </Button>
         </CardHeader>
 
         <CardContent className="space-y-4">
-          {/* Search + Filter Button Bar */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-2 flex-1">
-              <div className="relative flex-1 min-w-[220px] max-w-sm">
-                <Search
-                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <Input
-                  type="search"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search payment ID, ticket, appliance, ref..."
-                  aria-label="Search payment ledger"
-                  className="pl-9"
-                />
-              </div>
+          {/* Search + Inline Single-Select Dropdowns */}
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="relative flex-1 min-w-[220px] max-w-sm">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search payment ID, ticket, appliance, ref..."
+                aria-label="Search payment ledger"
+                className="pl-9"
+              />
+            </div>
 
+            <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <SelectTrigger className="w-full sm:w-48" aria-label="Filter by payment status">
+                <SelectValue placeholder="All Statuses" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Statuses</SelectItem>
+                {LEDGER_STATUS_OPTIONS.map((st) => (
+                  <SelectItem key={st} value={st}>
+                    {humanizeLabel(st)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Select value={sortBy} onValueChange={(v) => setSortBy(v as LedgerSort)}>
+              <SelectTrigger className="w-full sm:w-48" aria-label="Sort payments">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="date_desc">Date: Newest First</SelectItem>
+                <SelectItem value="date_asc">Date: Oldest First</SelectItem>
+                <SelectItem value="amount_desc">Amount: Highest First</SelectItem>
+                <SelectItem value="amount_asc">Amount: Lowest First</SelectItem>
+              </SelectContent>
+            </Select>
+
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+              <Input
+                type="date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                aria-label="Date from"
+                title="Date from"
+                className="w-full sm:w-40"
+              />
+              <Input
+                type="date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                aria-label="Date to"
+                title="Date to"
+                className="w-full sm:w-40"
+              />
+            </div>
+
+            {activeFilterCount > 0 && (
               <Button
                 type="button"
-                variant={filterOpen || activeFilterCount > 0 ? 'secondary' : 'outline'}
+                variant="ghost"
                 size="sm"
-                onClick={() => setFilterOpen((prev) => !prev)}
-                aria-expanded={filterOpen}
+                onClick={() => {
+                  setStatusFilter('all')
+                  setDateFrom('')
+                  setDateTo('')
+                  setSortBy('date_desc')
+                }}
               >
-                <Filter className="h-4 w-4" aria-hidden="true" />
-                <span>Filter</span>
-                {activeFilterCount > 0 && (
-                  <span className="ml-1 inline-flex min-w-4.5 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-white">
-                    {activeFilterCount}
-                  </span>
-                )}
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Reset</span>
               </Button>
-
-              {activeFilterCount > 0 && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setStatusFilter('all')
-                    setDateFrom('')
-                    setDateTo('')
-                    setSortBy('date_desc')
-                  }}
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Reset</span>
-                </Button>
-              )}
-            </div>
+            )}
           </div>
-
-          {filterOpen && (
-            <div className="grid gap-3 rounded-xl border border-border bg-muted/25 p-4 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="space-y-1">
-                <Label htmlFor="ledger-date-from" className="text-xs">
-                  Date From
-                </Label>
-                <Input
-                  id="ledger-date-from"
-                  type="date"
-                  value={dateFrom}
-                  onChange={(e) => setDateFrom(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="ledger-date-to" className="text-xs">
-                  Date To
-                </Label>
-                <Input
-                  id="ledger-date-to"
-                  type="date"
-                  value={dateTo}
-                  onChange={(e) => setDateTo(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="ledger-status" className="text-xs">
-                  Payment Status
-                </Label>
-                <Select value={statusFilter} onValueChange={setStatusFilter}>
-                  <SelectTrigger id="ledger-status">
-                    <SelectValue placeholder="All Statuses" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Statuses</SelectItem>
-                    {LEDGER_STATUS_OPTIONS.map((st) => (
-                      <SelectItem key={st} value={st}>
-                        {humanizeLabel(st)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="ledger-sort" className="text-xs">
-                  Sort By
-                </Label>
-                <Select value={sortBy} onValueChange={(v) => setSortBy(v as LedgerSort)}>
-                  <SelectTrigger id="ledger-sort">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="date_desc">Date: Newest First</SelectItem>
-                    <SelectItem value="date_asc">Date: Oldest First</SelectItem>
-                    <SelectItem value="amount_desc">Amount: Highest First</SelectItem>
-                    <SelectItem value="amount_asc">Amount: Lowest First</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-          )}
 
           {payments.length === 0 ? (
             <EmptyState

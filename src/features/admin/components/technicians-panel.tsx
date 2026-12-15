@@ -37,6 +37,7 @@ import {
 import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
 import { toast } from '@/lib/toast'
 import { EmptyState } from '@/components/shared/empty-state'
+import { MultiSelectFilter } from '@/components/shared/multi-select-filter'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge } from '@/components/shared/status-badge'
 import { UserAvatar } from '@/components/shared/user-avatar'
@@ -88,7 +89,7 @@ export function TechniciansPanel({
   payments,
 }: TechniciansPanelProps) {
   const [search, setSearch] = React.useState('')
-  const [specializationFilter, setSpecializationFilter] = React.useState('all')
+  const [specializationFilters, setSpecializationFilters] = React.useState<string[]>([])
   const [selectedTechForTracker, setSelectedTechForTracker] = React.useState<UserWithRole | null>(
     null
   )
@@ -104,7 +105,10 @@ export function TechniciansPanel({
     const q = search.trim().toLowerCase()
     return techUsers.filter((tech) => {
       const specs = tech.specializations ?? []
-      if (specializationFilter !== 'all' && !specs.includes(specializationFilter)) {
+      if (
+        specializationFilters.length > 0 &&
+        !specializationFilters.some((s) => specs.includes(s))
+      ) {
         return false
       }
       if (!q) return true
@@ -117,7 +121,7 @@ export function TechniciansPanel({
         specs.some((s) => s.toLowerCase().includes(q))
       )
     })
-  }, [techUsers, search, specializationFilter])
+  }, [techUsers, search, specializationFilters])
 
   const assignableRepairs = repairs.filter((r) => !['completed', 'cancelled'].includes(r.status))
   const todayISO = getManilaTodayISO()
@@ -238,19 +242,15 @@ export function TechniciansPanel({
             />
           </div>
 
-          <Select value={specializationFilter} onValueChange={setSpecializationFilter}>
-            <SelectTrigger className="w-full sm:w-64" aria-label="Filter by specialization">
-              <SelectValue placeholder="All Specializations" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Specializations</SelectItem>
-              {APPLIANCE_CATEGORIES.map((cat) => (
-                <SelectItem key={cat} value={cat}>
-                  {cat}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <MultiSelectFilter
+            label="Specializations"
+            allLabel="All Specializations"
+            options={APPLIANCE_CATEGORIES.map((cat) => ({ value: cat, label: cat }))}
+            selected={specializationFilters}
+            onChange={setSpecializationFilters}
+            className="w-full sm:w-64"
+            ariaLabel="Filter by specializations"
+          />
         </div>
 
         {techUsers.length === 0 ? (

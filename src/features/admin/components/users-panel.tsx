@@ -36,6 +36,7 @@ import {
 import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
 import { toast } from '@/lib/toast'
 import { EmptyState } from '@/components/shared/empty-state'
+import { MultiSelectFilter } from '@/components/shared/multi-select-filter'
 import { PhilippineAddressFields } from '@/components/shared/ph-address-fields'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge } from '@/components/shared/status-badge'
@@ -103,7 +104,7 @@ export function UsersPanel({
   currentAdminIsSystemAdmin = false,
 }: UsersPanelProps) {
   const [search, setSearch] = React.useState('')
-  const [roleFilter, setRoleFilter] = React.useState<string>('all')
+  const [roleFilters, setRoleFilters] = React.useState<string[]>([])
   const [createOpen, setCreateOpen] = React.useState(false)
   const [editingUser, setEditingUser] = React.useState<UserWithRole | null>(null)
   const [createAccessMode, setCreateAccessMode] = React.useState<'full' | 'limited'>('full')
@@ -304,7 +305,7 @@ export function UsersPanel({
 
   const filtered = users.filter((u) => {
     const role: UserRole = u.user_types?.type_name ?? 'customer'
-    if (roleFilter !== 'all' && role !== roleFilter) return false
+    if (roleFilters.length > 0 && !roleFilters.includes(role)) return false
     const q = search.trim().toLowerCase()
     if (!q) return true
     return (
@@ -447,17 +448,19 @@ export function UsersPanel({
               className="pl-9"
             />
           </div>
-          <Select value={roleFilter} onValueChange={setRoleFilter}>
-            <SelectTrigger className="w-full sm:w-48" aria-label="Filter by role">
-              <SelectValue placeholder="All Roles" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Roles</SelectItem>
-              <SelectItem value="customer">Customer</SelectItem>
-              <SelectItem value="technician">Technician</SelectItem>
-              <SelectItem value="admin">Admin</SelectItem>
-            </SelectContent>
-          </Select>
+          <MultiSelectFilter
+            label="Roles"
+            allLabel="All Roles"
+            options={[
+              { value: 'customer', label: 'Customer' },
+              { value: 'technician', label: 'Technician' },
+              { value: 'admin', label: 'Admin' },
+            ]}
+            selected={roleFilters}
+            onChange={setRoleFilters}
+            className="w-full sm:w-52"
+            ariaLabel="Filter by roles"
+          />
         </div>
 
         {users.length === 0 ? (

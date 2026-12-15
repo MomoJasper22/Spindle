@@ -37,6 +37,7 @@ import { ApplianceIcon, ApplianceTypePicker } from '@/components/shared/applianc
 import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
 import { toast } from '@/lib/toast'
 import { EmptyState } from '@/components/shared/empty-state'
+import { MultiSelectFilter } from '@/components/shared/multi-select-filter'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge } from '@/components/shared/status-badge'
 import {
@@ -62,8 +63,8 @@ interface AppliancesPanelProps {
 
 export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps) {
   const [search, setSearch] = React.useState('')
-  const [categoryFilter, setCategoryFilter] = React.useState('all')
-  const [statusFilter, setStatusFilter] = React.useState('all')
+  const [categoryFilters, setCategoryFilters] = React.useState<string[]>([])
+  const [statusFilters, setStatusFilters] = React.useState<string[]>([])
   const [dialogOpen, setDialogOpen] = React.useState(false)
   const [editing, setEditing] = React.useState<CustomerApplianceRow | null>(null)
   const [isPending, startTransition] = React.useTransition()
@@ -168,8 +169,8 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
   }
 
   const filtered = appliances.filter((a) => {
-    if (categoryFilter !== 'all' && a.category !== categoryFilter) return false
-    if (statusFilter !== 'all' && a.registration_status !== statusFilter) return false
+    if (categoryFilters.length > 0 && !categoryFilters.includes(a.category)) return false
+    if (statusFilters.length > 0 && !statusFilters.includes(a.registration_status)) return false
     const owner = userById.get(a.customer_id)
     const ownerName = owner ? formatFullName(owner).toLowerCase() : ''
     const q = search.trim().toLowerCase()
@@ -217,33 +218,25 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
             />
           </div>
 
-          <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-            <SelectTrigger className="w-full sm:w-56" aria-label="Filter by appliance type">
-              <SelectValue placeholder="All Appliance Types" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Appliance Types</SelectItem>
-              {APPLIANCE_CATEGORIES.map((cat) => (
-                <SelectItem key={cat} value={cat}>
-                  {cat}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <MultiSelectFilter
+            label="Appliance Types"
+            allLabel="All Appliance Types"
+            options={APPLIANCE_CATEGORIES.map((cat) => ({ value: cat, label: cat }))}
+            selected={categoryFilters}
+            onChange={setCategoryFilters}
+            className="w-full sm:w-56"
+            ariaLabel="Filter by appliance types"
+          />
 
-          <Select value={statusFilter} onValueChange={setStatusFilter}>
-            <SelectTrigger className="w-full sm:w-52" aria-label="Filter registration status">
-              <SelectValue placeholder="All Statuses" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Statuses</SelectItem>
-              {REGISTRATION_STATUSES.map((st) => (
-                <SelectItem key={st} value={st}>
-                  {humanizeLabel(st)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <MultiSelectFilter
+            label="Status"
+            allLabel="All Statuses"
+            options={REGISTRATION_STATUSES.map((st) => ({ value: st, label: humanizeLabel(st) }))}
+            selected={statusFilters}
+            onChange={setStatusFilters}
+            className="w-full sm:w-52"
+            ariaLabel="Filter by registration status"
+          />
         </div>
 
         {appliances.length === 0 ? (

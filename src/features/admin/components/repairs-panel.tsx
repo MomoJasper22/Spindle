@@ -51,6 +51,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
 import { toast } from '@/lib/toast'
 import { EmptyState } from '@/components/shared/empty-state'
+import { MultiSelectFilter } from '@/components/shared/multi-select-filter'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { SearchableCombobox, type ComboboxOption } from '@/components/shared/searchable-combobox'
 import { StatusBadge, TicketSourceBadge } from '@/components/shared/status-badge'
@@ -138,10 +139,12 @@ export function AdminRepairsPanel({
 
   const [workflowTab, setWorkflowTab] = React.useState<WorkflowViewTab>(initialView)
   const [search, setSearch] = React.useState('')
-  const [statusFilter, setStatusFilter] = React.useState(initialStatusFilter)
-  const [priorityFilter, setPriorityFilter] = React.useState('all')
-  const [sourceFilter, setSourceFilter] = React.useState('all')
-  const [branchFilter, setBranchFilter] = React.useState('all')
+  const [statusFilters, setStatusFilters] = React.useState<string[]>(() =>
+    initialStatusFilter && initialStatusFilter !== 'all' ? [initialStatusFilter] : []
+  )
+  const [priorityFilters, setPriorityFilters] = React.useState<string[]>([])
+  const [sourceFilters, setSourceFilters] = React.useState<string[]>([])
+  const [branchFilters, setBranchFilters] = React.useState<string[]>([])
   const [dateMode, setDateMode] = React.useState<DateFilterMode>('all')
   const [singleDate, setSingleDate] = React.useState(todayISO)
   const [dateFrom, setDateFrom] = React.useState(todayISO)
@@ -443,10 +446,20 @@ export function AdminRepairsPanel({
           if (r.status !== 'completed') return false
         }
 
-        if (statusFilter !== 'all' && r.status !== statusFilter) return false
-        if (priorityFilter !== 'all' && r.priority !== priorityFilter) return false
-        if (sourceFilter !== 'all' && (r.ticket_source ?? 'walk_in') !== sourceFilter) return false
-        if (branchFilter !== 'all' && r.customer_branch !== branchFilter) return false
+        if (statusFilters.length > 0 && !statusFilters.includes(r.status)) return false
+        if (priorityFilters.length > 0 && !priorityFilters.includes(r.priority)) return false
+        if (
+          sourceFilters.length > 0 &&
+          !sourceFilters.includes(r.ticket_source ?? 'walk_in')
+        ) {
+          return false
+        }
+        if (
+          branchFilters.length > 0 &&
+          (!r.customer_branch || !branchFilters.includes(r.customer_branch))
+        ) {
+          return false
+        }
 
         const visitDate = appointmentByTicket.get(r.ticket_id)?.scheduled_date ?? r.scheduled_date
         if (dateMode === 'single' && singleDate && visitDate !== singleDate) return false
@@ -493,10 +506,10 @@ export function AdminRepairsPanel({
   }, [
     repairs,
     workflowTab,
-    statusFilter,
-    priorityFilter,
-    sourceFilter,
-    branchFilter,
+    statusFilters,
+    priorityFilters,
+    sourceFilters,
+    branchFilters,
     dateMode,
     singleDate,
     dateFrom,
@@ -507,10 +520,10 @@ export function AdminRepairsPanel({
 
   const activeDrawerTicket = repairs.find((r) => r.ticket_id === drawerTicketId) ?? null
   const activeFilterCount =
-    (statusFilter !== 'all' ? 1 : 0) +
-    (priorityFilter !== 'all' ? 1 : 0) +
-    (sourceFilter !== 'all' ? 1 : 0) +
-    (branchFilter !== 'all' ? 1 : 0) +
+    (statusFilters.length > 0 ? 1 : 0) +
+    (priorityFilters.length > 0 ? 1 : 0) +
+    (sourceFilters.length > 0 ? 1 : 0) +
+    (branchFilters.length > 0 ? 1 : 0) +
     (dateMode !== 'all' ? 1 : 0)
   const activeDrawerAppointment = activeDrawerTicket
     ? appointmentByTicket.get(activeDrawerTicket.ticket_id) ?? null
@@ -602,61 +615,52 @@ export function AdminRepairsPanel({
             </div>
 
             <div className={cn('grid grid-cols-2 gap-2 lg:flex lg:flex-wrap', !mobileFiltersOpen && 'hidden lg:flex')}>
-              <Select value={statusFilter} onValueChange={setStatusFilter}>
-                <SelectTrigger className="w-full lg:w-36 bg-card" aria-label="Filter by status">
-                  <SelectValue placeholder="All Statuses" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Statuses</SelectItem>
-                  {REPAIR_STATUSES.map((s) => (
-                    <SelectItem key={s} value={s}>
-                      {humanizeLabel(s)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <MultiSelectFilter
+                label="Status"
+                allLabel="All Statuses"
+                options={REPAIR_STATUSES.map((s) => ({ value: s, label: humanizeLabel(s) }))}
+                selected={statusFilters}
+                onChange={setStatusFilters}
+                className="w-full lg:w-36"
+                ariaLabel="Filter by status"
+              />
 
-              <Select value={priorityFilter} onValueChange={setPriorityFilter}>
-                <SelectTrigger className="w-full lg:w-32 bg-card" aria-label="Filter by priority">
-                  <SelectValue placeholder="All Priorities" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Priorities</SelectItem>
-                  {REPAIR_PRIORITIES.map((p) => (
-                    <SelectItem key={p} value={p}>
-                      {PRIORITY_DEFINITIONS[p].label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <MultiSelectFilter
+                label="Priority"
+                allLabel="All Priorities"
+                options={REPAIR_PRIORITIES.map((p) => ({
+                  value: p,
+                  label: PRIORITY_DEFINITIONS[p].label,
+                }))}
+                selected={priorityFilters}
+                onChange={setPriorityFilters}
+                className="w-full lg:w-36"
+                ariaLabel="Filter by priority"
+              />
 
-              <Select value={sourceFilter} onValueChange={setSourceFilter}>
-                <SelectTrigger className="w-full lg:w-32 bg-card" aria-label="Filter by intake source">
-                  <SelectValue placeholder="All Sources" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Channels</SelectItem>
-                  {TICKET_SOURCES.map((src) => (
-                    <SelectItem key={src} value={src}>
-                      {TICKET_SOURCE_LABELS[src]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <MultiSelectFilter
+                label="Channel"
+                allLabel="All Channels"
+                options={TICKET_SOURCES.map((src) => ({
+                  value: src,
+                  label: TICKET_SOURCE_LABELS[src],
+                }))}
+                selected={sourceFilters}
+                onChange={setSourceFilters}
+                className="w-full lg:w-36"
+                ariaLabel="Filter by intake source"
+              />
 
-              <Select value={branchFilter} onValueChange={setBranchFilter}>
-                <SelectTrigger className="w-full lg:w-44 bg-card" aria-label="Filter by branch">
-                  <SelectValue placeholder="All Branches" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Branches</SelectItem>
-                  {SERVICE_BRANCHES.map((b) => (
-                    <SelectItem key={b} value={b}>
-                      {b}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <MultiSelectFilter
+                label="Branch"
+                allLabel="All Branches"
+                options={SERVICE_BRANCHES.map((b) => ({ value: b, label: b }))}
+                selected={branchFilters}
+                onChange={setBranchFilters}
+                className="w-full lg:w-44"
+                align="right"
+                ariaLabel="Filter by branch"
+              />
             </div>
           </div>
 

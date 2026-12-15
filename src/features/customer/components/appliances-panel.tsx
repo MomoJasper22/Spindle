@@ -220,7 +220,7 @@ export function AppliancesPanel({
       </div>
 
       {appliances.length > 0 && (
-        <div className="flex items-center gap-2 sm:max-w-2xl">
+        <div className="flex w-full min-w-0 items-center gap-2 sm:max-w-2xl">
           <div className="relative min-w-0 flex-1">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
@@ -236,7 +236,7 @@ export function AppliancesPanel({
             />
           </div>
 
-          <div className="w-[156px] shrink-0 sm:w-[230px]">
+          <div className="w-[144px] shrink-0 sm:w-[230px]">
             <Select value={categoryFilter} onValueChange={setCategoryFilter}>
               <SelectTrigger aria-label="Filter by appliance type" className="h-11">
                 <SlidersHorizontal
@@ -283,16 +283,16 @@ export function AppliancesPanel({
           description="Try searching another brand, appliance type, or model."
         />
       ) : (
-        <ScrollableList regionLabel="Appliances list" className="p-0.5 pr-1.5">
-          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+        <ScrollableList regionLabel="Appliances list" className="overflow-x-hidden p-0.5 sm:pr-1.5">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
             {filtered.map((item) => (
               <Card
                 key={item.appliance_id}
-                className="transition-colors hover:border-primary/40"
+                className="min-w-0 w-full overflow-hidden transition-colors hover:border-primary/40"
               >
-                <CardContent standalone className="flex h-full flex-col justify-between gap-4">
-                  <div className="space-y-2">
-                    <div className="flex items-start justify-between gap-2">
+                <CardContent standalone className="flex h-full min-w-0 flex-col justify-between gap-4 p-4 sm:p-5">
+                  <div className="min-w-0 space-y-2">
+                    <div className="flex min-w-0 items-start justify-between gap-2">
                       <div className="flex min-w-0 flex-1 items-center gap-3">
                         <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-border bg-primary-tint/35 p-1.5">
                           <ApplianceIcon
