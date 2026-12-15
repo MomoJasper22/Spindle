@@ -49,8 +49,8 @@ import {
 } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
 import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
+import { toast } from '@/lib/toast'
 import { EmptyState } from '@/components/shared/empty-state'
-import { FormBanner } from '@/components/shared/form-banner'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { SearchableCombobox, type ComboboxOption } from '@/components/shared/searchable-combobox'
 import { StatusBadge, TicketSourceBadge } from '@/components/shared/status-badge'
@@ -152,9 +152,6 @@ export function AdminRepairsPanel({
   const [priorityOverridden, setPriorityOverridden] = React.useState(false)
   const [drawerTicketId, setDrawerTicketId] = React.useState<string | null>(initialTicketId)
   const [drawerTab, setDrawerTab] = React.useState<AdminDrawerTab>('dispatch')
-  const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
-    null
-  )
   const [isPending, startTransition] = React.useTransition()
 
   const customers = React.useMemo(
@@ -320,7 +317,6 @@ export function AdminRepairsPanel({
       initial_payment_remarks: '',
       verify_initial_payment: true,
     })
-    setFeedback(null)
     setCreateOpen(true)
   }
 
@@ -372,20 +368,18 @@ export function AdminRepairsPanel({
   }
 
   function onCreateSubmit(values: AdminCreateRepairInput) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminCreateRepairAction(values)
       if (result.success) {
         setCreateOpen(false)
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
   function handleCancelTicket(ticket: RepairDetailView) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminUpdateRepairAction({
         ticket_id: ticket.ticket_id,
@@ -397,11 +391,11 @@ export function AdminRepairsPanel({
         estimated_cost_php: Number(ticket.estimated_cost_php ?? 0),
         final_cost_php: ticket.final_cost_php !== null ? Number(ticket.final_cost_php) : null,
       })
-      setFeedback(
-        result.success
-          ? { type: 'success', message: `Cancelled ticket ${ticket.ticket_id}.` }
-          : { type: 'error', message: result.error }
-      )
+      if (result.success) {
+        toast.success(`Cancelled ticket ${ticket.ticket_id}.`)
+      } else {
+        toast.error(result.error)
+      }
     })
   }
 
@@ -541,10 +535,6 @@ export function AdminRepairsPanel({
       </CardHeader>
 
       <CardContent className="space-y-4">
-        {feedback && !createOpen && !activeDrawerTicket && (
-          <FormBanner type={feedback.type} message={feedback.message} />
-        )}
-
         {/* Quick Workflow View Tabs */}
         <div
           role="tablist"
@@ -1005,8 +995,6 @@ export function AdminRepairsPanel({
               Log a walk-in, phone, or app-assisted ticket with priority classification, optional technician dispatch, estimated pricing, and initial payment.
             </DialogDescription>
           </DialogHeader>
-
-          {feedback && createOpen && <FormBanner type={feedback.type} message={feedback.message} />}
 
           <form onSubmit={createForm.handleSubmit(onCreateSubmit)} className="space-y-4" noValidate>
             {/* Intake Channel Category */}
@@ -1480,7 +1468,7 @@ export function AdminRepairsPanel({
                       Math.max(
                         0,
                         ticketTotalEstimate -
-                          (watchedPaymentMode === 'none' ? 0 : Number(watchedPaymentAmount || 0))
+                        (watchedPaymentMode === 'none' ? 0 : Number(watchedPaymentAmount || 0))
                       )
                     )}
                   </span>

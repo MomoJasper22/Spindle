@@ -16,7 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { FormBanner } from '@/components/shared/form-banner'
+import { toast } from '@/lib/toast'
 import { PhilippineAddressFields } from '@/components/shared/ph-address-fields'
 import { ProfilePhotoField } from '@/components/shared/profile-photo-field'
 import { signOutAction } from '@/features/auth/actions/auth-actions'
@@ -34,9 +34,6 @@ interface AdminProfileFormsProps {
 
 export function AdminProfileForms({ profile, canEditProfileDetails }: AdminProfileFormsProps) {
   const [isEditing, setIsEditing] = React.useState(false)
-  const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
-    null
-  )
   const [isPending, startTransition] = React.useTransition()
 
   const savedValues = React.useMemo<AdminProfileInput>(
@@ -75,14 +72,13 @@ export function AdminProfileForms({ profile, canEditProfileDetails }: AdminProfi
   }, [isEditing, reset, savedValues])
 
   function onSubmit(values: AdminProfileInput) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await updateAdminProfileAction(values)
       if (result.success) {
         setIsEditing(false)
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
@@ -117,8 +113,6 @@ export function AdminProfileForms({ profile, canEditProfileDetails }: AdminProfi
             currentAvatarPosition={profile.avatar_position}
             fullName={formatFullName(profile)}
           />
-
-          {feedback && <FormBanner type={feedback.type} message={feedback.message} />}
 
           {!canEditProfileDetails || !isEditing ? (
             <div className="space-y-4 rounded-xl border border-border bg-muted/30 p-4 sm:p-5">
@@ -187,7 +181,6 @@ export function AdminProfileForms({ profile, canEditProfileDetails }: AdminProfi
                     type="button"
                     onClick={() => {
                       reset(savedValues)
-                      setFeedback(null)
                       setIsEditing(true)
                     }}
                   >
@@ -283,7 +276,6 @@ export function AdminProfileForms({ profile, canEditProfileDetails }: AdminProfi
                   disabled={isPending}
                   onClick={() => {
                     reset(savedValues)
-                    setFeedback(null)
                     setIsEditing(false)
                   }}
                 >

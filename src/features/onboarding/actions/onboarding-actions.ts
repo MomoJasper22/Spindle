@@ -33,12 +33,12 @@ export async function completeOnboardingAction(
     .from('users')
     .update({
       phone: normalizedPhone,
-      branch_location: parsed.data.branch_location,
-      address_street: parsed.data.address_street,
-      address_barangay: parsed.data.address_barangay,
-      address_city: parsed.data.address_city,
-      address_province: parsed.data.address_province,
-      address_zip_code: parsed.data.address_zip_code,
+      branch_location: parsed.data.branch_location.trim(),
+      address_street: parsed.data.address_street.trim(),
+      address_barangay: parsed.data.address_barangay.trim(),
+      address_city: parsed.data.address_city.trim(),
+      address_province: parsed.data.address_province.trim(),
+      address_zip_code: parsed.data.address_zip_code.trim(),
       ...(profile.role === 'technician'
         ? {
             nickname: parsed.data.nickname?.trim() || null,

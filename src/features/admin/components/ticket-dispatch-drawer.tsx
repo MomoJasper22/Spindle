@@ -37,7 +37,7 @@ import {
 } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
-import { FormBanner } from '@/components/shared/form-banner'
+import { toast } from '@/lib/toast'
 import { StatusBadge, TicketSourceBadge } from '@/components/shared/status-badge'
 import {
   APPOINTMENT_STATUSES,
@@ -126,9 +126,6 @@ function TicketDispatchDrawerBody({
   onOpenChange,
 }: TicketDispatchDrawerBodyProps) {
   const [activeTab, setActiveTab] = React.useState<AdminDrawerTab>(initialTab)
-  const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
-    null
-  )
   const [isPending, startTransition] = React.useTransition()
 
   // Dispatch form local state initialized directly from props
@@ -218,7 +215,6 @@ function TicketDispatchDrawerBody({
   function handleDispatchSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!ticket || !selectedTechId) return
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminAssignTechnicianAction({
         ticket_id: ticket.ticket_id,
@@ -226,17 +222,16 @@ function TicketDispatchDrawerBody({
         scheduled_date: selectedDate,
         time_slot: selectedSlot,
       })
-      setFeedback(
-        result.success
-          ? { type: 'success', message: result.message }
-          : { type: 'error', message: result.error }
-      )
+      if (result.success) {
+        toast.success(result.message)
+      } else {
+        toast.error(result.error)
+      }
     })
   }
 
   function handleAppointmentUpdate(nextStatus?: AppointmentStatus) {
     if (!activeAppointmentId) return
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminUpdateAppointmentAction({
         appointment_id: activeAppointmentId,
@@ -245,29 +240,27 @@ function TicketDispatchDrawerBody({
         time_slot: selectedSlot,
         remarks: aptRemarks,
       })
-      setFeedback(
-        result.success
-          ? { type: 'success', message: result.message }
-          : { type: 'error', message: result.error }
-      )
+      if (result.success) {
+        toast.success(result.message)
+      } else {
+        toast.error(result.error)
+      }
     })
   }
 
   function onRepairSubmit(values: AdminUpdateRepairInput) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminUpdateRepairAction(values)
-      setFeedback(
-        result.success
-          ? { type: 'success', message: result.message }
-          : { type: 'error', message: result.error }
-      )
+      if (result.success) {
+        toast.success(result.message)
+      } else {
+        toast.error(result.error)
+      }
     })
   }
 
   function handleCancelTicket() {
     if (!ticket) return
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminUpdateRepairAction({
         ticket_id: ticket.ticket_id,
@@ -279,20 +272,19 @@ function TicketDispatchDrawerBody({
         estimated_cost_php: Number(ticket.estimated_cost_php ?? 0),
         final_cost_php: ticket.final_cost_php !== null ? Number(ticket.final_cost_php) : null,
       })
-      setFeedback(
-        result.success
-          ? { type: 'success', message: `Cancelled ticket ${ticket.ticket_id}.` }
-          : { type: 'error', message: result.error }
-      )
+      if (result.success) {
+        toast.success(`Cancelled ticket ${ticket.ticket_id}.`)
+      } else {
+        toast.error(result.error)
+      }
     })
   }
 
   function onRecordPaymentSubmit(values: AdminRecordPaymentInput) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminRecordPaymentAction(values)
       if (result.success) {
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
         paymentForm.reset({
           ticket_id: ticket!.ticket_id,
           payment_method: 'Cash',
@@ -303,46 +295,43 @@ function TicketDispatchDrawerBody({
           verify_immediately: true,
         })
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
   function handleVerifyPayment(paymentId: string) {
     if (!ticket) return
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminVerifyPaymentAction(ticket.ticket_id, paymentId)
-      setFeedback(
-        result.success
-          ? { type: 'success', message: result.message }
-          : { type: 'error', message: result.error }
-      )
+      if (result.success) {
+        toast.success(result.message)
+      } else {
+        toast.error(result.error)
+      }
     })
   }
 
   function handleCancelPayment(paymentId: string) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminCancelPaymentAction(paymentId)
-      setFeedback(
-        result.success
-          ? { type: 'success', message: result.message }
-          : { type: 'error', message: result.error }
-      )
+      if (result.success) {
+        toast.success(result.message)
+      } else {
+        toast.error(result.error)
+      }
     })
   }
 
   function handleInitiateRefund() {
     if (!ticket) return
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminRequestRefundAction(ticket.ticket_id)
-      setFeedback(
-        result.success
-          ? { type: 'success', message: result.message }
-          : { type: 'error', message: result.error }
-      )
+      if (result.success) {
+        toast.success(result.message)
+      } else {
+        toast.error(result.error)
+      }
     })
   }
 
@@ -401,8 +390,6 @@ function TicketDispatchDrawerBody({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          {feedback && <FormBanner type={feedback.type} message={feedback.message} />}
-
           {/* Context Strip */}
           <div className="rounded-xl border border-border bg-muted/30 p-3.5 text-xs space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">

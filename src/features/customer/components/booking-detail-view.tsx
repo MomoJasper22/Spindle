@@ -38,7 +38,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
-import { FormBanner } from '@/components/shared/form-banner'
+import { toast } from '@/lib/toast'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge, TicketSourceBadge } from '@/components/shared/status-badge'
 import { SERVICE_FEE_LABEL, SERVICE_TYPES, TIME_SLOTS, getApplianceDisplayName } from '@/lib/constants'
@@ -92,9 +92,6 @@ export function BookingDetailView({
   payments,
 }: BookingDetailViewProps) {
   const [rescheduleOpen, setRescheduleOpen] = React.useState(false)
-  const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
-    null
-  )
   const [isPending, startTransition] = React.useTransition()
 
   const todayISO = getManilaTodayISO()
@@ -125,38 +122,35 @@ export function BookingDetailView({
   })
 
   function onRescheduleSubmit(values: RescheduleAppointmentInput) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await rescheduleAppointmentAction(values)
       if (result.success) {
         setRescheduleOpen(false)
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
   function handleCancelVisit() {
-    setFeedback(null)
     startTransition(async () => {
       const result = await cancelRepairTicketAction(repair.ticket_id)
       if (result.success) {
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
   function handleRequestRefund() {
-    setFeedback(null)
     startTransition(async () => {
       const result = await customerRequestRefundAction(repair.ticket_id)
       if (result.success) {
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
@@ -173,10 +167,6 @@ export function BookingDetailView({
 
         <StatusBadge status={repair.status} audience="customer" />
       </div>
-
-      {feedback && !rescheduleOpen && (
-        <FormBanner type={feedback.type} message={feedback.message} />
-      )}
 
       {/* Passbook Header & 4-Step Tracker */}
       <div className="overflow-hidden rounded-2xl border-2 border-[#141B29] bg-card shadow-[0_14px_30px_-12px_rgba(20,27,41,0.16),0_4px_10px_rgba(20,27,41,0.05)]">
@@ -512,10 +502,6 @@ export function BookingDetailView({
                 Choose a new date and time window for your {getApplianceDisplayName(repair)}.
               </DialogDescription>
             </DialogHeader>
-
-            {feedback && rescheduleOpen && (
-              <FormBanner type={feedback.type} message={feedback.message} />
-            )}
 
             <form
               onSubmit={rescheduleForm.handleSubmit(onRescheduleSubmit)}

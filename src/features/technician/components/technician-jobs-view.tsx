@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import dynamic from 'next/dynamic'
-import { FormBanner } from '@/components/shared/form-banner'
+import { useInitialToast } from '@/lib/toast'
 import type {
   AppointmentDetailView,
   PaymentDetailView,
@@ -55,7 +55,8 @@ export function TechnicianJobsView({
   const [selectedTicketId, setSelectedTicketId] = React.useState<string | null>(initialTicketId)
   const [drawerSection, setDrawerSection] =
     React.useState<WorkbenchSectionTab>(initialDrawerSection)
-  const statusNotice = initialNotice
+
+  useInitialToast(initialNotice)
 
   const jobs = React.useMemo(
     () => buildTechnicianJobItems(repairs, appointments, payments),
@@ -79,8 +80,6 @@ export function TechnicianJobsView({
           Manage visit schedules, diagnostics, final billing, and PayMongo or cash collections.
         </p>
       </div>
-
-      {statusNotice && <FormBanner type={statusNotice.type} message={statusNotice.message} />}
 
       <PipelinePanel
         jobs={jobs}

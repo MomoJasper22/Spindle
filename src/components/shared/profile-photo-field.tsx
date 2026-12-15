@@ -11,7 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { FormBanner } from '@/components/shared/form-banner'
+import { toast } from '@/lib/toast'
 import { UserAvatar } from '@/components/shared/user-avatar'
 import {
   removeAvatarAction,
@@ -48,9 +48,6 @@ export function ProfilePhotoField({
   const [savedPosition, setSavedPosition] = React.useState<AvatarPosition>(initialPos)
   const [draftPosition, setDraftPosition] = React.useState<AvatarPosition>(initialPos)
   const [editorOpen, setEditorOpen] = React.useState(false)
-  const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
-    null
-  )
   const [isPending, startTransition] = React.useTransition()
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const dragStateRef = React.useRef<{
@@ -65,7 +62,6 @@ export function ProfilePhotoField({
     const file = event.target.files?.[0]
     if (!file) return
 
-    setFeedback(null)
     const formData = new FormData()
     formData.append('avatar', file)
 
@@ -76,9 +72,9 @@ export function ProfilePhotoField({
         setAvatarUrl(result.avatarUrl)
         setSavedPosition(nextPos)
         setDraftPosition(nextPos)
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
       if (fileInputRef.current) {
         fileInputRef.current.value = ''
@@ -87,37 +83,34 @@ export function ProfilePhotoField({
   }
 
   function openPhotoEditor() {
-    setFeedback(null)
     setDraftPosition(savedPosition)
     setEditorOpen(true)
   }
 
   function handleSavePosition() {
-    setFeedback(null)
     startTransition(async () => {
       const result = await updateAvatarPositionAction(draftPosition)
       if (result.success) {
         const nextPos = normalizeAvatarPosition(result.avatarPosition ?? draftPosition)
         setSavedPosition(nextPos)
         setDraftPosition(nextPos)
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
   function handleRemove() {
-    setFeedback(null)
     startTransition(async () => {
       const result = await removeAvatarAction()
       if (result.success) {
         setAvatarUrl(null)
         setSavedPosition({ ...DEFAULT_AVATAR_POSITION })
         setDraftPosition({ ...DEFAULT_AVATAR_POSITION })
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
@@ -214,8 +207,6 @@ export function ProfilePhotoField({
         </Button>
       </div>
 
-      {feedback && !editorOpen && <FormBanner type={feedback.type} message={feedback.message} />}
-
       <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto max-w-md">
           <DialogHeader>
@@ -234,8 +225,6 @@ export function ProfilePhotoField({
             disabled={isPending}
             className="sr-only"
           />
-
-          {feedback && editorOpen && <FormBanner type={feedback.type} message={feedback.message} />}
 
           <div className="flex flex-col items-center gap-4 py-3 text-center">
             <div

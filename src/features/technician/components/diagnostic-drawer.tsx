@@ -37,7 +37,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
-import { FormBanner } from '@/components/shared/form-banner'
+import { toast } from '@/lib/toast'
 import { StatusBadge, TicketSourceBadge } from '@/components/shared/status-badge'
 import { PAYMENT_METHODS, SERVICE_FEE_LABEL, TIME_SLOTS, getApplianceDisplayName } from '@/lib/constants'
 import {
@@ -115,11 +115,6 @@ export function JobWorkbenchDrawer({
   const [tabOverride, setTabOverride] = React.useState<{
     key: string
     tab: WorkbenchSectionTab
-  } | null>(null)
-  const [feedback, setFeedback] = React.useState<{
-    ticketId: string
-    type: 'error' | 'success'
-    message: string
   } | null>(null)
   const [rescheduleTicketId, setRescheduleTicketId] = React.useState<string | null>(null)
   const [activeCheckout, setActiveCheckout] = React.useState<{
@@ -271,16 +266,15 @@ export function JobWorkbenchDrawer({
     values: TechnicianRepairUpdateInput,
     options?: { nextTab?: WorkbenchSectionTab }
   ) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await updateTechnicianRepairAction(values)
       if (result.success) {
-        setFeedback({ ticketId: values.ticket_id, type: 'success', message: result.message })
+        toast.success(result.message)
         if (options?.nextTab) {
           setActiveTab(options.nextTab)
         }
       } else {
-        setFeedback({ ticketId: values.ticket_id, type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
@@ -313,7 +307,6 @@ export function JobWorkbenchDrawer({
 
   function handleConfirmAppointment() {
     if (!appointment || !ticket) return
-    setFeedback(null)
     startTransition(async () => {
       const result = await updateTechnicianAppointmentAction({
         appointment_id: appointment.appointment_id,
@@ -322,17 +315,16 @@ export function JobWorkbenchDrawer({
         time_slot: appointment.time_slot,
         remarks: appointment.remarks ?? '',
       })
-      setFeedback(
-        result.success
-          ? { ticketId: ticket.ticket_id, type: 'success', message: result.message }
-          : { ticketId: ticket.ticket_id, type: 'error', message: result.error }
-      )
+      if (result.success) {
+        toast.success(result.message)
+      } else {
+        toast.error(result.error)
+      }
     })
   }
 
   function onRescheduleSubmit(values: TechnicianAppointmentActionInput) {
     if (!ticket) return
-    setFeedback(null)
     startTransition(async () => {
       const result = await updateTechnicianAppointmentAction({
         ...values,
@@ -340,9 +332,9 @@ export function JobWorkbenchDrawer({
       })
       if (result.success) {
         setRescheduleTicketId(null)
-        setFeedback({ ticketId: ticket.ticket_id, type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ ticketId: ticket.ticket_id, type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
@@ -356,7 +348,6 @@ export function JobWorkbenchDrawer({
       })
       return
     }
-    setFeedback(null)
     startTransition(async () => {
       const result = await createTechnicianPayMongoCheckoutAction(values)
       if (result.success && result.data) {
@@ -366,27 +357,22 @@ export function JobWorkbenchDrawer({
           sessionId: result.data.sessionId,
           amountPhp: result.data.amountPhp,
         })
-        setFeedback({
-          ticketId: ticket.ticket_id,
-          type: 'success',
-          message: 'PayMongo checkout link ready. Open checkout for customer payment, then verify.',
-        })
+        toast.success('PayMongo checkout link ready. Open checkout for customer payment, then verify.')
       } else if (!result.success) {
-        setFeedback({ ticketId: ticket.ticket_id, type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
   function handleVerifyPayMongo() {
     if (!ticket) return
-    setFeedback(null)
     startTransition(async () => {
       const result = await verifyTechnicianPayMongoCheckoutAction(ticket.ticket_id)
       if (result.success) {
         setActiveCheckout(null)
-        setFeedback({ ticketId: ticket.ticket_id, type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ ticketId: ticket.ticket_id, type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
@@ -400,7 +386,6 @@ export function JobWorkbenchDrawer({
       })
       return
     }
-    setFeedback(null)
     startTransition(async () => {
       const result = await recordOnsitePaymentAction({
         ...values,
@@ -410,31 +395,29 @@ export function JobWorkbenchDrawer({
 
       if (result.success) {
         setActiveCheckout(null)
-        setFeedback({ ticketId: ticket.ticket_id, type: 'success', message: result.message })
+        toast.success(result.message)
         paymentForm.setValue('reference_no', '')
         paymentForm.setValue('remarks', '')
       } else {
-        setFeedback({ ticketId: ticket.ticket_id, type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
   function onVerifyApplianceSubmit(values: TechnicianVerifyApplianceInput) {
     if (!ticket) return
-    setFeedback(null)
     startTransition(async () => {
       const result = await technicianVerifyApplianceAction(values)
-      setFeedback(
-        result.success
-          ? { ticketId: ticket.ticket_id, type: 'success', message: result.message }
-          : { ticketId: ticket.ticket_id, type: 'error', message: result.error }
-      )
+      if (result.success) {
+        toast.success(result.message)
+      } else {
+        toast.error(result.error)
+      }
     })
   }
 
   function handleOpenChange(nextOpen: boolean) {
     if (!nextOpen) {
-      setFeedback(null)
       setRescheduleTicketId(null)
       setTabOverride(null)
     }
@@ -443,7 +426,6 @@ export function JobWorkbenchDrawer({
 
   if (!job || !ticket) return null
 
-  const visibleFeedback = feedback && feedback.ticketId === ticket.ticket_id ? feedback : null
   const visibleCheckout =
     activeCheckout && activeCheckout.ticketId === ticket.ticket_id ? activeCheckout : null
 
@@ -592,8 +574,6 @@ export function JobWorkbenchDrawer({
             )
           })}
         </div>
-
-        {visibleFeedback && <FormBanner type={visibleFeedback.type} message={visibleFeedback.message} />}
 
         {/* TAB 1: WORK & VISIT */}
         {activeTab === 'work' && (

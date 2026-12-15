@@ -7,7 +7,7 @@ import { ChevronDown, Eye, EyeOff, KeyRound, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { FormBanner } from '@/components/shared/form-banner'
+import { toast } from '@/lib/toast'
 import { changePasswordAction } from '@/features/auth/actions/password-actions'
 import {
   changePasswordSchema,
@@ -19,9 +19,6 @@ export function ChangePasswordCard() {
   const [expanded, setExpanded] = React.useState(false)
   const [showCurrent, setShowCurrent] = React.useState(false)
   const [showNew, setShowNew] = React.useState(false)
-  const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
-    null
-  )
   const [isPending, startTransition] = React.useTransition()
 
   const {
@@ -40,14 +37,13 @@ export function ChangePasswordCard() {
   })
 
   function onSubmit(values: ChangePasswordInput) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await changePasswordAction(values)
       if (result.success) {
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
         reset()
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
@@ -72,7 +68,6 @@ export function ChangePasswordCard() {
           aria-expanded={expanded}
           onClick={() => {
             setExpanded((prev) => !prev)
-            setFeedback(null)
           }}
           className="text-xs text-muted-foreground hover:text-foreground"
         >
@@ -86,8 +81,6 @@ export function ChangePasswordCard() {
 
       {expanded && (
         <div className="mt-4 border-t border-border pt-4">
-          {feedback && <FormBanner type={feedback.type} message={feedback.message} className="mb-4" />}
-
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 max-w-md" noValidate>
             <div className="space-y-1.5">
               <Label htmlFor="current-password">Current password</Label>
@@ -171,7 +164,6 @@ export function ChangePasswordCard() {
                 onClick={() => {
                   setExpanded(false)
                   reset()
-                  setFeedback(null)
                 }}
               >
                 Cancel

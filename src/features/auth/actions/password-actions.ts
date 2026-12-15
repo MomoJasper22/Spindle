@@ -3,6 +3,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireAuthenticatedUser } from '@/lib/auth/session'
+import { logServerError } from '@/lib/errors'
 import {
   changePasswordSchema,
   type ChangePasswordInput,
@@ -56,11 +57,24 @@ export async function changePasswordAction(
     raw_password: parsed.data.new_password,
   })
 
-  if (!hashError && typeof hashedPassword === 'string') {
-    await admin
+  if (hashError || typeof hashedPassword !== 'string') {
+    await logServerError({
+      source: 'changePasswordAction.hash',
+      error: hashError ?? new Error('Password bcrypt hash failed'),
+      userId: profile.user_id,
+    })
+  } else {
+    const { error: syncError } = await admin
       .from('users')
       .update({ password: hashedPassword })
       .eq('user_id', profile.user_id)
+    if (syncError) {
+      await logServerError({
+        source: 'changePasswordAction.syncUsersPassword',
+        error: syncError,
+        userId: profile.user_id,
+      })
+    }
   }
 
   return {

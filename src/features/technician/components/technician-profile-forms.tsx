@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { FormBanner } from '@/components/shared/form-banner'
+import { toast } from '@/lib/toast'
 import { ProfilePhotoField } from '@/components/shared/profile-photo-field'
 import { signOutAction } from '@/features/auth/actions/auth-actions'
 import { ChangePasswordCard } from '@/features/auth/components/change-password-card'
@@ -26,9 +26,6 @@ interface TechnicianProfileFormsProps {
 }
 
 export function TechnicianProfileForms({ profile }: TechnicianProfileFormsProps) {
-  const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
-    null
-  )
   const [isPending, startTransition] = React.useTransition()
 
   const savedNickname = profile.nickname ?? ''
@@ -51,14 +48,13 @@ export function TechnicianProfileForms({ profile }: TechnicianProfileFormsProps)
   }, [reset, savedNickname])
 
   function onSubmit(values: TechnicianNicknameInput) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await updateTechnicianNicknameAction(values)
       if (result.success) {
         reset({ nickname: values.nickname?.trim() ?? '' })
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
@@ -88,8 +84,6 @@ export function TechnicianProfileForms({ profile }: TechnicianProfileFormsProps)
             currentAvatarPosition={profile.avatar_position}
             fullName={formatFullName(profile)}
           />
-
-          {feedback && <FormBanner type={feedback.type} message={feedback.message} />}
 
           {/* Direct Inline Display Nickname */}
           <form

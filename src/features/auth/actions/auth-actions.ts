@@ -23,7 +23,7 @@ export async function signInAction(input: LoginInput): Promise<AuthActionResult>
   }
 
   const supabase = await createClient()
-  const email = parsed.data.email.toLowerCase()
+  const email = parsed.data.email.trim().toLowerCase()
 
   const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
     email,
@@ -87,7 +87,7 @@ export async function signUpAction(input: SignupInput): Promise<AuthActionResult
   }
 
   const admin = createAdminClient()
-  const email = parsed.data.email.toLowerCase()
+  const email = parsed.data.email.trim().toLowerCase()
 
   const { data: existingUser } = await admin
     .from('users')
@@ -107,8 +107,8 @@ export async function signUpAction(input: SignupInput): Promise<AuthActionResult
     password: parsed.data.password,
     email_confirm: true,
     user_metadata: {
-      first_name: parsed.data.first_name,
-      last_name: parsed.data.last_name,
+      first_name: parsed.data.first_name.trim(),
+      last_name: parsed.data.last_name.trim(),
     },
   })
 
@@ -137,9 +137,9 @@ export async function signUpAction(input: SignupInput): Promise<AuthActionResult
     .from('users')
     .insert({
       auth_user_id: authUserId,
-      first_name: parsed.data.first_name,
-      middle_name: parsed.data.middle_name || null,
-      last_name: parsed.data.last_name,
+      first_name: parsed.data.first_name.trim(),
+      middle_name: parsed.data.middle_name?.trim() || null,
+      last_name: parsed.data.last_name.trim(),
       email,
       password: hashedPassword,
       user_type_id: USER_TYPE_IDS.customer,

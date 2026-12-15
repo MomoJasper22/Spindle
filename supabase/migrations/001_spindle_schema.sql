@@ -117,7 +117,38 @@ VALUES
   ('UTP-ADMIN', 'admin', 'Operations administrator and dispatch manager')
 ON CONFLICT (user_type_id) DO NOTHING;
 
--- 3.2 users (retains password column)
+-- 3.1b service_branches (3NF branch lookup catalog)
+CREATE TABLE public.service_branches (
+  branch_id VARCHAR(20) PRIMARY KEY,
+  branch_name VARCHAR(100) UNIQUE NOT NULL,
+  region VARCHAR(60) NOT NULL,
+  walk_in_address TEXT NOT NULL,
+  contact_email VARCHAR(255) NOT NULL DEFAULT 'customersupport@spindle.com',
+  contact_phone VARCHAR(25) NOT NULL DEFAULT '09123456789',
+  walk_in_hours VARCHAR(100) NOT NULL DEFAULT 'Mon-Sat, 8:00 AM - 5:00 PM',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO public.service_branches (
+  branch_id,
+  branch_name,
+  region,
+  walk_in_address,
+  contact_email,
+  contact_phone,
+  walk_in_hours
+)
+VALUES
+  ('BRN-MMN', 'Metro Manila - North (Quezon City)', 'Metro Manila', 'Timog Ave., Brgy. Sacred Heart, Quezon City, Metro Manila', 'customersupport@spindle.com', '09123456789', 'Mon-Sat, 8:00 AM - 5:00 PM'),
+  ('BRN-MMC', 'Metro Manila - Central (Makati / Pasig)', 'Metro Manila', 'Shaw Blvd., Brgy. Kapitolyo, Pasig City, Metro Manila', 'customersupport@spindle.com', '09123456789', 'Mon-Sat, 8:00 AM - 5:00 PM'),
+  ('BRN-MMS', 'Metro Manila - South (Alabang / Paranaque)', 'Metro Manila', 'Alabang-Zapote Rd., Brgy. Alabang, Muntinlupa City, Metro Manila', 'customersupport@spindle.com', '09123456789', 'Mon-Sat, 8:00 AM - 5:00 PM'),
+  ('BRN-CAL', 'CALABARZON Hub (Sta. Rosa, Laguna)', 'CALABARZON', 'Sta. Rosa - Tagaytay Rd., Brgy. Pulong Sta. Cruz, Sta. Rosa, Laguna', 'customersupport@spindle.com', '09123456789', 'Mon-Sat, 8:00 AM - 5:00 PM'),
+  ('BRN-CEB', 'Central Visayas Hub (Cebu City)', 'Central Visayas', 'Gorordo Ave., Brgy. Lahug, Cebu City, Cebu', 'customersupport@spindle.com', '09123456789', 'Mon-Sat, 8:00 AM - 5:00 PM'),
+  ('BRN-DAV', 'Southern Mindanao Hub (Davao City)', 'Davao Region', 'J.P. Laurel Ave., Brgy. Bajada, Davao City, Davao del Sur', 'customersupport@spindle.com', '09123456789', 'Mon-Sat, 8:00 AM - 5:00 PM')
+ON CONFLICT (branch_name) DO NOTHING;
+
+-- 3.2 users (retains password column + 1NF atomic address + 3NF FKs)
 CREATE TABLE public.users (
   user_id VARCHAR(20) PRIMARY KEY DEFAULT public.generate_alphanumeric_id('USR'),
   auth_user_id UUID UNIQUE REFERENCES auth.users(id) ON DELETE CASCADE,
@@ -129,7 +160,7 @@ CREATE TABLE public.users (
   password VARCHAR(255) NOT NULL,
   phone VARCHAR(25),
   user_type_id VARCHAR(20) NOT NULL REFERENCES public.user_types(user_type_id),
-  branch_location VARCHAR(100),
+  branch_location VARCHAR(100) CONSTRAINT fk_users_branch_location REFERENCES public.service_branches(branch_name) ON UPDATE CASCADE ON DELETE RESTRICT,
   avatar_url TEXT NULL,
   avatar_position JSONB NOT NULL DEFAULT '{"x":50,"y":50,"zoom":1}'::jsonb,
   admin_permissions TEXT[] NULL,
@@ -146,6 +177,13 @@ CREATE TABLE public.users (
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT chk_users_password_nonempty CHECK (LENGTH(TRIM(password)) > 0),
+  CONSTRAINT chk_users_email_normalized CHECK (email = LOWER(TRIM(email)) AND POSITION('@' IN email) > 1),
+  CONSTRAINT chk_users_phone_ph_format CHECK (
+    phone IS NULL
+    OR phone ~ '^(\+63\s?9\d{2}[\s-]?\d{3}[\s-]?\d{4}|09\d{2}[\s-]?\d{3}[\s-]?\d{4}|\+63\s?2[\s-]?\d{4}[\s-]?\d{4})$'
+  ),
+  CONSTRAINT chk_users_zip_code_format CHECK (address_zip_code IS NULL OR address_zip_code ~ '^\d{4}$'),
   CONSTRAINT chk_users_admin_permissions_valid CHECK (
     admin_permissions IS NULL
     OR (
@@ -1150,6 +1188,7 @@ CREATE TRIGGER trg_repair_sync_appointment
 -- ----------------------------------------------------------------------------
 
 ALTER TABLE public.user_types ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.service_branches ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.customer_appliances ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.repair ENABLE ROW LEVEL SECURITY;
@@ -1162,6 +1201,13 @@ CREATE POLICY user_types_select_authenticated
   ON public.user_types
   FOR SELECT
   TO authenticated
+  USING (TRUE);
+
+-- service_branches
+CREATE POLICY service_branches_select_public
+  ON public.service_branches
+  FOR SELECT
+  TO anon, authenticated
   USING (TRUE);
 
 -- users

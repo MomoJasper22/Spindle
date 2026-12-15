@@ -26,7 +26,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { FormBanner } from '@/components/shared/form-banner'
+import { toast } from '@/lib/toast'
 import { PhilippineAddressFields } from '@/components/shared/ph-address-fields'
 import { ProfilePhotoField } from '@/components/shared/profile-photo-field'
 import { Badge } from '@/components/ui/badge'
@@ -75,7 +75,6 @@ export function OnboardingForm({
   const [showProposeSpecs, setShowProposeSpecs] = React.useState(
     assignedSpecializations.length === 0
   )
-  const [serverError, setServerError] = React.useState<string | null>(null)
   const [isPending, startTransition] = React.useTransition()
 
   const {
@@ -112,7 +111,6 @@ export function OnboardingForm({
   const watchedZip = useWatch({ control, name: 'address_zip_code' })
 
   async function handleNextStep() {
-    setServerError(null)
     if (step === 1) {
       const valid = await trigger(['phone', 'branch_location'])
       if (valid) setStep(2)
@@ -138,11 +136,10 @@ export function OnboardingForm({
   }
 
   function onSubmit(values: OnboardingInput) {
-    setServerError(null)
     startTransition(async () => {
       const result = await completeOnboardingAction(values)
       if (result && !result.success) {
-        setServerError(result.error)
+        toast.error(result.error)
       }
     })
   }
@@ -412,8 +409,6 @@ export function OnboardingForm({
       </CardHeader>
 
       <CardContent className="pt-6">
-        <FormBanner type="error" message={serverError} className="mb-5" />
-
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-6" noValidate>
           {hasPrefilledAdminDetails ? (
             renderTechnicianCredentialsStep()

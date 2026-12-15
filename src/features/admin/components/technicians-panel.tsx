@@ -35,8 +35,8 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
+import { toast } from '@/lib/toast'
 import { EmptyState } from '@/components/shared/empty-state'
-import { FormBanner } from '@/components/shared/form-banner'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge } from '@/components/shared/status-badge'
 import { UserAvatar } from '@/components/shared/user-avatar'
@@ -94,9 +94,6 @@ export function TechniciansPanel({
   )
   const [editingTech, setEditingTech] = React.useState<UserWithRole | null>(null)
   const [assignOpen, setAssignOpen] = React.useState(false)
-  const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
-    null
-  )
   const [isPending, startTransition] = React.useTransition()
 
   const techUsers = React.useMemo(
@@ -155,7 +152,6 @@ export function TechniciansPanel({
       specializations: user.specializations ?? [],
       certification_no: user.certification_no ?? '',
     })
-    setFeedback(null)
   }
 
   function openAssignModal(defaultTechId?: string) {
@@ -166,44 +162,40 @@ export function TechniciansPanel({
       scheduled_date: firstTicket?.scheduled_date ?? todayISO,
       time_slot: TIME_SLOTS[0],
     })
-    setFeedback(null)
     setAssignOpen(true)
   }
 
   function onEditSubmit(values: AdminTechProfileInput) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminUpdateTechProfileAction(values)
       if (result.success) {
         setEditingTech(null)
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
   function onAssignSubmit(values: AdminAssignTechInput) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminAssignTechnicianAction(values)
       if (result.success) {
         setAssignOpen(false)
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
   function handleDeactivateTech(userId: string, nextActive: boolean) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminToggleUserActiveAction(userId, nextActive)
       if (result.success) {
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
@@ -230,10 +222,6 @@ export function TechniciansPanel({
       </CardHeader>
 
       <CardContent className="space-y-4">
-        {feedback && !editingTech && !assignOpen && (
-          <FormBanner type={feedback.type} message={feedback.message} />
-        )}
-
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <div className="relative flex-1 max-w-sm">
             <Search
@@ -555,8 +543,6 @@ export function TechniciansPanel({
             </DialogDescription>
           </DialogHeader>
 
-          {feedback && editingTech && <FormBanner type={feedback.type} message={feedback.message} />}
-
           <form onSubmit={editForm.handleSubmit(onEditSubmit)} className="space-y-4" noValidate>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
@@ -682,8 +668,6 @@ export function TechniciansPanel({
               Locks the repair ticket and daily time slot to prevent double-booking conflicts.
             </DialogDescription>
           </DialogHeader>
-
-          {feedback && assignOpen && <FormBanner type={feedback.type} message={feedback.message} />}
 
           <form onSubmit={assignForm.handleSubmit(onAssignSubmit)} className="space-y-4" noValidate>
             <div className="space-y-1.5">

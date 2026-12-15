@@ -787,16 +787,16 @@ export async function updateCustomerProfileAction(
   const { error } = await supabase
     .from('users')
     .update({
-      first_name: parsed.data.first_name,
-      middle_name: parsed.data.middle_name || null,
-      last_name: parsed.data.last_name,
+      first_name: parsed.data.first_name.trim(),
+      middle_name: parsed.data.middle_name?.trim() || null,
+      last_name: parsed.data.last_name.trim(),
       phone: normalizePHPhone(parsed.data.phone),
-      branch_location: parsed.data.branch_location,
-      address_street: parsed.data.address_street,
-      address_barangay: parsed.data.address_barangay,
-      address_city: parsed.data.address_city,
-      address_province: parsed.data.address_province,
-      address_zip_code: parsed.data.address_zip_code,
+      branch_location: parsed.data.branch_location.trim(),
+      address_street: parsed.data.address_street.trim(),
+      address_barangay: parsed.data.address_barangay.trim(),
+      address_city: parsed.data.address_city.trim(),
+      address_province: parsed.data.address_province.trim(),
+      address_zip_code: parsed.data.address_zip_code.trim(),
     })
     .eq('user_id', profile.user_id)
 

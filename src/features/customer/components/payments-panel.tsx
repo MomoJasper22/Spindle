@@ -36,7 +36,7 @@ import {
 } from '@/components/ui/select'
 import { ApplianceIcon } from '@/components/shared/appliance-icons'
 import { EmptyState } from '@/components/shared/empty-state'
-import { FormBanner } from '@/components/shared/form-banner'
+import { toast, useInitialToast } from '@/lib/toast'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge } from '@/components/shared/status-badge'
 import { SERVICE_FEE_LABEL, SERVICE_TYPES, getApplianceDisplayName } from '@/lib/constants'
@@ -179,11 +179,10 @@ export function PaymentsPanel({
   const [refundTarget, setRefundTarget] = React.useState<RepairDetailView | null>(null)
   const [refundReason, setRefundReason] = React.useState('')
   const [expandedReceiptId, setExpandedReceiptId] = React.useState<string | null>(null)
-  const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
-    initialNotice
-  )
   const [isRedirecting, setIsRedirecting] = React.useState(false)
   const [isPending, startTransition] = React.useTransition()
+
+  useInitialToast(initialNotice)
 
   const filteredBills = React.useMemo(() => {
     if (filter === 'due') return unifiedBills.filter((b) => b.summary.canAcceptOnlinePayment)
@@ -225,20 +224,18 @@ export function PaymentsPanel({
       amount_php: summary.payableRemaining,
       remarks: '',
     })
-    setFeedback(null)
     setDialogOpen(true)
   }
 
   function onSubmit(values: CustomerPaymentInput) {
     if (isRedirecting) return
-    setFeedback(null)
     startTransition(async () => {
       const result = await createTicketPaymentCheckoutAction(values)
       if (result.success && result.data?.checkoutUrl) {
         setIsRedirecting(true)
         window.location.assign(result.data.checkoutUrl)
       } else if (!result.success) {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
@@ -246,15 +243,14 @@ export function PaymentsPanel({
   function handleRefundSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!refundTarget) return
-    setFeedback(null)
     startTransition(async () => {
       const result = await customerRequestRefundAction(refundTarget.ticket_id, refundReason)
       if (result.success) {
         setRefundTarget(null)
         setRefundReason('')
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
@@ -279,12 +275,6 @@ export function PaymentsPanel({
           </Button>
         )}
       </div>
-
-      {feedback && !dialogOpen && !refundTarget && (
-        <div className="shrink-0">
-          <FormBanner type={feedback.type} message={feedback.message} />
-        </div>
-      )}
 
       {/* Full-width Net Total Paid Summary Strip (Balance Due card moved to Home) */}
       {unifiedBills.length > 0 && (
@@ -499,7 +489,6 @@ export function PaymentsPanel({
                             size="sm"
                             className="w-full border-amber-300 text-amber-900 hover:bg-amber-50"
                             onClick={() => {
-                              setFeedback(null)
                               setRefundReason('')
                               setRefundTarget(ticket)
                             }}
@@ -642,8 +631,6 @@ export function PaymentsPanel({
             </DialogDescription>
           </DialogHeader>
 
-          {feedback && dialogOpen && <FormBanner type={feedback.type} message={feedback.message} />}
-
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
             <div className="space-y-1.5">
               <Label htmlFor="pay-ticket">Which booking are you paying for?</Label>
@@ -748,8 +735,6 @@ export function PaymentsPanel({
                 : 'Request refund for your cancelled booking.'}
             </DialogDescription>
           </DialogHeader>
-
-          {feedback && refundTarget && <FormBanner type={feedback.type} message={feedback.message} />}
 
           {refundTarget && (() => {
             const rs = getTicketPaymentSummary(refundTarget)

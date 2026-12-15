@@ -7,6 +7,59 @@ export const SERVICE_BRANCHES = [
   'Southern Mindanao Hub (Davao City)',
 ] as const
 
+export const SUPPORT_CONTACT = {
+  email: 'customersupport@spindle.com',
+  phone: '09123456789',
+  emailHref: 'mailto:customersupport@spindle.com',
+  phoneHref: 'tel:09123456789',
+  walkInHours: 'Mon – Sat, 8:00 AM – 5:00 PM',
+} as const
+
+export const SERVICE_BRANCH_DETAILS = [
+  {
+    branch_id: 'BRN-MMN',
+    branch_name: 'Metro Manila - North (Quezon City)',
+    region: 'Metro Manila',
+    walk_in_address: 'Timog Ave., Brgy. Sacred Heart, Quezon City, Metro Manila',
+    walk_in_hours: SUPPORT_CONTACT.walkInHours,
+  },
+  {
+    branch_id: 'BRN-MMC',
+    branch_name: 'Metro Manila - Central (Makati / Pasig)',
+    region: 'Metro Manila',
+    walk_in_address: 'Shaw Blvd., Brgy. Kapitolyo, Pasig City, Metro Manila',
+    walk_in_hours: SUPPORT_CONTACT.walkInHours,
+  },
+  {
+    branch_id: 'BRN-MMS',
+    branch_name: 'Metro Manila - South (Alabang / Paranaque)',
+    region: 'Metro Manila',
+    walk_in_address: 'Alabang-Zapote Rd., Brgy. Alabang, Muntinlupa City, Metro Manila',
+    walk_in_hours: SUPPORT_CONTACT.walkInHours,
+  },
+  {
+    branch_id: 'BRN-CAL',
+    branch_name: 'CALABARZON Hub (Sta. Rosa, Laguna)',
+    region: 'CALABARZON',
+    walk_in_address: 'Sta. Rosa - Tagaytay Rd., Brgy. Pulong Sta. Cruz, Sta. Rosa, Laguna',
+    walk_in_hours: SUPPORT_CONTACT.walkInHours,
+  },
+  {
+    branch_id: 'BRN-CEB',
+    branch_name: 'Central Visayas Hub (Cebu City)',
+    region: 'Central Visayas',
+    walk_in_address: 'Gorordo Ave., Brgy. Lahug, Cebu City, Cebu',
+    walk_in_hours: SUPPORT_CONTACT.walkInHours,
+  },
+  {
+    branch_id: 'BRN-DAV',
+    branch_name: 'Southern Mindanao Hub (Davao City)',
+    region: 'Davao Region',
+    walk_in_address: 'J.P. Laurel Ave., Brgy. Bajada, Davao City, Davao del Sur',
+    walk_in_hours: SUPPORT_CONTACT.walkInHours,
+  },
+] as const
+
 export const APPLIANCE_CATEGORIES = [
   'Split-Type Aircon',
   'Window-Type Aircon',

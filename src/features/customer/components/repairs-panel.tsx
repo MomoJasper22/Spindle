@@ -39,7 +39,7 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
 import { EmptyState } from '@/components/shared/empty-state'
-import { FormBanner } from '@/components/shared/form-banner'
+import { toast, useInitialToast } from '@/lib/toast'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge, TicketSourceBadge, getCustomerStatusLabel } from '@/components/shared/status-badge'
 import {
@@ -123,11 +123,10 @@ export function RepairsPanel({
     Boolean(defaultOpen && activeAppliances.length > 0)
   )
   const [rescheduleTarget, setRescheduleTarget] = React.useState<AppointmentDetailView | null>(null)
-  const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
-    initialNotice
-  )
   const [isRedirecting, setIsRedirecting] = React.useState(false)
   const [isPending, startTransition] = React.useTransition()
+
+  useInitialToast(initialNotice)
 
   const bookForm = useForm<RepairBookingInput>({
     resolver: zodResolver(repairBookingSchema) as never,
@@ -187,7 +186,6 @@ export function RepairsPanel({
       service_address: defaultServiceAddress,
       remarks: '',
     })
-    setFeedback(null)
     setBookDialogOpen(true)
   }
 
@@ -199,44 +197,40 @@ export function RepairsPanel({
       time_slot: apt.time_slot,
       remarks: apt.remarks ?? '',
     })
-    setFeedback(null)
   }
 
   function onBookSubmit(values: RepairBookingInput) {
     if (isRedirecting) return
-    setFeedback(null)
     startTransition(async () => {
       const result = await createBookingCheckoutAction(values)
       if (result.success && result.data?.checkoutUrl) {
         setIsRedirecting(true)
         window.location.assign(result.data.checkoutUrl)
       } else if (!result.success) {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
   function onRescheduleSubmit(values: RescheduleAppointmentInput) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await rescheduleAppointmentAction(values)
       if (result.success) {
         setRescheduleTarget(null)
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
   function handleCancelTicket(ticketId: string) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await cancelRepairTicketAction(ticketId)
       if (result.success) {
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
@@ -288,10 +282,6 @@ export function RepairsPanel({
           </Button>
         )}
       </div>
-
-      {feedback && !bookDialogOpen && !rescheduleTarget && (
-        <FormBanner type={feedback.type} message={feedback.message} />
-      )}
 
       {repairs.length > 0 && (
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -525,8 +515,6 @@ export function RepairsPanel({
               Pick your appliance, describe what is happening, and choose how you want to pay via PayMongo to place your booking.
             </DialogDescription>
           </DialogHeader>
-
-          {feedback && bookDialogOpen && <FormBanner type={feedback.type} message={feedback.message} />}
 
           <form onSubmit={bookForm.handleSubmit(onBookSubmit)} className="space-y-4" noValidate>
             <div className="space-y-1.5">
@@ -800,10 +788,6 @@ export function RepairsPanel({
               Pick a new date and time window that fits your schedule.
             </DialogDescription>
           </DialogHeader>
-
-          {feedback && rescheduleTarget && (
-            <FormBanner type={feedback.type} message={feedback.message} />
-          )}
 
           <form
             onSubmit={rescheduleForm.handleSubmit(onRescheduleSubmit)}

@@ -8,14 +8,13 @@ import { Eye, EyeOff, Loader2, UserPlus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { FormBanner } from '@/components/shared/form-banner'
+import { toast } from '@/lib/toast'
 import { signUpAction } from '@/features/auth/actions/auth-actions'
 import { signupSchema, type SignupInput } from '@/features/auth/schemas/auth-schemas'
 
 export function SignupForm() {
   const [showPassword, setShowPassword] = React.useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = React.useState(false)
-  const [serverError, setServerError] = React.useState<string | null>(null)
   const [isPending, startTransition] = React.useTransition()
 
   const {
@@ -36,11 +35,10 @@ export function SignupForm() {
   })
 
   function onSubmit(values: SignupInput) {
-    setServerError(null)
     startTransition(async () => {
       const result = await signUpAction(values)
       if (result && !result.success) {
-        setServerError(result.error)
+        toast.error(result.error)
       }
     })
   }
@@ -55,8 +53,6 @@ export function SignupForm() {
           Save your appliances and book trusted home visits across the Philippines.
         </p>
       </div>
-
-      <FormBanner type="error" message={serverError} />
 
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
         <div className="grid gap-3 sm:grid-cols-2">

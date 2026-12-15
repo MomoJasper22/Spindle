@@ -34,8 +34,8 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
+import { toast } from '@/lib/toast'
 import { EmptyState } from '@/components/shared/empty-state'
-import { FormBanner } from '@/components/shared/form-banner'
 import { PhilippineAddressFields } from '@/components/shared/ph-address-fields'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge } from '@/components/shared/status-badge'
@@ -108,9 +108,6 @@ export function UsersPanel({
   const [editingUser, setEditingUser] = React.useState<UserWithRole | null>(null)
   const [createAccessMode, setCreateAccessMode] = React.useState<'full' | 'limited'>('full')
   const [editAccessMode, setEditAccessMode] = React.useState<'full' | 'limited'>('full')
-  const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
-    null
-  )
   const [isPending, startTransition] = React.useTransition()
 
   const isActingFullAdmin = currentAdminPermissions === null
@@ -190,7 +187,6 @@ export function UsersPanel({
       certification_no: '',
       admin_permissions: initialMode === 'full' ? null : grantableFeatures.slice(0, 1).map((f) => f.key),
     })
-    setFeedback(null)
     setCreateOpen(true)
   }
 
@@ -215,11 +211,9 @@ export function UsersPanel({
       is_active: user.is_active,
       admin_permissions: isLimited ? user.admin_permissions : null,
     })
-    setFeedback(null)
   }
 
   function onCreateSubmit(values: AdminCreateUserInput) {
-    setFeedback(null)
     const payload: AdminCreateUserInput = {
       ...values,
       admin_permissions:
@@ -230,22 +224,21 @@ export function UsersPanel({
           : null,
     }
     if (payload.role === 'admin' && createAccessMode === 'limited' && (!payload.admin_permissions || payload.admin_permissions.length === 0)) {
-      setFeedback({ type: 'error', message: 'Select at least one admin feature for a limited admin.' })
+      toast.error('Select at least one admin feature for a limited admin.')
       return
     }
     startTransition(async () => {
       const result = await adminCreateUserAction(payload)
       if (result.success) {
         setCreateOpen(false)
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
   function onEditSubmit(values: AdminUpdateUserInput) {
-    setFeedback(null)
     const isSelf = editingUser?.user_id === currentAdminId
     const lockedRole = editingUser?.user_types?.type_name ?? 'customer'
     const keepCritical = !isActingFullAdmin || Boolean(editingUser?.is_system_admin) || isSelf
@@ -273,40 +266,38 @@ export function UsersPanel({
       editAccessMode === 'limited' &&
       (!payload.admin_permissions || payload.admin_permissions.length === 0)
     ) {
-      setFeedback({ type: 'error', message: 'Select at least one admin feature for a limited admin.' })
+      toast.error('Select at least one admin feature for a limited admin.')
       return
     }
     startTransition(async () => {
       const result = await adminUpdateUserAction(payload)
       if (result.success) {
         setEditingUser(null)
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
   function handleToggleActive(userId: string, nextActive: boolean) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminToggleUserActiveAction(userId, nextActive)
       if (result.success) {
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
   function handleDeleteUser(userId: string) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminDeleteUserAction(userId)
       if (result.success) {
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
@@ -441,10 +432,6 @@ export function UsersPanel({
       </CardHeader>
 
       <CardContent className="space-y-4">
-        {feedback && !createOpen && !editingUser && (
-          <FormBanner type={feedback.type} message={feedback.message} />
-        )}
-
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <div className="relative flex-1 max-w-sm">
             <Search
@@ -708,8 +695,6 @@ export function UsersPanel({
             </DialogDescription>
           </DialogHeader>
 
-          {feedback && createOpen && <FormBanner type={feedback.type} message={feedback.message} />}
-
           <form
             onSubmit={createForm.handleSubmit(onCreateSubmit)}
             className="space-y-4"
@@ -927,13 +912,10 @@ export function UsersPanel({
             </DialogDescription>
           </DialogHeader>
 
-          {feedback && editingUser && <FormBanner type={feedback.type} message={feedback.message} />}
-
           {editingUser?.user_id === currentAdminId && !isActingFullAdmin && (
-            <FormBanner
-              type="error"
-              message="Limited administrators cannot edit their own profile details here. Use Profile & Security to update your photo or password."
-            />
+            <p className="rounded-lg border border-border bg-muted/50 px-3.5 py-2.5 text-xs text-muted-foreground">
+              Limited administrators cannot edit their own profile details here. Use Profile &amp; Security to update your photo or password.
+            </p>
           )}
 
           <form onSubmit={editForm.handleSubmit(onEditSubmit)} className="space-y-4" noValidate>

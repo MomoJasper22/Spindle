@@ -3,9 +3,13 @@ import Link from 'next/link'
 import {
   ArrowRight,
   CalendarClock,
+  Clock,
   CreditCard,
+  Mail,
   MapPin,
+  Phone,
   ShieldCheck,
+  Store,
 } from 'lucide-react'
 import { SpindleLogo } from '@/components/shared/spindle-logo'
 import { Button } from '@/components/ui/button'
@@ -18,6 +22,7 @@ import {
   SERVICE_BOOKING_FEES_PHP,
   SERVICE_BRANCHES,
   SERVICE_FULL_PRICES_PHP,
+  SUPPORT_CONTACT,
 } from '@/lib/constants'
 
 const MIN_DOWN_PAYMENT_PHP = Math.min(...Object.values(SERVICE_BOOKING_FEES_PHP))
@@ -162,16 +167,16 @@ export default function LandingPage() {
         {/* Appliances We Care For */}
         <ApplianceRepairSection />
 
-        {/* Supported Service Hubs */}
+        {/* Supported Service Hubs, Contact Us & Walk-In Details */}
         <section id="service-areas" className="border-t border-border bg-background">
-          <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16">
+          <div className="mx-auto max-w-6xl space-y-8 px-4 py-12 sm:px-6 sm:py-16">
             <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
               <div className="space-y-1.5">
                 <h2 className="font-heading text-xl font-bold text-foreground sm:text-2xl">
                   Where We Come to You
                 </h2>
                 <p className="text-sm text-muted-foreground">
-                  Book home and storefront visits across Metro Manila, Laguna, Cebu, and Davao.
+                  Book home visits or drop by a service hub across Metro Manila, Laguna, Cebu, and Davao.
                 </p>
               </div>
 
@@ -185,6 +190,66 @@ export default function LandingPage() {
                     <span>{branch}</span>
                   </div>
                 ))}
+              </div>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="rounded-2xl border border-border bg-card p-5 shadow-[0_8px_24px_-12px_rgba(20,27,41,0.08)] sm:p-6">
+                <div className="flex items-start gap-3">
+                  <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-tint text-primary">
+                    <Phone className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <h3 className="font-heading text-base font-bold text-foreground sm:text-lg">
+                      Contact Us
+                    </h3>
+                    <p className="text-sm text-muted-foreground">
+                      Need help choosing a service, checking parts, or booking by phone? Reach our customer support desk directly.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap">
+                  <a
+                    href={SUPPORT_CONTACT.emailHref}
+                    className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border bg-muted/40 px-3.5 py-2 text-sm font-semibold text-foreground transition-colors hover:border-primary/40 hover:bg-primary-tint/50 hover:text-primary"
+                  >
+                    <Mail className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                    <span className="truncate">{SUPPORT_CONTACT.email}</span>
+                  </a>
+                  <a
+                    href={SUPPORT_CONTACT.phoneHref}
+                    className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border bg-muted/40 px-3.5 py-2 text-sm font-semibold tabular-nums text-foreground transition-colors hover:border-primary/40 hover:bg-primary-tint/50 hover:text-primary"
+                  >
+                    <Phone className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                    <span>{SUPPORT_CONTACT.phone}</span>
+                  </a>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-border bg-card p-5 shadow-[0_8px_24px_-12px_rgba(20,27,41,0.08)] sm:p-6">
+                <div className="flex items-start gap-3">
+                  <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-tint text-primary">
+                    <Store className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <h3 className="font-heading text-base font-bold text-foreground sm:text-lg">
+                      Walk-In &amp; Counter Service
+                    </h3>
+                    <p className="text-sm text-muted-foreground">
+                      Prefer to talk in person or bring a smaller unit in? Walk into any Spindle service hub above for counter bookings, drop-off diagnostics, or on-site inquiries.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-dashed border-border pt-3.5 text-xs font-medium text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                    <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                    <span>Walk-in hours: {SUPPORT_CONTACT.walkInHours}</span>
+                  </span>
+                  <span>&middot;</span>
+                  <span>Cash, GCash, Maya, QR Ph &amp; Card accepted</span>
+                </div>
               </div>
             </div>
           </div>
@@ -260,7 +325,7 @@ export default function LandingPage() {
               Appliances
             </a>
             <a href="#service-areas" className="hover:text-foreground">
-              Service Areas
+              Service Areas &amp; Contact
             </a>
             <Link href="/login" className="hover:text-foreground">
               Sign In

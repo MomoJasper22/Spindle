@@ -103,7 +103,7 @@ components:
 
 ## Overview
 
-**Tactile Service Passbook** models Spindle on physical Philippine service booklets and neighborhood repair receipts rather than cold dark-card SaaS dashboards. Every customer-facing page stays uncluttered, jargon-free, and comfortable to scan on a phone, while Technician and Admin workspaces carry dense operational controls in calm, segmented pages.
+**Tactile Service Passbook** models Spindle on physical Philippine service booklets and neighborhood repair receipts rather than cold dark-card SaaS dashboards. Every public and customer-facing page stays calm, jargon-free, and comfortable to scan on a phone (`390px`), while Technician and Admin workspaces carry dense operational controls (`1440px` tables paired with mobile card lists) inside a crisp ink-navy chrome.
 
 ## Colors
 
@@ -113,51 +113,54 @@ components:
 | Primary Hover | `#0B5E58` | `--primary-hover` | Hover fill for primary buttons |
 | Primary Tint | `#E6F4F1` | `--primary-tint` | Active nav pills, icon wells, subtle focus washes |
 | Alabaster Ground | `#F8F7F4` | `--background` | Page canvas across public, customer, technician, and admin shells |
-| Paper Surface | `#FFFFFF` | `--card` | Elevated cardstock panels, modals, passbook slips, header chrome |
+| Paper Surface | `#FFFFFF` | `--card` | Elevated cardstock panels, modals, passbook slips, header chrome, floating toasts |
 | Muted Paper | `#F1EFE9` | `--muted` | Subtle recessed containers, filter pills, skeleton placeholders |
 | Ink Navy | `#141B29` | `--foreground`, `--sidebar` | Headings, body ink, Service Passbook header strip, staff desktop sidebar |
 | Warm Border | `#E6E1D6` | `--border` | Card hairlines, dashed receipt dividers, bottom-nav borders |
 | Input Border | `#D1C9BA` | `--input` | Form controls (`Input`, `Select`, `Textarea`) |
 | Muted Ink | `#475569` | `--muted-foreground` | Secondary copy and captions (>= 4.5:1 contrast on `#F8F7F4` and `#FFFFFF`) |
-| Amber Ink | `#B45309` | `--amber-ink` | Step numbers, pending verification status badges |
-| Destructive Rose | `#BE123C` | `--destructive` | Validation errors, cancellation confirmations |
+| Amber Ink | `#B45309` | `--amber-ink` | Step numbers, pending verification status badges, Balance Due attention borders |
+| Destructive Rose | `#BE123C` | `--destructive` | Validation errors, cancellation confirmations, error toasts |
 
 ## Typography
 
-- **Display & Headings (`--font-heading`):** `Bricolage Grotesque` (weights `500`, `600`, `700`), `letter-spacing: -0.02em` on `h1–h3`, `text-wrap: balance`.
-- **Body & Controls (`--font-sans`):** `Manrope` (weights `400`, `500`, `600`, `700`), `line-height: 1.55`, `text-wrap: pretty` on `p, li`.
-- **Tabular Data & Staff Reference IDs (`--font-mono`):** `JetBrains Mono` (`400`, `500`, `600`) paired with `.tabular-nums` for PHP amounts, staff reference codes (`RPR-...`, `PAY-...`), and receipt confirmation numbers.
+- **Display & Headings (`--font-heading`):** `Bricolage Grotesque` (`500`, `600`, `700`), `letter-spacing: -0.02em` on `h1–h3`, `text-wrap: balance`.
+- **Body & Controls (`--font-sans`):** `Manrope` (`400`, `500`, `600`, `700`), `line-height: 1.55`, `text-wrap: pretty` on `p, li`.
+- **Tabular Data & Staff Reference IDs (`--font-mono`):** `JetBrains Mono` (`400`, `500`, `600`) paired with `.tabular-nums` for PHP amounts, phone numbers, reference codes (`TKT-...`, `PAY-...`), and receipt numbers.
 
-## Layout
+## Surfaces & Navigation Shells
 
-- **Customer Surface (Sidebar-Free):**
-  - Desktop (`>= md`): Sticky white top header (`h-16`) with 5 top links (`Home`, `Appliances`, `Bookings`, `Payments`, `Profile`) and `UserAvatar` indicator. Never renders a sidebar.
-  - Mobile (`< md`): Compact top header (`h-14`) + fixed 5-tab bottom navigation bar (`pb-safe`) with >= `44×44px` hit targets.
+- **Public Landing (`/`):**
+  - Hero with warm photo overlay + single primary CTA (`Schedule a Visit`) + signature **Service Passbook** card.
+  - **Where We Come to You (`#service-areas`)**: 6 regional branch hub pills paired with a 2-column **Contact Us** (`customersupport@spindle.com`, `09123456789`) & **Walk-In & Counter Service** (`Mon – Sat, 8:00 AM – 5:00 PM`) passbook strip.
+- **Customer Portal (`/customer/*`, Sidebar-Free):**
+  - Desktop (`>= md`): Sticky white top header (`h-16`) with real-time pathname highlighting across `Home`, `Appliances`, `Bookings`, `Payments`, `Profile`, plus `NotificationBellLink` and `UserAvatar`.
+  - Mobile (`< md`): Compact top bar with notifications bell (`h-14`) + fixed 5-tab bottom navigation (`pb-safe`) with `>= 44×44px` touch targets.
+  - Key layouts: **Home** puts the **Balance Due** card directly above the 3-up KPI row (`Appliances`, `Active Bookings`, `Total Paid`) and upcoming passbook preview (no redundant recent-updates list); **Appliances** pairs the search input with a clean **Appliance Type dropdown** beside it (using `Select`) and displays each unit's custom `appliance_name` as the card title; **Payments** renders a full-width `Net Total Paid` summary strip and expandable receipts with non-refundable **Service Fee** clarity.
 - **Technician & Admin Portals (`PortalShell`):**
-  - Desktop (`>= md`): Fixed `16rem` `#141B29` sidebar with role navigation and a **clickable bottom-left user profile footer** (`<Link href="/${role}/profile">`) showing `UserAvatar`, full name, email, and branch.
-  - Mobile (`< md`): Top bar + slide-in navigation drawer (with clickable bottom profile footer) + fixed mobile bottom bar (`More` drawer overflow on Admin).
-- **Responsive Data Display:** Wide multi-column tables (`hidden md:block`) are paired with stacked card lists (`md:hidden`) on mobile (`390px` safe, zero horizontal overflow).
+  - Desktop (`>= md`): Fixed `16rem` `#141B29` sidebar with role/RBAC links (`Admin` includes `Overview`, `Repair Tickets`, `Payments Ledger`, `Revenue`, `Technicians`, `Appliances`, `Users & Roles`, `Notifications`) and clickable bottom-left user profile footer.
+  - Mobile (`< md`): Top bar (with `NotificationBellLink`) + slide-in navigation drawer + fixed bottom bar (`More` overflow drawer on Admin).
+  - **Dense Responsive Data:** Desktop tables (`hidden md:block`) use compact `px-2.5 py-3` cell padding and `truncate` constraints so 7-column Admin tables fit cleanly inside `1440px` without horizontal overflow; phones (`md:hidden`) render stacked cards at `390px`.
 
-## Elevation & Depth
+## Feedback, Toasts & Validation Patterns
 
-- **Standard Card:** `1px` `#E6E1D6` border + soft bottom elevation (`shadow-[0_8px_24px_-12px_rgba(20,27,41,0.08)]`).
-- **Signature Passbook Card:** `2px` `#141B29` border, `#141B29` top header strip, dashed dividers between rows (`divide-dashed`), and soft blurred elevation (`shadow-[0_18px_36px_-14px_rgba(20,27,41,0.18),0_4px_12px_rgba(20,27,41,0.06)]`).
-- **Mobile Modals & Drawers:** Bottom-anchored sheets on phones (`rounded-t-2xl pb-safe`), centered dialogs on desktop (`sm:rounded-2xl`).
+- **Global Floating Toasts (`src/components/ui/toaster.tsx` + `src/lib/toast.ts`):**
+  - All form submissions, server action confirmations, callback query notices (`useInitialToast`), and error responses render as floating paper cards (`z-[100]`, top-right on `>= sm`, full-width top inset on mobile so they never overlap fixed bottom navigation).
+  - Success/info toasts auto-dismiss after `4.5s` and error toasts after `6s`, pausing on hover/focus with explicit dismiss buttons and `role="status"` / `role="alert"` semantics.
+  - Inline action status banners (`FormBanner`) are prohibited so pages and modals stay clean and free of layout jumps.
+- **Field Validation & Persistent Domain Callouts:**
+  - Keep field-level Zod messages (`<p role="alert" className="text-xs font-medium text-destructive">`) directly under invalid inputs.
+  - Persistent static domain-state callouts (e.g., cancelled visit explanation inside `BookingDetailView`, fully-settled payment state in `JobWorkbenchDrawer`) remain contextual inside their respective passbook sections.
 
-## Shapes
+## Elevation, Depth & Shapes
 
-- Outer cards and modals use `rounded-2xl` (`1rem`); buttons and inputs use `rounded-lg` (`0.75rem`) / `rounded-xl`; status pills use `rounded-full`.
-- `UserAvatar` crops circularly (`rounded-full overflow-hidden`) while applying non-destructive CSS transforms (`scale(zoom)`, `translate(x%, y%)`) from `{ x, y, zoom }`.
-
-## Components
-
-- **`StatusBadge` (`src/components/shared/status-badge.tsx`):** Supports `audience="customer"` (maps `pending` -> `Requested`, `assigned` -> `Technician Assigned`, `awaiting_payment` -> `Ready for Payment`, `completed` -> `Done`, `pending_verification` -> `Checking Details`) and `audience="staff"`.
-- **`ProfilePhotoField` (`src/components/shared/profile-photo-field.tsx`):** Upload image to Supabase `avatars` bucket and open the interactive **Adjust Position** editor (pointer & touch drag pan + `1.0x–2.5x` zoom + live circular preview).
-- **`ApplianceRepairSection` & `BookingDetailView`:** Progressive disclosure via detail `Sheet` and dedicated `[ticketId]` route with a 4-step passbook tracker.
+- **Standard Card:** `1px` `#E6E1D6` border + soft elevation (`shadow-[0_8px_24px_-12px_rgba(20,27,41,0.08)]`), `rounded-2xl`.
+- **Signature Passbook Card:** `2px` `#141B29` border, `#141B29` top header strip, `divide-dashed` dividers, soft blurred elevation (`shadow-[0_18px_36px_-14px_rgba(20,27,41,0.18),0_4px_12px_rgba(20,27,41,0.06)]`).
+- **Avatars:** Circular crops (`rounded-full overflow-hidden`) with non-destructive `{ x, y, zoom }` transforms via `ProfilePhotoField` and `UserAvatar`.
 
 ## Do's and Don'ts
 
-- **Do** write all Landing, Auth, Onboarding, and Customer copy in plain everyday language (Philippine Peso quotes, 2-hour arrival windows, GCash/Maya/QR Ph).
-- **Do** keep `44px` minimum touch targets on mobile (`@media (pointer: coarse)` rule in `src/app/globals.css`) and verify zero horizontal scroll on `390px` viewports.
-- **Don't** add a sidebar to Customer pages or expose internal IDs/jargon (`diagnostic_notes`, `ticket_id`, `verification ledger`) as primary customer labels.
-- **Don't** render `"Track Existing Ticket"` on the landing page or use hard zero-blur offset box shadows (`4px 4px 0`).
+- **Do** write all Landing, Auth, Onboarding, and Customer copy in plain everyday language (PHP quotes, 2-hour arrival windows, PayMongo GCash/Maya/QR Ph/Card, non-refundable Service Fee).
+- **Do** enforce `44px` minimum touch targets on coarse pointers (`globals.css`), support `prefers-reduced-motion`, and verify zero horizontal scroll at `390px` and `1440px`.
+- **Don't** add a sidebar to Customer pages, render inline action feedback banners, or expose database internals (`ticket_id` without friendly `appliance_name` context) as primary customer headings.
+- **Don't** render `"Track Existing Ticket"` on the landing page or hard zero-blur offset box shadows (`4px 4px 0`).

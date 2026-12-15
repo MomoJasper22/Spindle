@@ -1,40 +1,47 @@
 # Spindle
 
-**Spindle** is a Philippine home appliance repair and service scheduling platform built with **Next.js 16**, **TypeScript**, **Tailwind CSS v4**, **Supabase**, and **PayMongo**. It connects homeowners, field technicians, and operations coordinators through three role-tailored portals backed by PostgreSQL Row-Level Security (RLS) and atomic transaction RPCs.
+**Spindle** is a Philippine home and commercial appliance repair & field service platform built with **Next.js 16**, **React 19**, **TypeScript**, **Tailwind CSS v4**, **Supabase (PostgreSQL + Auth + Storage + Realtime)**, and **PayMongo**. It connects homeowners, field technicians, and operations coordinators through three synchronized portals protected by PostgreSQL Row-Level Security (RLS) and atomic PL/pgSQL transaction RPCs.
 
 ---
 
-## Key Capabilities
+## Key Features & Portal Architecture
 
-### Public, Authentication & Role Onboarding
-- **Landing Showcase (`/`)**: Plain-language service overview, supported appliance categories, Philippine brand strip (`public/images/brands/`), and step-by-step booking explanation.
-- **Auth (`/login`, `/signup`)**: Email/password login and self-signup (Customer or Technician), automatic role routing, and active-account enforcement.
+### 1. Public Showcase, Auth & Role-Aware Onboarding
+- **Landing Showcase (`/`)**: Plain-language service guide, interactive **Service Passbook** step overview, 13 supported appliance categories, Philippine brand marquee (`public/images/brands/`), **Where We Come to You** branch coverage across 6 Philippine service hubs, direct **Contact Us** (`customersupport@spindle.com`, `09123456789`), and **Walk-In & Counter Service** details (`Mon – Sat, 8:00 AM – 5:00 PM`).
+- **Authentication (`/login`, `/signup`)**: Email/password sign-in and self-registration with bcrypt password synchronization (`public.users.password`), active-account checks, and automatic role-based routing.
 - **Role-Aware Onboarding (`/onboarding`)**:
-  - **Customer**: Completes personal details and 5-part Philippine service address.
-  - **Technician**: Submits technician nickname (`nickname`), TESDA / trade certification (`certification_no`), service branch, proposed appliance specializations (`proposed_specializations`), and service address.
+  - **Customer**: Completes Philippine mobile/landline number, preferred service branch, and normalized 5-part Philippine address (`street`, `barangay`, `city`, `province`, `zip code`).
+  - **Technician**: Completes contact/branch/address, display nickname (`nickname`), TESDA / trade certification (`certification_no`), proposed appliance specializations (`proposed_specializations`), and profile photo.
+- **Global Floating Toasts**: Action feedback, error notices, and payment callback alerts render via a non-intrusive top/top-right floating `Toaster` (`src/components/ui/toaster.tsx` + `src/lib/toast.ts`) across desktop and mobile (`390px`) viewports without layout shift.
 
-### Homeowner / Customer Portal (`/customer/*`)
-- **Home (`/customer/home`)**: Upcoming visit passbook summary, quick repair booking action, registered appliance count, balance/payment summary, and recent activity feed.
-- **Appliances (`/customer/appliances`)**: Register, edit, or inspect household appliances (13 categories including air conditioners, refrigerators, washers/dryers, ranges, TVs, electric fans, and water heaters) with verification status.
-- **Bookings (`/customer/bookings`, `/customer/bookings/[ticketId]`)**: Book service visits with Pay-First PayMongo checkout (`down_payment` or `full_payment`), track plain-language status timelines, reschedule future visits, cancel bookings, and view full visit/payment details.
-- **Payments (`/customer/payments`)**: Unified **Bills & Receipts** view combining service bills, balance due/paid totals, status filter tabs (`All`, `Needs Payment`, `Paid in Full`), PayMongo online balance checkout, and expandable per-booking payment receipts.
-- **Profile (`/customer/profile`)**: Update contact details, Philippine address, interactive focal-framed avatar (`ProfilePhotoField`), password, or deactivate account.
+### 2. Customer Portal (`/customer/*`)
+- **Home (`/customer/home`)**: Upcoming visit passbook preview, quick **Book a Home Visit** action, highlighted **Balance Due** card at the top of summary KPIs (`Appliances`, `Active Bookings`, `Total Paid`), and clean plain-language copy.
+- **Appliances (`/customer/appliances`)**: Register and edit saved units with custom **Appliance Name** highlights (synced consistently across Appliances, Bookings, Payments, Technician, and Admin views), optional unknown purchase date (`N/A`), **Search Bar + Appliance Type Dropdown Filter**, and a detail `Sheet`.
+- **Bookings (`/customer/bookings`, `/customer/bookings/[ticketId]`)**: Book visits with Pay-First **PayMongo** checkout (**Service Fee** down payment or **Pay in Full**), automatic safety/urgency priority classification, 4-step passbook tracker, future visit rescheduling, cancellation, and eligible cancellation refund requests.
+- **Payments (`/customer/payments`)**: Unified Bills & Receipts ledger with `Net Total Paid` summary, status filter tabs (`All`, `Needs Payment`, `Paid in Full`), PayMongo online balance checkout, and synchronized refund breakdowns showing the non-refundable **Service Fee**.
+- **Notifications (`/customer/notifications`)**: Dedicated desktop and mobile notification center with real-time Supabase updates, filter tabs (`All`, `Unread`, `Bookings & Jobs`, `Payments & Refunds`), and unread counts.
+- **Profile (`/customer/profile`)**: Update contact details, 5-part Philippine address, interactive focal-framed avatar (`ProfilePhotoField`), password, or deactivate account.
 
-### Technician Portal (`/technician/*`)
-- **Overview (`/technician/dashboard`)**: Clickable daily KPIs, interactive Today's Visits & Other Active Jobs cards, Recent Field Activity feed, and self-service availability status toggle (`available`, `busy`, `break` / DB `'lunch'`, `off_duty`) recorded in `technician_status_logs`.
-- **My Jobs (`/technician/jobs`)**: Unified queue combining active jobs, today's schedule, unpaid bills, completed history, and field collections, backed by `JobWorkbenchDrawer` with separated **Work & Visit**, **Billing**, and **Collect Payment** tabs (supporting PayMongo digital checkout + verification, cash/offline field collection, and strict double-payment/overpayment guards; legacy `/technician/schedule` and `/technician/collections` routes redirect here).
-- **Profile (`/technician/profile`)**: Inline display nickname editor, avatar focal framing, password update, and read-only field credentials summary.
+### 3. Technician Portal (`/technician/*`)
+- **Overview (`/technician/dashboard`)**: Clickable daily KPIs (`Today's Visits`, `Assigned Active Jobs`, `Pending Collections`), interactive Today's Visits & Other Active Jobs lists, and quick confirm/start actions.
+- **My Jobs (`/technician/jobs`)**: Unified field queue (`Active`, `Today`, `Needs Payment`, `Completed`, `Collections`) with search bar, **Date Filter**, and **Sequence Sort** (ascending/descending by date, arrival slot, and workflow priority). Backed by `JobWorkbenchDrawer` (`src/features/technician/components/diagnostic-drawer.tsx`) with:
+  - **Work & Visit**: Stage transitions, diagnostic notes, arrival confirmation/rescheduling, and **First-Visit Appliance Verification** (`rpc_technician_verify_appliance` to verify unit details and update `model_number`, `serial_number`, or `purchase_date` / `N/A`).
+  - **Billing**: Final bill entry and synchronized refund/non-refundable **Service Fee** visibility.
+  - **Collect Payment**: PayMongo digital checkout link + verification or Cash/offline field collection with overpayment & double-payment guards. *(Legacy `/technician/schedule` and `/technician/collections` redirect cleanly to `/technician/jobs`.)*
+- **Notifications (`/technician/notifications`)**: Dedicated notifications feed for dispatches, schedule changes, payments, and refunds.
+- **Profile (`/technician/profile`)**: Inline display nickname editor, avatar framing editor, password change, and read-only branch/TESDA/specialization credentials.
 
-### Operations Admin Portal (`/admin/*`)
-Granular RBAC controlled via `users.admin_permissions`: **Super Admins** (`null`) can access every module; **Limited Admins** (`string[]` matching `ADMIN_FEATURES`) see and route exclusively within their granted modules.
-- **Executive Summary (`/admin/dashboard`)**: Operations KPIs, clickable repair status pipeline distribution, and system-wide activity feed.
-- **Repair Tickets (`/admin/repairs`)**: Create walk-in/phone tickets atomically, assign technicians, inspect diagnostics, and update repair status/pricing.
-- **Dispatch Board (`/admin/appointments`)**: Assign technicians with slot-conflict prevention, confirm slots (`rpc_assign_technician_and_confirm_slot`), reschedule visits, and filter by branch/date/status.
-- **Payments Ledger (`/admin/payments`)**: Record and verify payments atomically (`rpc_record_and_verify_payment`), inspect outstanding balances, and export filtered CSVs.
-- **Technicians Roster (`/admin/technicians`)**: Approve specializations, set daily job capacities, toggle availability, and inspect each technician's productivity tracker (`TechnicianProductivitySheet`: lifetime completions, revenue verified, weekly output, recent tickets, status history).
-- **Appliances Registry (`/admin/appliances`)**: Verify customer-registered appliances and serial numbers.
-- **Users & Roles (`/admin/users`)**: Create accounts, assign roles/branches/admin permissions, activate/deactivate accounts, and reset passwords cleanly (`hash_password_bcrypt`).
-- **Profile (`/admin/profile`)**: Update personal admin profile, avatar framing, and password.
+### 4. Operations Admin Portal (`/admin/*`)
+Granular RBAC controlled via `users.admin_permissions` (`null` = Full/System Admin; `string[]` = Limited Admin scoped to `ADMIN_FEATURES`):
+- **Executive Summary (`/admin/dashboard`)**: Operational KPIs (clicking **Revenue Collected** routes to `/admin/revenue`), repair pipeline distribution, and quick dispatch navigation.
+- **Repairs & Dispatch Board (`/admin/repairs`)**: Unified ticket & dispatch queue (merging legacy `/admin/appointments`) with workflow tabs (`All`, `Needs Dispatch`, `Scheduled`, `In Progress`, `Awaiting Pay`, `Completed`), **Single Date / Date Range** filtering, channel filter (`Walk-in`, `On the Phone`, `On the App`), searchable Customer & Appliance comboboxes on **Create Ticket**, automatic priority calculation (`low`, `normal`, `high`, `urgent`) with override notes, initial payment/estimated pricing capture, and `TicketDispatchDrawer` for technician slot-locked assignment, billing, and synced refund initiation.
+- **Payments Ledger (`/admin/payments`)**: Searchable verification ledger with **Date Range** & status filters, sort controls, CSV export, atomic payment recording/verification (`rpc_record_and_verify_payment`), and **Process Refund** modal (PayMongo or manual reference, automatically deducting the non-refundable **Service Fee**).
+- **Revenue Analytics (`/admin/revenue`)**: Dedicated `/admin/revenue` workspace (`revenue` RBAC permission) with preset windows & custom **Date Range**, grouping (`Day`, `Week`, `Month`, `Year`), payment method & service type breakdowns, and net collected vs. refunded metrics.
+- **Technicians Roster (`/admin/technicians`)**: Search bar + **Appliance Specialization** filter, TESDA certification & specialization approval, ticket dispatch, and interactive `TechnicianProductivitySheet`.
+- **Appliances Registry (`/admin/appliances`)**: Search + **Appliance Type** & verification status filters, `N/A` unknown purchase date option, and master serial verification.
+- **Users & Roles (`/admin/users`)**: Create/manage accounts, branch links, and RBAC scopes with **System Admin** protection (`is_system_admin` badge + edit/delete locks) and **Limited Admin** restrictions preventing critical edits/deletions.
+- **Notifications (`/admin/notifications`)**: Operational alerts plus unified **System Errors** log resolution (`rpc_resolve_error_notification`).
+- **Profile (`/admin/profile`)**: Update administrator contact details, managed branch, avatar framing, and password.
 
 ---
 
@@ -46,8 +53,166 @@ Granular RBAC controlled via `users.admin_permissions`: **Super Admins** (`null`
 | UI Runtime | React `19.3.0`, TypeScript `^5` |
 | Styling | Tailwind CSS `4.3.3` + `@tailwindcss/turbopack`, Radix UI primitives, `lucide-react` |
 | Forms & Validation | `react-hook-form`, `@hookform/resolvers`, `zod` v4 |
-| Backend & Auth | Supabase (`@supabase/ssr`, `@supabase/supabase-js`) — Postgres, Auth, Storage (`avatars`) |
-| Payments | PayMongo Checkout Sessions API & Webhooks (`/api/paymongo/callback`, `/api/paymongo/webhook`) |
+| Backend & Auth | Supabase (`@supabase/ssr`, `@supabase/supabase-js`) — PostgreSQL, Auth, Storage (`avatars`), Realtime |
+| Payments | PayMongo Checkout Sessions API, Refunds API, & Webhooks (`/api/paymongo/callback`, `/api/paymongo/webhook`) |
+
+---
+
+## Database Schema & Normalization (ERD)
+
+Spindle uses **8 normalized core tables** with human-readable alphanumeric IDs (`USR-*`, `BRN-*`, `APL-*`, `TKT-*`, `APT-*`, `PAY-*`, `NTF-*`) generated via `public.generate_alphanumeric_id`.
+
+### Entity Relationship Diagram
+
+```mermaid
+erDiagram
+  USER_TYPES {
+    varchar user_type_id PK
+    varchar type_name UK
+    text description
+  }
+
+  SERVICE_BRANCHES {
+    varchar branch_id PK
+    varchar branch_name UK
+    varchar region
+    text walk_in_address
+    varchar contact_email
+    varchar contact_phone
+    varchar walk_in_hours
+    boolean is_active
+  }
+
+  USERS {
+    varchar user_id PK
+    uuid auth_user_id UK
+    varchar first_name
+    varchar middle_name
+    varchar last_name
+    varchar nickname
+    varchar email UK
+    varchar password "bcrypt hash"
+    varchar phone "PH mobile or landline"
+    varchar user_type_id FK "-> user_types"
+    varchar branch_location FK "-> service_branches"
+    varchar address_street "1NF atomic"
+    varchar address_barangay "1NF atomic"
+    varchar address_city "1NF atomic"
+    varchar address_province "1NF atomic"
+    varchar address_zip_code "1NF 4-digit PH zip"
+    text_array admin_permissions
+    text_array specializations
+    text_array proposed_specializations
+    varchar certification_no
+    boolean is_system_admin
+    boolean is_onboarded
+    boolean is_active
+  }
+
+  CUSTOMER_APPLIANCES {
+    varchar appliance_id PK
+    varchar customer_id FK "-> users"
+    varchar appliance_name
+    varchar brand
+    varchar category
+    varchar icon
+    varchar model_number
+    varchar serial_number UK
+    date purchase_date
+    boolean purchase_date_unknown
+    varchar registration_status
+  }
+
+  REPAIR {
+    varchar ticket_id PK
+    varchar customer_id FK "-> users"
+    varchar technician_id FK "-> users"
+    varchar appliance_id FK "-> customer_appliances"
+    varchar service_type
+    varchar ticket_source "walk_in | phone | app"
+    boolean is_urgent_safety
+    varchar status
+    varchar priority "low | normal | high | urgent"
+    numeric estimated_cost_php
+    numeric final_cost_php
+    numeric service_fee_php
+    date scheduled_date
+  }
+
+  APPOINTMENTS {
+    varchar appointment_id PK
+    varchar ticket_id FK "-> repair"
+    varchar customer_id FK "-> users"
+    varchar technician_id FK "-> users"
+    date scheduled_date
+    varchar time_slot
+    text service_address
+    varchar appointment_status
+  }
+
+  PAYMENTS {
+    varchar payment_id PK
+    varchar ticket_id FK "-> repair"
+    varchar customer_id FK "-> users"
+    varchar received_by FK "-> users"
+    varchar payment_method
+    numeric amount_php
+    numeric refund_amount_php
+    varchar payment_status
+    varchar paymongo_checkout_id UK
+    varchar paymongo_payment_id UK
+    varchar session_kind
+    varchar payment_mode
+    text refund_reason
+    varchar refund_reference_no
+  }
+
+  NOTIFICATIONS {
+    varchar notification_id PK
+    varchar recipient_id FK "-> users"
+    varchar actor_id FK "-> users"
+    varchar type
+    varchar severity
+    varchar title
+    text message
+    varchar entity_type
+    varchar entity_id
+    boolean is_read
+    varchar error_source
+    varchar error_code
+    jsonb error_context
+    boolean resolved
+  }
+
+  USER_TYPES ||--o{ USERS : "classifies"
+  SERVICE_BRANCHES ||--o{ USERS : "serves"
+  USERS ||--o{ CUSTOMER_APPLIANCES : "owns"
+  USERS ||--o{ REPAIR : "requests"
+  USERS ||--o{ REPAIR : "assigned_to"
+  CUSTOMER_APPLIANCES ||--o{ REPAIR : "serviced_in"
+  REPAIR ||--o{ APPOINTMENTS : "schedules"
+  USERS ||--o{ APPOINTMENTS : "books_or_visits"
+  REPAIR ||--o{ PAYMENTS : "settles_or_refunds"
+  USERS ||--o{ PAYMENTS : "pays_or_receives"
+  USERS ||--o{ NOTIFICATIONS : "receives"
+```
+
+### Normalization Summary (`users` & Domain Tables)
+- **1NF (Atomic Columns)**: Addresses are decomposed into `address_street`, `address_barangay`, `address_city`, `address_province`, and `address_zip_code` (validated via `chk_users_zip_code_format`); `phone` is normalized and constrained via `chk_users_phone_ph_format`; `email` is trimmed/lowercased (`chk_users_email_normalized`); `password` stores a synchronized bcrypt hash (`hash_password_bcrypt()`, `chk_users_password_nonempty`).
+- **2NF / 3NF (Lookup Decomposition)**: Role metadata lives in `public.user_types` (`users.user_type_id` FK), and branch hub metadata (`region`, `walk_in_address`, support email/phone, walk-in hours) lives in `public.service_branches` (`users.branch_location` FK with `ON UPDATE CASCADE ON DELETE RESTRICT`).
+- **Views (`security_invoker = true`)**: `v_repair_details`, `v_appointment_details`, `v_payment_details`.
+- **Atomic RPCs**:
+  - `rpc_create_repair_with_appointment`
+  - `rpc_assign_technician_and_confirm_slot`
+  - `rpc_record_and_verify_payment`
+  - `rpc_finalize_paid_booking_checkout`
+  - `rpc_finalize_ticket_payment_checkout`
+  - `rpc_mark_notifications_read`
+  - `rpc_resolve_error_notification`
+  - `rpc_technician_verify_appliance`
+  - `rpc_request_ticket_refund`
+  - `rpc_process_ticket_refund`
+- **Security Triggers & Storage**: `enforce_user_field_locks`, `enforce_user_delete_locks`, and `sync_repair_and_appointment`; public `avatars` bucket (2 MB limit, JPEG/PNG/WebP) with owner-scoped RLS.
 
 ---
 
@@ -57,72 +222,62 @@ Granular RBAC controlled via `users.admin_permissions`: **Super Admins** (`null`
 src/
 ├── proxy.ts                        # Next.js 16 request proxy (delegates to updateSession)
 ├── app/
-│   ├── layout.tsx                  # Root layout (Manrope, Bricolage Grotesque, JetBrains Mono)
-│   ├── globals.css                 # Tactile Service Passbook theme tokens & utility classes
-│   ├── icon.svg                    # App icon
-│   ├── (public)/page.tsx           # Marketing & service overview landing page
+│   ├── layout.tsx                  # Root layout (fonts, skip link, global <Toaster />)
+│   ├── globals.css                 # Tactile Service Passbook theme tokens & coarse-pointer rules
+│   ├── icon.svg                    # Brand app icon
+│   ├── (public)/page.tsx           # Landing showcase + Service Areas, Contact Us & Walk-In info
 │   ├── (auth)/                     # /login and /signup routes
 │   ├── onboarding/page.tsx         # Role-aware customer/technician onboarding
 │   ├── api/paymongo/               # PayMongo callback & webhook handlers
-│   ├── customer/                   # Customer portal pages + layout + loading
-│   ├── technician/                 # Technician portal pages + layout + loading
-│   └── admin/                      # Admin portal pages + layout + loading
+│   ├── customer/                   # /home, /appliances, /bookings, /bookings/[ticketId], /payments, /notifications, /profile
+│   ├── technician/                 # /dashboard, /jobs, /notifications, /profile (+ legacy redirects)
+│   └── admin/                      # /dashboard, /repairs, /payments, /revenue, /technicians, /appliances, /users, /notifications, /profile
 ├── components/
-│   ├── shared/                     # CustomerShell, PortalShell, PhilippineAddressFields,
-│   │                               # ProfilePhotoField, UserAvatar, StatusBadge, etc.
-│   └── ui/                         # Radix + Tailwind primitives
+│   ├── shared/                     # CustomerShell, PortalShell, NotificationBellLink, PhilippineAddressFields,
+│   │                               # ProfilePhotoField, SearchableCombobox, ApplianceIcon, StatusBadge, etc.
+│   └── ui/                         # Radix + Tailwind primitives + Toaster
 ├── features/
-│   ├── landing/                    # Landing showcase components
-│   ├── auth/                       # Login/signup/password/avatar forms, schemas & actions
-│   ├── onboarding/                 # Onboarding form, dynamic role schema & action
-│   ├── customer/                   # Home, appliances, bookings, payments, profile + portal cache
-│   ├── technician/                 # Overview, pipeline, diagnostic drawer, profile + portal cache
-│   └── admin/                      # Executive summary, repairs, dispatch, payments,
-│                                   # technicians, productivity sheet, appliances, users + portal cache
+│   ├── landing/                    # Appliance showcase & header components
+│   ├── auth/                       # Login, signup, password sync, and avatar upload actions
+│   ├── onboarding/                 # Onboarding multi-step form & schema
+│   ├── notifications/              # Cross-portal notifications view & server actions
+│   ├── customer/                   # Home, appliances, bookings, booking detail, payments & cache
+│   ├── technician/                 # Overview, job queue, diagnostic/billing/verify workbench & cache
+│   └── admin/                      # Executive summary, unified repairs/dispatch, ledger, revenue,
+│                                   # technicians roster + productivity sheet, appliances, users & cache
 ├── lib/
-│   ├── auth/session.ts             # requireRole, requireAdminFeature, getCurrentUserProfile
-│   ├── data/portal-data.ts         # Private cached per-portal data loaders
+│   ├── auth/session.ts             # requireRole, requireAdminFeature, hasAdminPermission, cached profile loader
+│   ├── data/portal-data.ts         # Private cached per-portal data loaders & realtime tag invalidation
 │   ├── supabase/                   # client, server, admin, and proxy helpers
-│   ├── paymongo.ts                 # PayMongo Checkout & webhook signature helpers
+│   ├── paymongo.ts                 # PayMongo Checkout Sessions, Refunds & webhook verification
 │   ├── paymongo-checkout.ts        # Idempotent checkout session finalization
-│   ├── payments.ts                 # Ticket balance & double-payment summary helpers
+│   ├── payments.ts                 # Balance, non-refundable service fee & refund summary calculations
+│   ├── priority.ts                 # Deterministic urgent/high/normal/low priority engine
+│   ├── notifications.ts            # Cross-portal notification dispatch helpers
+│   ├── errors.ts                   # Safe user-facing error formatting + system_error DB logging
+│   ├── toast.ts                    # Client floating toast store & useInitialToast hook
 │   ├── avatar.ts                   # Non-destructive { x, y, zoom } avatar framing helpers
-│   ├── constants.ts                # Branches, 13 appliance categories, slots, statuses, RBAC keys
-│   ├── formatters.ts               # PHP currency, Manila dates/times, initials, name helpers
+│   ├── constants.ts                # Branches, support contact, 13 categories, slots, fees, RBAC keys
+│   ├── formatters.ts               # PHP currency, Asia/Manila dates, PH phone validation/normalization
 │   └── utils.ts                    # cn() class merging helper
 └── types/database.ts               # Database table & view TypeScript contracts
 
 supabase/
-├── spindle-erd.png                 # Entity Relationship Diagram (PNG)
 └── migrations/
-    └── 001_spindle_schema.sql      # Consolidated database schema, RLS, triggers, RPCs & storage
+    ├── 001_spindle_schema.sql                       # Full baseline schema (synced through 004)
+    ├── 002_refactor_operations_notifications.sql    # Unified dispatch, priority, notifications, error handling
+    ├── 003_consolidate_schema_and_refunds.sql       # Consolidation, revenue RBAC, System Admin, synced refunds
+    └── 004_normalize_users_and_branches.sql         # 3NF service_branches lookup + users normalization constraints
 ```
 
-Design tokens, typography, color contrast rules, and component aesthetics are documented in [DESIGN.md](./DESIGN.md).
-
----
-
-## Database & Security Architecture
-
-All domain tables use human-readable alphanumeric IDs (`USR-*`, `TCP-*`, `TSL-*`, `APL-*`, `TKT-*`, `APT-*`, `PAY-*`, `CHK-*`, `LOG-*`) generated by `public.generate_alphanumeric_id`. See the full diagram in [supabase/spindle-erd.png](./supabase/spindle-erd.png).
-
-- **Tables**: `user_types`, `users` (retains `password` column), `technician_profiles`, `technician_status_logs`, `customer_appliances`, `repair`, `appointments`, `payments`, `payment_checkout_sessions`, `activity_logs`
-- **Views (`security_invoker = true`)**: `v_repair_details`, `v_appointment_details`, `v_payment_details`
-- **Atomic RPCs (`001_spindle_schema.sql`)**:
-  - `rpc_create_repair_with_appointment`: creates repair ticket + scheduled appointment atomically
-  - `rpc_assign_technician_and_confirm_slot`: locks technician time slot and confirms appointment
-  - `rpc_record_and_verify_payment`: records and/or verifies customer, technician, or admin payments with double-payment/overpayment guards
-  - `rpc_finalize_paid_booking_checkout`: idempotent service-role finalizer for Pay-First PayMongo booking checkouts
-  - `rpc_finalize_ticket_payment_checkout`: idempotent service-role finalizer for PayMongo ticket balance checkouts
-- **Triggers & Locks**: `enforce_user_field_locks` and `enforce_technician_profile_locks` protect identity, role, permissions, and verified technician credentials from unauthorized self-service edits.
-- **Storage**: Public `avatars` bucket (2 MB cap, JPEG/PNG/WebP) with RLS restricting writes/deletes to the owner's `auth.uid()` folder prefix.
+Design tokens, typography, floating toast specifications, and responsive rules are documented in [DESIGN.md](./DESIGN.md). Agent engineering rules live in [AGENTS.md](./AGENTS.md).
 
 ---
 
 ## Getting Started
 
 ### 1. Environment Variables
-Copy `.env.example` to `.env.local` and configure your Supabase and PayMongo values:
+Copy `.env.example` to `.env.local` and configure your Supabase and PayMongo credentials:
 
 ```bash
 cp .env.example .env.local
@@ -131,13 +286,14 @@ cp .env.example .env.local
 Required variables:
 - `SUPABASE_URL` & `NEXT_PUBLIC_SUPABASE_URL`
 - `SUPABASE_PUBLISHABLE_KEY` & `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
-- `SUPABASE_SECRET_KEY` (used server-side in `src/lib/supabase/admin.ts`)
+- `SUPABASE_SECRET_KEY` *(server-only service role key used in `src/lib/supabase/admin.ts`)*
 - `SUPABASE_JWKS_URL`
 - `PAYMONGO_SECRET_KEY` & `NEXT_PUBLIC_PAYMONGO_PUBLIC_KEY`
 - `PAYMONGO_WEBHOOK_SECRET` *(optional in local dev; recommended in production to verify `/api/paymongo/webhook` signatures)*
 
 ### 2. Apply Supabase Schema
-Run [supabase/migrations/001_spindle_schema.sql](./supabase/migrations/001_spindle_schema.sql) in your Supabase SQL Editor or via the Supabase CLI.
+- **Fresh database**: Run [supabase/migrations/001_spindle_schema.sql](./supabase/migrations/001_spindle_schema.sql) in your Supabase SQL Editor or via Supabase CLI.
+- **Existing database**: Run migrations `002`, `003`, and `004` in sequential order (`002` -> `003` -> `004`).
 
 ### 3. Install & Run Locally
 
@@ -152,6 +308,6 @@ Open [http://localhost:3000](http://localhost:3000).
 
 ```bash
 npx tsc --noEmit   # TypeScript typecheck
-npm run lint       # ESLint checks
+npm run lint       # ESLint + React Compiler checks
 npm run build      # Production build & route verification
 ```

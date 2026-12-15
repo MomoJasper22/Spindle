@@ -29,6 +29,13 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
   Sheet,
   SheetContent,
   SheetDescription,
@@ -39,7 +46,7 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
 import { EmptyState } from '@/components/shared/empty-state'
-import { FormBanner } from '@/components/shared/form-banner'
+import { toast } from '@/lib/toast'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge } from '@/components/shared/status-badge'
 import { ApplianceIcon, ApplianceTypePicker } from '@/components/shared/appliance-icons'
@@ -50,7 +57,6 @@ import {
   getDefaultApplianceIcon,
 } from '@/lib/constants'
 import { formatManilaDate } from '@/lib/formatters'
-import { cn } from '@/lib/utils'
 import type { CustomerApplianceRow } from '@/types/database'
 import {
   createApplianceAction,
@@ -81,9 +87,6 @@ export function AppliancesPanel({
   const [dialogOpen, setDialogOpen] = React.useState(openAddByDefault)
   const [selectedAppliance, setSelectedAppliance] = React.useState<CustomerApplianceRow | null>(null)
   const [editingAppliance, setEditingAppliance] = React.useState<CustomerApplianceRow | null>(null)
-  const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
-    null
-  )
   const [isPending, startTransition] = React.useTransition()
 
   const {
@@ -122,7 +125,6 @@ export function AppliancesPanel({
       purchase_date_unknown: false,
       notes: '',
     })
-    setFeedback(null)
     setDialogOpen(true)
   }
 
@@ -139,12 +141,10 @@ export function AppliancesPanel({
       purchase_date_unknown: Boolean(item.purchase_date_unknown || !item.purchase_date),
       notes: item.notes ?? '',
     })
-    setFeedback(null)
     setDialogOpen(true)
   }
 
   function onSubmit(values: ApplianceInput) {
-    setFeedback(null)
     const payload: ApplianceInput = {
       ...values,
       icon: getDefaultApplianceIcon(values.category),
@@ -156,29 +156,34 @@ export function AppliancesPanel({
 
       if (result.success) {
         setDialogOpen(false)
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
   function handleRemove(applianceId: string, mode: 'cancel' | 'delete') {
-    setFeedback(null)
     startTransition(async () => {
       const result = await deleteOrCancelApplianceAction(applianceId, mode)
       if (result.success) {
         setSelectedAppliance(null)
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
-  const availableCategories = React.useMemo(() => {
-    const present = new Set(appliances.map((a) => a.category))
-    return APPLIANCE_CATEGORIES.filter((cat) => present.has(cat))
+  const { availableCategories, categoryCounts } = React.useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const appliance of appliances) {
+      counts.set(appliance.category, (counts.get(appliance.category) ?? 0) + 1)
+    }
+    return {
+      availableCategories: APPLIANCE_CATEGORIES.filter((cat) => (counts.get(cat) ?? 0) > 0),
+      categoryCounts: counts,
+    }
   }, [appliances])
 
   const filtered = appliances.filter((a) => {
@@ -214,79 +219,47 @@ export function AppliancesPanel({
         </Button>
       </div>
 
-      {feedback && !dialogOpen && <FormBanner type={feedback.type} message={feedback.message} />}
-
       {appliances.length > 0 && (
-        <div className="space-y-2.5">
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="relative flex-1 max-w-md">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <Input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search appliance name, brand, type..."
-                aria-label="Search saved appliances"
-                className="pl-9"
-              />
-            </div>
-
-            {categoryFilter !== 'all' && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setCategoryFilter('all')}
-                title="Clear appliance type filter"
-                className="w-fit shrink-0"
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Showing: {categoryFilter} &times;</span>
-              </Button>
-            )}
+        <div className="flex items-center gap-2 sm:max-w-2xl">
+          <div className="relative min-w-0 flex-1">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search appliance name, brand, type..."
+              aria-label="Search saved appliances"
+              className="pl-9"
+            />
           </div>
 
-          <div
-            className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto sm:overflow-visible pb-1 sm:pb-0 spindle-scroll"
-            role="group"
-            aria-label="Filter by appliance type"
-          >
-            <button
-              type="button"
-              onClick={() => setCategoryFilter('all')}
-              className={cn(
-                'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors',
-                categoryFilter === 'all'
-                  ? 'border-primary bg-primary text-white shadow-xs'
-                  : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
-              )}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>All ({appliances.length})</span>
-            </button>
-            {availableCategories.map((cat) => {
-              const active = categoryFilter === cat
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  title={cat}
-                  onClick={() => setCategoryFilter(active ? 'all' : cat)}
-                  className={cn(
-                    'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors',
-                    active
-                      ? 'border-primary bg-primary-tint text-primary ring-1 ring-primary/30'
-                      : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
-                  )}
-                >
-                  <ApplianceIcon category={cat} className="h-4 w-4 shrink-0" />
-                  <span className="hidden sm:inline whitespace-nowrap">{cat}</span>
-                </button>
-              )
-            })}
+          <div className="w-[156px] shrink-0 sm:w-[230px]">
+            <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+              <SelectTrigger aria-label="Filter by appliance type" className="h-11">
+                <SlidersHorizontal
+                  className="h-4 w-4 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <SelectValue placeholder="All types" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Types ({appliances.length})</SelectItem>
+                {availableCategories.map((cat) => (
+                  <SelectItem key={cat} value={cat}>
+                    <span className="inline-flex items-center gap-2">
+                      <ApplianceIcon category={cat} className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{cat}</span>
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        ({categoryCounts.get(cat) ?? 0})
+                      </span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         </div>
       )}
@@ -313,63 +286,63 @@ export function AppliancesPanel({
         <ScrollableList regionLabel="Appliances list" className="p-0.5 pr-1.5">
           <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
             {filtered.map((item) => (
-            <Card
-              key={item.appliance_id}
-              className="transition-colors hover:border-primary/40"
-            >
-              <CardContent standalone className="flex h-full flex-col justify-between gap-4">
-                <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-border bg-primary-tint/35 p-1.5">
-                        <ApplianceIcon
-                          icon={item.icon}
-                          category={item.category}
-                          className="h-9 w-9"
-                        />
+              <Card
+                key={item.appliance_id}
+                className="transition-colors hover:border-primary/40"
+              >
+                <CardContent standalone className="flex h-full flex-col justify-between gap-4">
+                  <div className="space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-border bg-primary-tint/35 p-1.5">
+                          <ApplianceIcon
+                            icon={item.icon}
+                            category={item.category}
+                            className="h-9 w-9"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="font-heading text-base font-bold text-foreground truncate">
+                            {getApplianceDisplayName(item)}
+                          </p>
+                          <p className="text-xs text-muted-foreground truncate">
+                            {item.appliance_name?.trim()
+                              ? `${item.brand} · ${item.category}`
+                              : `Model ${item.model_number}`}
+                          </p>
+                        </div>
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="font-heading text-base font-bold text-foreground truncate">
-                          {getApplianceDisplayName(item)}
-                        </p>
-                        <p className="text-xs text-muted-foreground truncate">
-                          {item.appliance_name?.trim()
-                            ? `${item.brand} · ${item.category}`
-                            : `Model ${item.model_number}`}
-                        </p>
+                      <div className="shrink-0">
+                        <StatusBadge status={item.registration_status} audience="customer" />
                       </div>
                     </div>
-                    <div className="shrink-0">
-                      <StatusBadge status={item.registration_status} audience="customer" />
-                    </div>
+
+                    {item.notes && (
+                      <p className="text-xs text-muted-foreground line-clamp-2">{item.notes}</p>
+                    )}
                   </div>
 
-                  {item.notes && (
-                    <p className="text-xs text-muted-foreground line-clamp-2">{item.notes}</p>
-                  )}
-                </div>
+                  <div className="flex items-center justify-between gap-2 border-t border-dashed border-border pt-3">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedAppliance(item)}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-foreground hover:text-primary"
+                    >
+                      <span>See details</span>
+                      <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
 
-                <div className="flex items-center justify-between gap-2 border-t border-dashed border-border pt-3">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedAppliance(item)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-foreground hover:text-primary"
-                  >
-                    <span>See details</span>
-                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-
-                  {item.registration_status !== 'cancelled' && (
-                    <Button asChild variant="outline" size="sm">
-                      <Link href={`/customer/bookings?book=1&appliance=${item.appliance_id}`}>
-                        <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Book Visit</span>
-                      </Link>
-                    </Button>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
+                    {item.registration_status !== 'cancelled' && (
+                      <Button asChild variant="outline" size="sm">
+                        <Link href={`/customer/bookings?book=1&appliance=${item.appliance_id}`}>
+                          <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Book Visit</span>
+                        </Link>
+                      </Button>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
             ))}
           </div>
         </ScrollableList>
@@ -508,8 +481,6 @@ export function AppliancesPanel({
               Share the brand and model sticker details so your technician brings the right tools.
             </DialogDescription>
           </DialogHeader>
-
-          {feedback && dialogOpen && <FormBanner type={feedback.type} message={feedback.message} />}
 
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
             <div className="space-y-1.5">

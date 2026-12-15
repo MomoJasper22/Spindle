@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next'
 import { Bricolage_Grotesque, JetBrains_Mono, Manrope } from 'next/font/google'
+import { Toaster } from '@/components/ui/toaster'
 import './globals.css'
 
 const bricolage = Bricolage_Grotesque({
@@ -57,6 +58,7 @@ export default function RootLayout({
           Skip to main content
         </a>
         {children}
+        <Toaster />
       </body>
     </html>
   )

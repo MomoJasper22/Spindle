@@ -44,8 +44,8 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
+import { toast } from '@/lib/toast'
 import { EmptyState } from '@/components/shared/empty-state'
-import { FormBanner } from '@/components/shared/form-banner'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge } from '@/components/shared/status-badge'
 import {
@@ -95,9 +95,6 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
   const [usePayMongoRefund, setUsePayMongoRefund] = React.useState(false)
   const [refundRefInput, setRefundRefInput] = React.useState('')
   const [refundRemarksInput, setRefundRemarksInput] = React.useState('')
-  const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
-    null
-  )
   const [isPending, startTransition] = React.useTransition()
 
   const repairByTicketId = React.useMemo(
@@ -138,12 +135,10 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
       remarks: '',
       verify_immediately: true,
     })
-    setFeedback(null)
     setRecordOpen(true)
   }
 
   function openRefundModal(pay: PaymentDetailView) {
-    setFeedback(null)
     setRefundTarget(pay)
     setUsePayMongoRefund(Boolean(pay.paymongo_payment_id))
     setRefundRefInput('')
@@ -151,14 +146,13 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
   }
 
   function onRecordSubmit(values: AdminRecordPaymentInput) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminRecordPaymentAction(values)
       if (result.success) {
         setRecordOpen(false)
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
@@ -166,7 +160,6 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
   function handleProcessRefund(e: React.FormEvent) {
     e.preventDefault()
     if (!refundTarget) return
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminProcessRefundAction({
         payment_id: refundTarget.payment_id,
@@ -176,33 +169,31 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
       })
       if (result.success) {
         setRefundTarget(null)
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
   function handleVerify(pay: PaymentDetailView) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminVerifyPaymentAction(pay.ticket_id, pay.payment_id)
       if (result.success) {
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
   function handleCancel(paymentId: string) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminCancelPaymentAction(paymentId)
       if (result.success) {
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
@@ -240,8 +231,8 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
     const linkedRepair = repairByTicketId.get(pay.ticket_id)
     const serviceFee = Number(
       pay.service_fee_php ||
-        linkedRepair?.service_fee_php ||
-        (pay.service_type ? getServiceBookingFeePhp(pay.service_type) : 0)
+      linkedRepair?.service_fee_php ||
+      (pay.service_type ? getServiceBookingFeePhp(pay.service_type) : 0)
     )
     const verifiedTotal = Number(linkedRepair?.verified_paid_php ?? pay.amount_php)
     const refundable =
@@ -322,10 +313,6 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
         </CardHeader>
 
         <CardContent className="space-y-4">
-          {feedback && !recordOpen && !refundTarget && (
-            <FormBanner type={feedback.type} message={feedback.message} />
-          )}
-
           {/* Search + Filter Button Bar */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-2 flex-1">
@@ -675,8 +662,6 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
               </DialogDescription>
             </DialogHeader>
 
-            {feedback && recordOpen && <FormBanner type={feedback.type} message={feedback.message} />}
-
             <form onSubmit={form.handleSubmit(onRecordSubmit)} className="space-y-4" noValidate>
               <div className="space-y-1.5">
                 <Label htmlFor="adm-pay-ticket">Repair Ticket</Label>
@@ -822,8 +807,6 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
                   : 'Process refund minus non-refundable service fee.'}
               </DialogDescription>
             </DialogHeader>
-
-            {feedback && refundTarget && <FormBanner type={feedback.type} message={feedback.message} />}
 
             {refundTarget && (() => {
               const rb = getRefundBreakdown(refundTarget)

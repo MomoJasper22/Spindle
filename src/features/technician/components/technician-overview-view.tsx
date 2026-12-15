@@ -14,8 +14,8 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { toast } from '@/lib/toast'
 import { EmptyState } from '@/components/shared/empty-state'
-import { FormBanner } from '@/components/shared/form-banner'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge } from '@/components/shared/status-badge'
 import { getApplianceDisplayName } from '@/lib/constants'
@@ -65,9 +65,6 @@ export function TechnicianOverviewView({
     }
   }, [techId, techDisplayName, repairs, appointments, payments])
   const [selectedTicketId, setSelectedTicketId] = React.useState<string | null>(null)
-  const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
-    null
-  )
   const [isActionPending, startActionTransition] = React.useTransition()
 
   const jobs = React.useMemo(
@@ -90,7 +87,6 @@ export function TechnicianOverviewView({
   function handleQuickConfirm(e: React.MouseEvent, job: TechnicianJobItem) {
     e.stopPropagation()
     if (!job.appointment) return
-    setFeedback(null)
     startActionTransition(async () => {
       const result = await updateTechnicianAppointmentAction({
         appointment_id: job.appointment!.appointment_id,
@@ -99,17 +95,16 @@ export function TechnicianOverviewView({
         time_slot: job.appointment!.time_slot,
         remarks: job.appointment!.remarks ?? '',
       })
-      setFeedback(
-        result.success
-          ? { type: 'success', message: result.message }
-          : { type: 'error', message: result.error }
-      )
+      if (result.success) {
+        toast.success(result.message)
+      } else {
+        toast.error(result.error)
+      }
     })
   }
 
   function handleQuickStart(e: React.MouseEvent, job: TechnicianJobItem) {
     e.stopPropagation()
-    setFeedback(null)
     startActionTransition(async () => {
       const result = await updateTechnicianRepairAction({
         ticket_id: job.ticket.ticket_id,
@@ -118,11 +113,11 @@ export function TechnicianOverviewView({
         final_cost_php:
           job.ticket.final_cost_php !== null ? Number(job.ticket.final_cost_php) : null,
       })
-      setFeedback(
-        result.success
-          ? { type: 'success', message: result.message }
-          : { type: 'error', message: result.error }
-      )
+      if (result.success) {
+        toast.success(result.message)
+      } else {
+        toast.error(result.error)
+      }
     })
   }
 
@@ -136,8 +131,6 @@ export function TechnicianOverviewView({
           Your visits for today and open jobs needing attention.
         </p>
       </div>
-
-      {feedback && <FormBanner type={feedback.type} message={feedback.message} />}
 
       <TechnicianKpiCards
         todaysVisits={todaysJobs.length}

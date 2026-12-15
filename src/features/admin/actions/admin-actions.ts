@@ -164,7 +164,7 @@ export async function adminCreateUserAction(
   }
 
   const admin = createAdminClient()
-  const email = parsed.data.email.toLowerCase()
+  const email = parsed.data.email.trim().toLowerCase()
 
   const { data: existing } = await admin
     .from('users')
@@ -206,24 +206,24 @@ export async function adminCreateUserAction(
     .from('users')
     .insert({
       auth_user_id: authData.user.id,
-      first_name: parsed.data.first_name,
-      middle_name: parsed.data.middle_name || null,
-      last_name: parsed.data.last_name,
+      first_name: parsed.data.first_name.trim(),
+      middle_name: parsed.data.middle_name?.trim() || null,
+      last_name: parsed.data.last_name.trim(),
       email,
       password: hashedPassword,
       phone: normalizePHPhone(parsed.data.phone),
       user_type_id: USER_TYPE_IDS[parsed.data.role],
-      branch_location: parsed.data.branch_location,
+      branch_location: parsed.data.branch_location.trim(),
       admin_permissions: permCheck.value,
       specializations: parsed.data.role === 'technician' ? (parsed.data.specializations ?? []) : [],
       proposed_specializations: [],
       certification_no:
-        parsed.data.role === 'technician' ? parsed.data.certification_no || null : null,
-      address_street: parsed.data.address_street,
-      address_barangay: parsed.data.address_barangay,
-      address_city: parsed.data.address_city,
-      address_province: parsed.data.address_province,
-      address_zip_code: parsed.data.address_zip_code,
+        parsed.data.role === 'technician' ? parsed.data.certification_no?.trim() || null : null,
+      address_street: parsed.data.address_street.trim(),
+      address_barangay: parsed.data.address_barangay.trim(),
+      address_city: parsed.data.address_city.trim(),
+      address_province: parsed.data.address_province.trim(),
+      address_zip_code: parsed.data.address_zip_code.trim(),
       is_onboarded: initialOnboarded,
       is_active: true,
     })
@@ -341,18 +341,18 @@ export async function adminUpdateUserAction(
   const { data: updatedUser, error } = await supabase
     .from('users')
     .update({
-      first_name: parsed.data.first_name,
-      middle_name: parsed.data.middle_name || null,
-      last_name: parsed.data.last_name,
+      first_name: parsed.data.first_name.trim(),
+      middle_name: parsed.data.middle_name?.trim() || null,
+      last_name: parsed.data.last_name.trim(),
       user_type_id: USER_TYPE_IDS[parsed.data.role],
       phone: normalizePHPhone(parsed.data.phone),
-      branch_location: parsed.data.branch_location,
+      branch_location: parsed.data.branch_location.trim(),
       admin_permissions: permCheck.value,
-      address_street: parsed.data.address_street,
-      address_barangay: parsed.data.address_barangay,
-      address_city: parsed.data.address_city,
-      address_province: parsed.data.address_province,
-      address_zip_code: parsed.data.address_zip_code,
+      address_street: parsed.data.address_street.trim(),
+      address_barangay: parsed.data.address_barangay.trim(),
+      address_city: parsed.data.address_city.trim(),
+      address_province: parsed.data.address_province.trim(),
+      address_zip_code: parsed.data.address_zip_code.trim(),
       is_active: parsed.data.is_active,
     })
     .eq('user_id', parsed.data.user_id)
@@ -1225,16 +1225,16 @@ export async function updateAdminProfileAction(
   const { error } = await supabase
     .from('users')
     .update({
-      first_name: parsed.data.first_name,
-      middle_name: parsed.data.middle_name || null,
-      last_name: parsed.data.last_name,
+      first_name: parsed.data.first_name.trim(),
+      middle_name: parsed.data.middle_name?.trim() || null,
+      last_name: parsed.data.last_name.trim(),
       phone: normalizePHPhone(parsed.data.phone),
-      branch_location: parsed.data.branch_location,
-      address_street: parsed.data.address_street,
-      address_barangay: parsed.data.address_barangay,
-      address_city: parsed.data.address_city,
-      address_province: parsed.data.address_province,
-      address_zip_code: parsed.data.address_zip_code,
+      branch_location: parsed.data.branch_location.trim(),
+      address_street: parsed.data.address_street.trim(),
+      address_barangay: parsed.data.address_barangay.trim(),
+      address_city: parsed.data.address_city.trim(),
+      address_province: parsed.data.address_province.trim(),
+      address_zip_code: parsed.data.address_zip_code.trim(),
     })
     .eq('user_id', profile.user_id)
 

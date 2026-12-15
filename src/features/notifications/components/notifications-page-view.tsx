@@ -21,8 +21,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { toast } from '@/lib/toast'
 import { EmptyState } from '@/components/shared/empty-state'
-import { FormBanner } from '@/components/shared/form-banner'
 import {
   fetchMyNotificationsAction,
   markAllNotificationsReadAction,
@@ -87,10 +87,6 @@ export function NotificationsPageView({
   const [tab, setTab] = React.useState<FilterTab>(
     initialTab === 'errors' && showSystemErrors ? 'errors' : 'all'
   )
-  const [feedback, setFeedback] = React.useState<{
-    type: 'success' | 'error'
-    message: string
-  } | null>(null)
   const [isPending, startTransition] = React.useTransition()
 
   React.useEffect(() => {
@@ -167,12 +163,11 @@ export function NotificationsPageView({
 
   function handleMarkAllRead() {
     if (unreadCount === 0) return
-    setFeedback(null)
     setMarkedAllRead(true)
     startTransition(async () => {
       const res = await markAllNotificationsReadAction()
       if (!res.success) {
-        setFeedback({ type: 'error', message: res.error })
+        toast.error(res.error)
         return
       }
       router.refresh()
@@ -181,27 +176,25 @@ export function NotificationsPageView({
 
   function handleMarkSingleRead(item: NotificationRow) {
     if (item.is_read) return
-    setFeedback(null)
     setReadIds((prev) => new Set(prev).add(item.notification_id))
     startTransition(async () => {
       const res = await markNotificationReadAction(item.notification_id)
       if (!res.success) {
-        setFeedback({ type: 'error', message: res.error })
+        toast.error(res.error)
       }
     })
   }
 
   function handleResolveError(notificationId: string) {
-    setFeedback(null)
     setResolvedIds((prev) => new Set(prev).add(notificationId))
     setReadIds((prev) => new Set(prev).add(notificationId))
     startTransition(async () => {
       const res = await resolveErrorNotificationAction(notificationId)
       if (!res.success) {
-        setFeedback({ type: 'error', message: res.error })
+        toast.error(res.error)
         return
       }
-      setFeedback({ type: 'success', message: 'System error alert marked as resolved.' })
+      toast.success('System error alert marked as resolved.')
       router.refresh()
     })
   }
@@ -241,8 +234,6 @@ export function NotificationsPageView({
           )}
         </div>
       </div>
-
-      {feedback && <FormBanner type={feedback.type} message={feedback.message} />}
 
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Notification filters">

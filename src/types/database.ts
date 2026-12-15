@@ -15,6 +15,18 @@ import type {
   UserRole,
 } from '@/lib/constants'
 
+export interface ServiceBranchRow {
+  branch_id: string
+  branch_name: string
+  region: string
+  walk_in_address: string
+  contact_email: string
+  contact_phone: string
+  walk_in_hours: string
+  is_active: boolean
+  created_at: string
+}
+
 export interface UserRow {
   user_id: string
   auth_user_id: string | null

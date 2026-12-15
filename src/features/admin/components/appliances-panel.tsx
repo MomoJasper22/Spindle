@@ -35,8 +35,8 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { ApplianceIcon, ApplianceTypePicker } from '@/components/shared/appliance-icons'
 import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
+import { toast } from '@/lib/toast'
 import { EmptyState } from '@/components/shared/empty-state'
-import { FormBanner } from '@/components/shared/form-banner'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge } from '@/components/shared/status-badge'
 import {
@@ -66,9 +66,6 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
   const [statusFilter, setStatusFilter] = React.useState('all')
   const [dialogOpen, setDialogOpen] = React.useState(false)
   const [editing, setEditing] = React.useState<CustomerApplianceRow | null>(null)
-  const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
-    null
-  )
   const [isPending, startTransition] = React.useTransition()
 
   const customers = users.filter((u) => u.user_type_id === 'UTP-CUST')
@@ -109,7 +106,6 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
       registration_status: 'verified',
       notes: '',
     })
-    setFeedback(null)
     setDialogOpen(true)
   }
 
@@ -127,12 +123,10 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
       registration_status: item.registration_status,
       notes: item.notes ?? '',
     })
-    setFeedback(null)
     setDialogOpen(true)
   }
 
   function onSubmit(values: AdminApplianceInput) {
-    setFeedback(null)
     const isUnknownDate = Boolean(values.purchase_date_unknown)
     const payload: AdminApplianceInput = {
       ...values,
@@ -144,33 +138,31 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
       const result = await adminUpsertApplianceAction(payload, editing?.appliance_id)
       if (result.success) {
         setDialogOpen(false)
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
   function handleStatusChange(applianceId: string, status: 'verified' | 'cancelled') {
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminSetApplianceStatusAction(applianceId, status)
       if (result.success) {
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
 
   function handleDelete(applianceId: string) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await adminDeleteApplianceAction(applianceId)
       if (result.success) {
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
@@ -209,8 +201,6 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
       </CardHeader>
 
       <CardContent className="space-y-4">
-        {feedback && !dialogOpen && <FormBanner type={feedback.type} message={feedback.message} />}
-
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
           <div className="relative flex-1 min-w-[220px] max-w-sm">
             <Search
@@ -473,8 +463,6 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
               Manage customer appliance registration records and serial verification.
             </DialogDescription>
           </DialogHeader>
-
-          {feedback && dialogOpen && <FormBanner type={feedback.type} message={feedback.message} />}
 
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4" noValidate>
             <div className="space-y-1.5">

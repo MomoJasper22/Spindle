@@ -8,7 +8,7 @@ import { Eye, EyeOff, Loader2, LogIn } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { FormBanner } from '@/components/shared/form-banner'
+import { toast, useInitialToast } from '@/lib/toast'
 import { signInAction } from '@/features/auth/actions/auth-actions'
 import { loginSchema, type LoginInput } from '@/features/auth/schemas/auth-schemas'
 
@@ -18,8 +18,9 @@ interface LoginFormProps {
 
 export function LoginForm({ initialError }: LoginFormProps) {
   const [showPassword, setShowPassword] = React.useState(false)
-  const [serverError, setServerError] = React.useState<string | null>(initialError ?? null)
   const [isPending, startTransition] = React.useTransition()
+
+  useInitialToast(initialError ? { type: 'error', message: initialError } : null)
 
   const {
     register,
@@ -35,11 +36,10 @@ export function LoginForm({ initialError }: LoginFormProps) {
   })
 
   function onSubmit(values: LoginInput) {
-    setServerError(null)
     startTransition(async () => {
       const result = await signInAction(values)
       if (result && !result.success) {
-        setServerError(result.error)
+        toast.error(result.error)
       }
     })
   }
@@ -54,8 +54,6 @@ export function LoginForm({ initialError }: LoginFormProps) {
           Check your upcoming visits, saved appliances, or payment history.
         </p>
       </div>
-
-      <FormBanner type="error" message={serverError} />
 
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
         <div className="space-y-1.5">

@@ -16,7 +16,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
-import { FormBanner } from '@/components/shared/form-banner'
+import { toast } from '@/lib/toast'
 import { PhilippineAddressFields } from '@/components/shared/ph-address-fields'
 import { ProfilePhotoField } from '@/components/shared/profile-photo-field'
 import { signOutAction } from '@/features/auth/actions/auth-actions'
@@ -36,9 +36,6 @@ interface CustomerProfileFormsProps {
 
 export function CustomerProfileForms({ profile }: CustomerProfileFormsProps) {
   const [isEditing, setIsEditing] = React.useState(false)
-  const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
-    null
-  )
   const [isPending, startTransition] = React.useTransition()
 
   const savedValues = React.useMemo<CustomerProfileInput>(
@@ -77,14 +74,13 @@ export function CustomerProfileForms({ profile }: CustomerProfileFormsProps) {
   }, [isEditing, reset, savedValues])
 
   function onSubmit(values: CustomerProfileInput) {
-    setFeedback(null)
     startTransition(async () => {
       const result = await updateCustomerProfileAction(values)
       if (result.success) {
         setIsEditing(false)
-        setFeedback({ type: 'success', message: result.message })
+        toast.success(result.message)
       } else {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
@@ -93,7 +89,7 @@ export function CustomerProfileForms({ profile }: CustomerProfileFormsProps) {
     startTransition(async () => {
       const result = await deactivateCustomerAccountAction()
       if (result && !result.success) {
-        setFeedback({ type: 'error', message: result.error })
+        toast.error(result.error)
       }
     })
   }
@@ -116,8 +112,6 @@ export function CustomerProfileForms({ profile }: CustomerProfileFormsProps) {
             currentAvatarPosition={profile.avatar_position}
             fullName={formatFullName(profile)}
           />
-
-          {feedback && <FormBanner type={feedback.type} message={feedback.message} />}
 
           {!isEditing ? (
             <div className="space-y-4 rounded-xl border border-border bg-muted/20 p-4 sm:p-5">
@@ -159,7 +153,6 @@ export function CustomerProfileForms({ profile }: CustomerProfileFormsProps) {
                   type="button"
                   onClick={() => {
                     reset(savedValues)
-                    setFeedback(null)
                     setIsEditing(true)
                   }}
                 >
@@ -258,7 +251,6 @@ export function CustomerProfileForms({ profile }: CustomerProfileFormsProps) {
                   disabled={isPending}
                   onClick={() => {
                     reset(savedValues)
-                    setFeedback(null)
                     setIsEditing(false)
                   }}
                 >
