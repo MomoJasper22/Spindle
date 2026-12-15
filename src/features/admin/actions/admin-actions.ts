@@ -12,6 +12,7 @@ import {
 import {
   USER_TYPE_IDS,
   getApplianceDisplayName,
+  getBranchIdByName,
   getDefaultApplianceIcon,
   type AdminFeatureKey,
   type RegistrationStatus,
@@ -213,10 +214,7 @@ export async function adminCreateUserAction(
       password: hashedPassword,
       phone: normalizePHPhone(parsed.data.phone),
       user_type_id: USER_TYPE_IDS[parsed.data.role],
-      branch_location: parsed.data.branch_location.trim(),
-      admin_permissions: permCheck.value,
-      specializations: parsed.data.role === 'technician' ? (parsed.data.specializations ?? []) : [],
-      proposed_specializations: [],
+      branch_id: getBranchIdByName(parsed.data.branch_location),
       certification_no:
         parsed.data.role === 'technician' ? parsed.data.certification_no?.trim() || null : null,
       address_street: parsed.data.address_street.trim(),
@@ -240,6 +238,45 @@ export async function adminCreateUserAction(
     return {
       success: false,
       error: formatAppError(insertErr, 'Failed to save user record.'),
+    }
+  }
+
+  if (parsed.data.role === 'admin' && permCheck.value && permCheck.value.length > 0) {
+    const { error: permInsertErr } = await admin.from('admin_permissions').insert(
+      permCheck.value.map((permission) => ({
+        admin_id: insertedUser.user_id,
+        permission,
+      }))
+    )
+    if (permInsertErr) {
+      await logServerError({
+        source: 'adminCreateUserAction.adminPermissions',
+        error: permInsertErr,
+        userId: adminProfile.user_id,
+        context: { targetUserId: insertedUser.user_id },
+      })
+    }
+  }
+
+  if (
+    parsed.data.role === 'technician' &&
+    parsed.data.specializations &&
+    parsed.data.specializations.length > 0
+  ) {
+    const { error: specInsertErr } = await admin.from('technician_specializations').insert(
+      parsed.data.specializations.map((category) => ({
+        technician_id: insertedUser.user_id,
+        category,
+        status: 'assigned',
+      }))
+    )
+    if (specInsertErr) {
+      await logServerError({
+        source: 'adminCreateUserAction.techSpecs',
+        error: specInsertErr,
+        userId: adminProfile.user_id,
+        context: { targetUserId: insertedUser.user_id },
+      })
     }
   }
 
@@ -275,13 +312,20 @@ export async function adminUpdateUserAction(
   const admin = createAdminClient()
   const { data: targetUser } = await admin
     .from('users')
-    .select('user_id, auth_user_id, user_type_id, admin_permissions, is_system_admin, is_active')
+    .select('user_id, auth_user_id, user_type_id, is_system_admin, is_active, admin_permissions(permission)')
     .eq('user_id', parsed.data.user_id)
     .maybeSingle()
 
   if (!targetUser) {
     return { success: false, error: 'User not found.' }
   }
+
+  const targetPermList = Array.isArray(targetUser.admin_permissions)
+    ? (targetUser.admin_permissions as Array<{ permission?: string }>)
+        .map((p) => p.permission)
+        .filter((p): p is AdminFeatureKey => Boolean(p))
+    : []
+  const targetAdminPerms = targetPermList.length > 0 ? targetPermList : null
 
   const nextPassword = parsed.data.new_password?.trim() || ''
   if (nextPassword) {
@@ -300,7 +344,7 @@ export async function adminUpdateUserAction(
   }
 
   const targetIsFullAdmin =
-    targetUser.user_type_id === USER_TYPE_IDS.admin && targetUser.admin_permissions === null
+    targetUser.user_type_id === USER_TYPE_IDS.admin && targetAdminPerms === null
 
   if (targetUser.is_system_admin && !isSelf) {
     if (
@@ -314,6 +358,12 @@ export async function adminUpdateUserAction(
       }
     }
   }
+
+  const normalizedRequestedPerms =
+    parsed.data.admin_permissions && parsed.data.admin_permissions.length > 0
+      ? [...new Set(parsed.data.admin_permissions)].sort()
+      : null
+  const normalizedExistingPerms = targetAdminPerms ? [...targetAdminPerms].sort() : null
 
   if (!isFullAdmin(adminProfile)) {
     if (isSelf) {
@@ -331,8 +381,7 @@ export async function adminUpdateUserAction(
     if (
       USER_TYPE_IDS[parsed.data.role] !== targetUser.user_type_id ||
       parsed.data.is_active !== targetUser.is_active ||
-      JSON.stringify(parsed.data.admin_permissions ?? null) !==
-        JSON.stringify(targetUser.admin_permissions ?? null)
+      JSON.stringify(normalizedRequestedPerms) !== JSON.stringify(normalizedExistingPerms)
     ) {
       return {
         success: false,
@@ -362,8 +411,7 @@ export async function adminUpdateUserAction(
       last_name: parsed.data.last_name.trim(),
       user_type_id: USER_TYPE_IDS[parsed.data.role],
       phone: normalizePHPhone(parsed.data.phone),
-      branch_location: parsed.data.branch_location.trim(),
-      admin_permissions: permCheck.value,
+      branch_id: getBranchIdByName(parsed.data.branch_location),
       address_street: parsed.data.address_street.trim(),
       address_barangay: parsed.data.address_barangay.trim(),
       address_city: parsed.data.address_city.trim(),
@@ -383,6 +431,22 @@ export async function adminUpdateUserAction(
       context: { targetUserId: parsed.data.user_id },
     })
     return { success: false, error: formatAppError(error) }
+  }
+
+  if (isFullAdmin(adminProfile) && !isSelf) {
+    const { error: permRpcErr } = await supabase.rpc('rpc_set_admin_permissions', {
+      p_admin_id: parsed.data.user_id,
+      p_permissions: parsed.data.role === 'admin' ? permCheck.value : null,
+    })
+    if (permRpcErr) {
+      await logServerError({
+        source: 'adminUpdateUserAction.permissions',
+        error: permRpcErr,
+        userId: adminProfile.user_id,
+        context: { targetUserId: parsed.data.user_id },
+      })
+      return { success: false, error: formatAppError(permRpcErr) }
+    }
   }
 
   if (nextPassword) {
@@ -467,7 +531,7 @@ export async function adminToggleUserActiveAction(
   const admin = createAdminClient()
   const { data: targetUser } = await admin
     .from('users')
-    .select('user_id, user_type_id, admin_permissions, is_system_admin')
+    .select('user_id, user_type_id, is_system_admin')
     .eq('user_id', userId)
     .maybeSingle()
 
@@ -577,9 +641,7 @@ export async function adminUpdateTechProfileAction(
   const { data: updatedUser, error: userErr } = await supabase
     .from('users')
     .update({
-      branch_location: parsed.data.branch_location,
-      specializations: parsed.data.specializations,
-      proposed_specializations: [],
+      branch_id: getBranchIdByName(parsed.data.branch_location),
       certification_no: parsed.data.certification_no,
     })
     .eq('user_id', parsed.data.technician_id)
@@ -587,6 +649,22 @@ export async function adminUpdateTechProfileAction(
     .maybeSingle()
 
   if (userErr) return { success: false, error: formatAppError(userErr) }
+
+  const { error: specErr } = await supabase.rpc('rpc_set_technician_specializations', {
+    p_technician_id: parsed.data.technician_id,
+    p_assigned: parsed.data.specializations,
+    p_proposed: [],
+  })
+
+  if (specErr) {
+    await logServerError({
+      source: 'adminUpdateTechProfileAction.specs',
+      error: specErr,
+      userId: adminProfile.user_id,
+      context: { technicianId: parsed.data.technician_id },
+    })
+    return { success: false, error: formatAppError(specErr) }
+  }
 
   await dispatchNotifications([
     {
@@ -850,7 +928,6 @@ export async function adminCreateRepairAction(
     p_issue_description: parsed.data.issue_description,
     p_scheduled_date: parsed.data.scheduled_date,
     p_time_slot: parsed.data.time_slot,
-    p_service_address: parsed.data.service_address,
     p_remarks: parsed.data.remarks || null,
     p_ticket_source: parsed.data.ticket_source,
     p_is_urgent_safety: parsed.data.is_urgent_safety,
@@ -1003,12 +1080,15 @@ export async function adminUpdateAppointmentAction(
   const supabase = await createClient()
 
   const { data: apt, error: fetchErr } = await supabase
-    .from('appointments')
-    .select('appointment_id, ticket_id, customer_id, technician_id, scheduled_date, time_slot')
+    .from('v_appointment_details')
+    .select('appointment_id, ticket_id, customer_id, technician_id, scheduled_date, time_slot, repair_status')
     .eq('appointment_id', parsed.data.appointment_id)
     .single()
 
   if (fetchErr || !apt) return { success: false, error: 'Appointment not found.' }
+  if (apt.repair_status === 'awaiting_deposit') {
+    return { success: false, error: 'Unpaid checkout drafts cannot be modified.' }
+  }
 
   if (
     apt.technician_id &&
@@ -1016,11 +1096,12 @@ export async function adminUpdateAppointmentAction(
     (apt.scheduled_date !== parsed.data.scheduled_date || apt.time_slot !== parsed.data.time_slot)
   ) {
     const { count: conflictCount } = await supabase
-      .from('appointments')
+      .from('v_appointment_details')
       .select('appointment_id', { count: 'exact', head: true })
       .eq('technician_id', apt.technician_id)
       .eq('scheduled_date', parsed.data.scheduled_date)
       .eq('time_slot', parsed.data.time_slot)
+      .neq('repair_status', 'awaiting_deposit')
       .not('appointment_status', 'in', '(cancelled,completed)')
       .neq('appointment_id', apt.appointment_id)
 
@@ -1036,7 +1117,6 @@ export async function adminUpdateAppointmentAction(
     .from('appointments')
     .update({
       appointment_status: parsed.data.appointment_status,
-      scheduled_date: parsed.data.scheduled_date,
       time_slot: parsed.data.time_slot,
       remarks: parsed.data.remarks || null,
     })
@@ -1297,7 +1377,7 @@ export async function updateAdminProfileAction(
       middle_name: parsed.data.middle_name?.trim() || null,
       last_name: parsed.data.last_name.trim(),
       phone: normalizePHPhone(parsed.data.phone),
-      branch_location: parsed.data.branch_location.trim(),
+      branch_id: getBranchIdByName(parsed.data.branch_location),
       address_street: parsed.data.address_street.trim(),
       address_barangay: parsed.data.address_barangay.trim(),
       address_city: parsed.data.address_city.trim(),

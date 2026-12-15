@@ -40,7 +40,7 @@ export async function signInAction(input: LoginInput): Promise<AuthActionResult>
   const admin = createAdminClient()
   const { data: profile, error: profileError } = await admin
     .from('users')
-    .select('user_id, is_onboarded, is_active, admin_permissions, user_types(type_name)')
+    .select('user_id, is_onboarded, is_active, user_types(type_name), admin_permissions(permission)')
     .eq('auth_user_id', authData.user.id)
     .maybeSingle()
 
@@ -71,9 +71,12 @@ export async function signInAction(input: LoginInput): Promise<AuthActionResult>
   }
 
   const resolvedRole: UserRole = role ?? 'customer'
-  const adminPermissions = Array.isArray(profile.admin_permissions)
-    ? (profile.admin_permissions as AdminFeatureKey[])
-    : null
+  const permRows = Array.isArray(profile.admin_permissions)
+    ? (profile.admin_permissions as Array<{ permission?: string }>)
+        .map((p) => p.permission)
+        .filter((p): p is AdminFeatureKey => Boolean(p))
+    : []
+  const adminPermissions = permRows.length > 0 ? permRows : null
   redirect(getRoleHomePath(resolvedRole, { role: resolvedRole, admin_permissions: adminPermissions }))
 }
 

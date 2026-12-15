@@ -71,7 +71,10 @@ export function getTicketPaymentSummary(
   const isCoveredByPending = !isSettled && targetTotal > 0 && verifiedPaid + pendingPaid >= targetTotal
   const isOverpaid = targetTotal > 0 && roundCurrency(verifiedPaid + pendingPaid) > targetTotal
 
-  const isTicketActive = ticket.status !== 'cancelled' && ticket.status !== 'completed'
+  const isTicketActive =
+    ticket.status !== 'awaiting_deposit' &&
+    ticket.status !== 'cancelled' &&
+    ticket.status !== 'completed'
   const canAcceptOnlinePayment = isTicketActive && hasFinalBill && payableRemaining > 0
   const canCollectBalance = isTicketActive && hasFinalBill && payableRemaining > 0
   const canRecordFieldPayment =

@@ -96,7 +96,9 @@ export function PaymentsPanel({
 
   const unifiedBills = React.useMemo(() => {
     const visibleTickets = repairs.filter(
-      (r) => r.status !== 'cancelled' || (paymentsByTicket.get(r.ticket_id)?.length ?? 0) > 0
+      (r) =>
+        r.status !== 'awaiting_deposit' &&
+        (r.status !== 'cancelled' || (paymentsByTicket.get(r.ticket_id)?.length ?? 0) > 0)
     )
 
     return visibleTickets

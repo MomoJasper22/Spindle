@@ -6,6 +6,7 @@ import type {
   NotificationSeverity,
   PaymentMethod,
   PaymentStatus,
+  PaymentType,
   RegistrationStatus,
   RepairPriority,
   RepairStatus,
@@ -19,10 +20,15 @@ export interface ServiceBranchRow {
   branch_id: string
   branch_name: string
   region: string
-  walk_in_address: string
+  walk_in_street: string
+  walk_in_barangay: string
+  walk_in_city: string
+  walk_in_province: string
   contact_email: string
   contact_phone: string
-  walk_in_hours: string
+  walk_in_days: string
+  opens_at: string
+  closes_at: string
   is_active: boolean
   created_at: string
 }
@@ -37,8 +43,12 @@ export interface UserRow {
   email: string
   phone: string | null
   user_type_id: string
+  branch_id: string | null
   branch_location: string | null
   avatar_url?: string | null
+  avatar_offset_x?: number
+  avatar_offset_y?: number
+  avatar_zoom?: number
   avatar_position?: AvatarPosition | null
   admin_permissions?: AdminFeatureKey[] | null
   specializations?: string[]
@@ -91,12 +101,10 @@ export interface NotificationRow {
   entity_type: 'user' | 'appliance' | 'repair' | 'appointment' | 'payment' | 'technician' | 'system' | null
   entity_id: string | null
   action_url: string | null
-  is_read: boolean
   read_at: string | null
   error_source?: string | null
   error_code?: string | null
   error_context?: Record<string, unknown> | null
-  resolved?: boolean
   resolved_at?: string | null
   created_at: string
 }
@@ -219,8 +227,7 @@ export interface PaymentDetailView {
   ticket_source?: TicketSource
   repair_priority?: RepairPriority
   service_type?: ServiceType
-  session_kind?: string
-  payment_mode?: string
+  payment_type?: PaymentType
   service_fee_php?: number
   refund_amount_php?: number
   refund_reason?: string | null

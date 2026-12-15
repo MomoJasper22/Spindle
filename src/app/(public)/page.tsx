@@ -23,6 +23,7 @@ import {
   SERVICE_BRANCH_DETAILS,
   SERVICE_FULL_PRICES_PHP,
   SUPPORT_CONTACT,
+  formatBranchWalkInAddress,
 } from '@/lib/constants'
 
 const MIN_DOWN_PAYMENT_PHP = Math.min(...Object.values(SERVICE_BOOKING_FEES_PHP))
@@ -211,7 +212,7 @@ export default function LandingPage() {
 
                   <p className="flex items-start gap-2 border-t border-dashed border-border pt-2.5 text-xs text-muted-foreground">
                     <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
-                    <span>{branch.walk_in_address}</span>
+                    <span>{formatBranchWalkInAddress(branch)}</span>
                   </p>
                 </div>
               ))}

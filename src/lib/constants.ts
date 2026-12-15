@@ -15,50 +15,130 @@ export const SUPPORT_CONTACT = {
   walkInHours: 'Mon – Sat, 8:00 AM – 5:00 PM',
 } as const
 
-export const SERVICE_BRANCH_DETAILS = [
+export interface ServiceBranchDetail {
+  branch_id: string
+  branch_name: (typeof SERVICE_BRANCHES)[number]
+  region: string
+  walk_in_street: string
+  walk_in_barangay: string
+  walk_in_city: string
+  walk_in_province: string
+  walk_in_days: string
+  opens_at: string
+  closes_at: string
+}
+
+export const SERVICE_BRANCH_DETAILS: readonly ServiceBranchDetail[] = [
   {
     branch_id: 'BRN-MMN',
     branch_name: 'Metro Manila - North (Quezon City)',
     region: 'Metro Manila',
-    walk_in_address: 'Timog Ave., Brgy. Sacred Heart, Quezon City, Metro Manila',
-    walk_in_hours: SUPPORT_CONTACT.walkInHours,
+    walk_in_street: 'Timog Ave.',
+    walk_in_barangay: 'Sacred Heart',
+    walk_in_city: 'Quezon City',
+    walk_in_province: 'Metro Manila',
+    walk_in_days: 'Mon-Sat',
+    opens_at: '08:00:00',
+    closes_at: '17:00:00',
   },
   {
     branch_id: 'BRN-MMC',
     branch_name: 'Metro Manila - Central (Makati / Pasig)',
     region: 'Metro Manila',
-    walk_in_address: 'Shaw Blvd., Brgy. Kapitolyo, Pasig City, Metro Manila',
-    walk_in_hours: SUPPORT_CONTACT.walkInHours,
+    walk_in_street: 'Shaw Blvd.',
+    walk_in_barangay: 'Kapitolyo',
+    walk_in_city: 'Pasig City',
+    walk_in_province: 'Metro Manila',
+    walk_in_days: 'Mon-Sat',
+    opens_at: '08:00:00',
+    closes_at: '17:00:00',
   },
   {
     branch_id: 'BRN-MMS',
     branch_name: 'Metro Manila - South (Alabang / Paranaque)',
     region: 'Metro Manila',
-    walk_in_address: 'Alabang-Zapote Rd., Brgy. Alabang, Muntinlupa City, Metro Manila',
-    walk_in_hours: SUPPORT_CONTACT.walkInHours,
+    walk_in_street: 'Alabang-Zapote Rd.',
+    walk_in_barangay: 'Alabang',
+    walk_in_city: 'Muntinlupa City',
+    walk_in_province: 'Metro Manila',
+    walk_in_days: 'Mon-Sat',
+    opens_at: '08:00:00',
+    closes_at: '17:00:00',
   },
   {
     branch_id: 'BRN-CAL',
     branch_name: 'CALABARZON Hub (Sta. Rosa, Laguna)',
     region: 'CALABARZON',
-    walk_in_address: 'Sta. Rosa - Tagaytay Rd., Brgy. Pulong Sta. Cruz, Sta. Rosa, Laguna',
-    walk_in_hours: SUPPORT_CONTACT.walkInHours,
+    walk_in_street: 'Sta. Rosa - Tagaytay Rd.',
+    walk_in_barangay: 'Pulong Sta. Cruz',
+    walk_in_city: 'Sta. Rosa',
+    walk_in_province: 'Laguna',
+    walk_in_days: 'Mon-Sat',
+    opens_at: '08:00:00',
+    closes_at: '17:00:00',
   },
   {
     branch_id: 'BRN-CEB',
     branch_name: 'Central Visayas Hub (Cebu City)',
     region: 'Central Visayas',
-    walk_in_address: 'Gorordo Ave., Brgy. Lahug, Cebu City, Cebu',
-    walk_in_hours: SUPPORT_CONTACT.walkInHours,
+    walk_in_street: 'Gorordo Ave.',
+    walk_in_barangay: 'Lahug',
+    walk_in_city: 'Cebu City',
+    walk_in_province: 'Cebu',
+    walk_in_days: 'Mon-Sat',
+    opens_at: '08:00:00',
+    closes_at: '17:00:00',
   },
   {
     branch_id: 'BRN-DAV',
     branch_name: 'Southern Mindanao Hub (Davao City)',
     region: 'Davao Region',
-    walk_in_address: 'J.P. Laurel Ave., Brgy. Bajada, Davao City, Davao del Sur',
-    walk_in_hours: SUPPORT_CONTACT.walkInHours,
+    walk_in_street: 'J.P. Laurel Ave.',
+    walk_in_barangay: 'Bajada',
+    walk_in_city: 'Davao City',
+    walk_in_province: 'Davao del Sur',
+    walk_in_days: 'Mon-Sat',
+    opens_at: '08:00:00',
+    closes_at: '17:00:00',
   },
 ] as const
+
+export function getBranchIdByName(branchName?: string | null): string | null {
+  if (!branchName) return null
+  const match = SERVICE_BRANCH_DETAILS.find((b) => b.branch_name === branchName.trim())
+  return match?.branch_id ?? null
+}
+
+export function getBranchNameById(branchId?: string | null): string | null {
+  if (!branchId) return null
+  const match = SERVICE_BRANCH_DETAILS.find((b) => b.branch_id === branchId.trim())
+  return match?.branch_name ?? null
+}
+
+export function formatBranchWalkInAddress(branch: {
+  walk_in_street: string
+  walk_in_barangay: string
+  walk_in_city: string
+  walk_in_province: string
+}): string {
+  return `${branch.walk_in_street}, Brgy. ${branch.walk_in_barangay}, ${branch.walk_in_city}, ${branch.walk_in_province}`
+}
+
+export function formatBranchWalkInHours(branch: {
+  walk_in_days: string
+  opens_at: string
+  closes_at: string
+}): string {
+  const formatClock = (timeStr: string) => {
+    const [hStr, mStr] = timeStr.split(':')
+    const h = Number(hStr ?? 0)
+    const m = String(Number(mStr ?? 0)).padStart(2, '0')
+    const suffix = h >= 12 ? 'PM' : 'AM'
+    const hour12 = h % 12 === 0 ? 12 : h % 12
+    return `${hour12}:${m} ${suffix}`
+  }
+  return `${branch.walk_in_days.replace('-', ' – ')}, ${formatClock(branch.opens_at)} – ${formatClock(branch.closes_at)}`
+}
 
 export const APPLIANCE_CATEGORIES = [
   'Split-Type Aircon',
@@ -224,7 +304,13 @@ export const REPAIR_STATUSES = [
   'cancelled',
 ] as const
 
-export type RepairStatus = (typeof REPAIR_STATUSES)[number]
+export const ALL_REPAIR_STATUSES = ['awaiting_deposit', ...REPAIR_STATUSES] as const
+
+export type RepairStatus = (typeof ALL_REPAIR_STATUSES)[number]
+
+export const PAYMENT_TYPES = ['service_fee', 'full_payment', 'balance'] as const
+
+export type PaymentType = (typeof PAYMENT_TYPES)[number]
 
 export const REPAIR_PRIORITIES = ['low', 'normal', 'high', 'urgent'] as const
 

@@ -139,7 +139,6 @@ export function RepairsPanel({
       issue_description: '',
       scheduled_date: todayISO,
       time_slot: TIME_SLOTS[0],
-      service_address: defaultServiceAddress,
       remarks: '',
     },
   })
@@ -183,7 +182,6 @@ export function RepairsPanel({
       issue_description: '',
       scheduled_date: todayISO,
       time_slot: TIME_SLOTS[0],
-      service_address: defaultServiceAddress,
       remarks: '',
     })
     setBookDialogOpen(true)
@@ -355,9 +353,11 @@ export function RepairsPanel({
             const apt = appointmentByTicket.get(repair.ticket_id)
             const paymentSummary = getTicketPaymentSummary(repair)
             const totalAmount = paymentSummary.targetTotal
-            const canModify = ['pending', 'confirmed'].includes(repair.status)
+            const canModify = ['awaiting_deposit', 'pending', 'confirmed'].includes(repair.status)
             const canReschedule =
-              apt && !['completed', 'cancelled'].includes(repair.status) && !['completed', 'cancelled'].includes(apt.appointment_status)
+              apt &&
+              !['awaiting_deposit', 'completed', 'cancelled'].includes(repair.status) &&
+              !['completed', 'cancelled'].includes(apt.appointment_status)
             const serviceLabel =
               SERVICE_TYPES.find((st) => st.value === repair.service_type)?.label ?? 'Appliance Service'
 
@@ -661,21 +661,17 @@ export function RepairsPanel({
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="book-address">
-                Home service address <span className="text-destructive">*</span>
-              </Label>
-              <Textarea
-                id="book-address"
-                rows={2}
-                aria-invalid={Boolean(bookForm.formState.errors.service_address)}
-                {...bookForm.register('service_address')}
-              />
-              {bookForm.formState.errors.service_address && (
-                <p role="alert" className="text-xs font-medium text-destructive">
-                  {bookForm.formState.errors.service_address.message}
-                </p>
-              )}
+            <div className="rounded-xl border border-border bg-muted/30 p-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-foreground">Service address (from your profile)</span>
+                <Link href="/customer/profile" className="font-semibold text-primary hover:underline">
+                  Update address
+                </Link>
+              </div>
+              <p className="mt-1 flex items-start gap-2 text-muted-foreground">
+                <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+                <span>{defaultServiceAddress || 'No saved address on file yet — update your profile before booking.'}</span>
+              </p>
             </div>
 
             <div className="space-y-1.5">

@@ -10,6 +10,7 @@ import { requireRole } from '@/lib/auth/session'
 import { getManilaTodayISO, normalizePHPhone } from '@/lib/formatters'
 import {
   getApplianceDisplayName,
+  getBranchIdByName,
   getDefaultApplianceIcon,
   getServiceBookingFeePhp,
   getServiceFullPricePhp,
@@ -22,7 +23,10 @@ import {
   createPayMongoCheckoutSession,
   retrievePayMongoCheckoutSession,
 } from '@/lib/paymongo'
-import { finalizePayMongoCheckoutSession } from '@/lib/paymongo-checkout'
+import {
+  cleanupUnpaidBookingCheckout,
+  finalizePayMongoCheckoutSession,
+} from '@/lib/paymongo-checkout'
 import type { RepairDetailView } from '@/types/database'
 import {
   applianceSchema,
@@ -270,81 +274,117 @@ export async function createBookingCheckoutAction(
   }
 
   const paymentMode = parsed.data.payment_mode
+  const paymentType = paymentMode === 'full_payment' ? 'full_payment' : 'service_fee'
   const serviceFeePhp = getServiceBookingFeePhp(parsed.data.service_type)
   const fullPricePhp = getServiceFullPricePhp(parsed.data.service_type)
   const amountPhp = paymentMode === 'full_payment' ? fullPricePhp : serviceFeePhp
   const admin = createAdminClient()
 
-  // Prevent accidental double checkout/payment for an identical pending booking request
-  const { data: openPayments } = await admin
-    .from('payments')
-    .select('payment_id, payment_mode, paymongo_checkout_id, checkout_url, booking_draft, created_at')
+  // Prevent accidental double checkout/payment for an identical awaiting_deposit booking
+  const { data: openDrafts } = await admin
+    .from('repair')
+    .select(
+      'ticket_id, appliance_id, service_type, scheduled_date, appointments(time_slot), payments(payment_id, payment_type, paymongo_checkout_id, checkout_url, payment_status, created_at)'
+    )
     .eq('customer_id', profile.user_id)
-    .eq('session_kind', 'booking_deposit')
-    .eq('payment_status', 'awaiting_payment')
+    .eq('status', 'awaiting_deposit')
     .order('created_at', { ascending: false })
 
-  const matchingOpen = (openPayments ?? []).filter((row) => {
-    const draft = (row.booking_draft ?? {}) as Record<string, unknown>
-    return (
+  for (const draft of openDrafts ?? []) {
+    const draftApts = Array.isArray(draft.appointments)
+      ? draft.appointments
+      : draft.appointments
+        ? [draft.appointments]
+        : []
+    const draftPays = Array.isArray(draft.payments)
+      ? draft.payments
+      : draft.payments
+        ? [draft.payments]
+        : []
+    const draftSlot = (draftApts[0] as { time_slot?: string } | undefined)?.time_slot
+    const draftPayment = (draftPays[0] ?? null) as {
+      payment_id?: string
+      payment_type?: string
+      paymongo_checkout_id?: string | null
+      checkout_url?: string | null
+      payment_status?: string
+      created_at?: string
+    } | null
+
+    if (!draftPayment?.payment_id) continue
+
+    const isSameSlotRequest =
       draft.appliance_id === parsed.data.appliance_id &&
       draft.service_type === parsed.data.service_type &&
       draft.scheduled_date === parsed.data.scheduled_date &&
-      draft.time_slot === parsed.data.time_slot
-    )
-  })
+      draftSlot === parsed.data.time_slot
 
-  for (const existingOpen of matchingOpen) {
-    if (!existingOpen.paymongo_checkout_id) continue
+    if (!draftPayment.paymongo_checkout_id) {
+      if (isSameSlotRequest) {
+        await admin.rpc('rpc_cleanup_unpaid_booking_checkout', {
+          p_payment_id: draftPayment.payment_id,
+        })
+      }
+      continue
+    }
+
     try {
-      const existingPm = await retrievePayMongoCheckoutSession(existingOpen.paymongo_checkout_id)
+      const existingPm = await retrievePayMongoCheckoutSession(draftPayment.paymongo_checkout_id)
       if (existingPm.paidPayment || existingPm.paymentIntentStatus === 'succeeded') {
         await finalizePayMongoCheckoutSession({
-          sessionId: existingOpen.payment_id,
+          sessionId: draftPayment.payment_id,
           expectedCustomerId: profile.user_id,
         })
-        return {
-          success: false,
-          error: 'Your payment for this home visit was already completed and your booking has been placed!',
+        if (isSameSlotRequest) {
+          return {
+            success: false,
+            error: 'Your payment for this home visit was already completed and your booking has been placed!',
+          }
         }
+        continue
       }
+
       if (
+        isSameSlotRequest &&
         existingPm.status === 'active' &&
-        existingOpen.payment_mode === paymentMode &&
-        existingOpen.checkout_url
+        draftPayment.payment_type === paymentType &&
+        draftPayment.checkout_url
       ) {
         return {
           success: true,
           message: 'Resuming your open PayMongo checkout session.',
           data: {
-            checkoutUrl: existingOpen.checkout_url,
-            sessionId: existingOpen.payment_id,
+            checkoutUrl: draftPayment.checkout_url,
+            sessionId: draftPayment.payment_id,
             amountPhp,
           },
         }
       }
-      await admin
-        .from('payments')
-        .update({ payment_status: 'cancelled' })
-        .eq('payment_id', existingOpen.payment_id)
+
+      if (isSameSlotRequest || existingPm.status !== 'active') {
+        await admin.rpc('rpc_cleanup_unpaid_booking_checkout', {
+          p_payment_id: draftPayment.payment_id,
+        })
+      }
     } catch {
-      await admin
-        .from('payments')
-        .update({ payment_status: 'expired' })
-        .eq('payment_id', existingOpen.payment_id)
+      await admin.rpc('rpc_cleanup_unpaid_booking_checkout', {
+        p_payment_id: draftPayment.payment_id,
+      })
     }
   }
 
   const sessionId = generateCheckoutSessionId()
   const origin = await getRequestOrigin()
   const successUrl = `${origin}/api/paymongo/callback?session_id=${encodeURIComponent(sessionId)}`
-  const cancelUrl = `${origin}/customer/bookings?payment_cancelled=1`
+  const cancelUrl = `${origin}/customer/bookings?payment_cancelled=1&session_id=${encodeURIComponent(sessionId)}`
   const applianceDisplayName = getApplianceDisplayName(appliance)
 
   const checkoutDescription =
     paymentMode === 'full_payment'
       ? `Full upfront payment (${parsed.data.scheduled_date}, ${parsed.data.time_slot}) — includes PHP ${serviceFeePhp.toFixed(2)} non-refundable service fee.`
       : `Service Fee (Non-Refundable) (${parsed.data.scheduled_date}, ${parsed.data.time_slot}) — remaining balance due after repair.`
+
+  let createdTicketId: string | null = null
 
   try {
     const pmSession = await createPayMongoCheckoutSession({
@@ -361,7 +401,7 @@ export async function createBookingCheckoutAction(
         spindle_payment_id: sessionId,
         spindle_session_id: sessionId,
         spindle_kind: 'booking_deposit',
-        payment_mode: paymentMode,
+        payment_type: paymentType,
         customer_id: profile.user_id,
       },
     })
@@ -374,36 +414,68 @@ export async function createBookingCheckoutAction(
       isUrgentSafety: parsed.data.is_urgent_safety,
     })
 
-    const { error: insertErr } = await admin.from('payments').insert({
-      payment_id: sessionId,
-      ticket_id: null,
-      customer_id: profile.user_id,
-      payment_method: null,
-      amount_php: amountPhp,
-      reference_no: null,
-      payment_status: 'awaiting_payment',
-      session_kind: 'booking_deposit',
-      payment_mode: paymentMode,
-      paymongo_checkout_id: pmSession.id,
-      checkout_url: pmSession.checkoutUrl,
-      service_fee_php: serviceFeePhp,
-      booking_draft: {
+    const { data: insertedRepair, error: repairInsertErr } = await admin
+      .from('repair')
+      .insert({
+        customer_id: profile.user_id,
         appliance_id: parsed.data.appliance_id,
         service_type: parsed.data.service_type,
         ticket_source: 'app',
         is_urgent_safety: parsed.data.is_urgent_safety,
+        issue_description: parsed.data.issue_description.trim(),
+        status: 'awaiting_deposit',
         priority: resolvedPriority,
-        estimated_service_cost_php: fullPricePhp,
-        issue_description: parsed.data.issue_description,
+        estimated_cost_php: fullPricePhp,
+        final_cost_php: paymentMode === 'full_payment' ? fullPricePhp : null,
+        service_fee_php: serviceFeePhp,
         scheduled_date: parsed.data.scheduled_date,
-        time_slot: parsed.data.time_slot,
-        service_address: parsed.data.service_address,
-        remarks: parsed.data.remarks || null,
-      },
-      remarks: parsed.data.remarks || null,
+      })
+      .select('ticket_id')
+      .single()
+
+    if (repairInsertErr || !insertedRepair) {
+      await logServerError({
+        source: 'createBookingCheckoutAction.insertRepair',
+        error: repairInsertErr ?? new Error('Repair insert failed'),
+        userId: profile.user_id,
+      })
+      return { success: false, error: formatAppError(repairInsertErr) }
+    }
+
+    createdTicketId = insertedRepair.ticket_id
+
+    const { error: aptInsertErr } = await admin.from('appointments').insert({
+      ticket_id: createdTicketId,
+      time_slot: parsed.data.time_slot,
+      appointment_status: 'requested',
+      remarks: parsed.data.remarks?.trim() || null,
+    })
+
+    if (aptInsertErr) {
+      await admin.from('repair').delete().eq('ticket_id', createdTicketId)
+      await logServerError({
+        source: 'createBookingCheckoutAction.insertAppointment',
+        error: aptInsertErr,
+        userId: profile.user_id,
+      })
+      return { success: false, error: formatAppError(aptInsertErr) }
+    }
+
+    const { error: insertErr } = await admin.from('payments').insert({
+      payment_id: sessionId,
+      ticket_id: createdTicketId,
+      payment_method: null,
+      amount_php: amountPhp,
+      reference_no: null,
+      payment_status: 'awaiting_payment',
+      payment_type: paymentType,
+      paymongo_checkout_id: pmSession.id,
+      checkout_url: pmSession.checkoutUrl,
+      remarks: parsed.data.remarks?.trim() || null,
     })
 
     if (insertErr) {
+      await admin.from('repair').delete().eq('ticket_id', createdTicketId)
       await logServerError({
         source: 'createBookingCheckoutAction.insertSession',
         error: insertErr,
@@ -411,6 +483,8 @@ export async function createBookingCheckoutAction(
       })
       return { success: false, error: formatAppError(insertErr) }
     }
+
+    revalidateCustomerBookingTags(profile.user_id)
 
     return {
       success: true,
@@ -422,6 +496,10 @@ export async function createBookingCheckoutAction(
       },
     }
   } catch (err) {
+    if (createdTicketId) {
+      await admin.from('payments').delete().eq('ticket_id', createdTicketId)
+      await admin.from('repair').delete().eq('ticket_id', createdTicketId)
+    }
     await logServerError({
       source: 'createBookingCheckoutAction',
       error: err,
@@ -449,8 +527,8 @@ export async function rescheduleAppointmentAction(
 
   const supabase = await createClient()
   const { data: appointment, error: fetchError } = await supabase
-    .from('appointments')
-    .select('appointment_id, ticket_id, technician_id, appointment_status')
+    .from('v_appointment_details')
+    .select('appointment_id, ticket_id, technician_id, appointment_status, repair_status')
     .eq('appointment_id', parsed.data.appointment_id)
     .eq('customer_id', profile.user_id)
     .single()
@@ -459,17 +537,22 @@ export async function rescheduleAppointmentAction(
     return { success: false, error: 'We could not find that visit.' }
   }
 
-  if (['completed', 'cancelled'].includes(appointment.appointment_status)) {
-    return { success: false, error: 'Finished or cancelled visits cannot be moved.' }
+  if (
+    ['completed', 'cancelled'].includes(appointment.appointment_status) ||
+    appointment.repair_status === 'awaiting_deposit'
+  ) {
+    return { success: false, error: 'This visit cannot be moved right now.' }
   }
 
   if (appointment.technician_id) {
-    const { count: conflictCount } = await supabase
-      .from('appointments')
+    const admin = createAdminClient()
+    const { count: conflictCount } = await admin
+      .from('v_appointment_details')
       .select('appointment_id', { count: 'exact', head: true })
       .eq('technician_id', appointment.technician_id)
       .eq('scheduled_date', parsed.data.scheduled_date)
       .eq('time_slot', parsed.data.time_slot)
+      .neq('repair_status', 'awaiting_deposit')
       .not('appointment_status', 'in', '(cancelled,completed)')
       .neq('appointment_id', appointment.appointment_id)
 
@@ -484,13 +567,11 @@ export async function rescheduleAppointmentAction(
   const { error: updateAptError } = await supabase
     .from('appointments')
     .update({
-      scheduled_date: parsed.data.scheduled_date,
       time_slot: parsed.data.time_slot,
       appointment_status: 'rescheduled',
       remarks: parsed.data.remarks || null,
     })
     .eq('appointment_id', appointment.appointment_id)
-    .eq('customer_id', profile.user_id)
 
   if (updateAptError) {
     await logServerError({ source: 'rescheduleAppointmentAction', error: updateAptError, userId: profile.user_id })
@@ -550,10 +631,37 @@ export async function cancelRepairTicketAction(ticketId: string): Promise<Action
     return { success: false, error: 'Booking not found.' }
   }
 
-  if (!['pending', 'confirmed'].includes(repair.status)) {
+  if (!['awaiting_deposit', 'pending', 'confirmed'].includes(repair.status)) {
     return {
       success: false,
       error: 'A technician is already on this booking. Please contact support if you need to cancel.',
+    }
+  }
+
+  if (repair.status === 'awaiting_deposit') {
+    const admin = createAdminClient()
+    const { data: paymentRow } = await admin
+      .from('payments')
+      .select('payment_id')
+      .eq('ticket_id', ticketId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+
+    if (paymentRow?.payment_id) {
+      const outcome = await cleanupUnpaidBookingCheckout({
+        sessionId: paymentRow.payment_id,
+        expectedCustomerId: profile.user_id,
+      })
+      if (outcome.finalized) {
+        return {
+          success: false,
+          error: 'Your PayMongo payment just completed and this booking is now active.',
+        }
+      }
+      if (outcome.cleaned) {
+        return { success: true, message: 'Unpaid booking draft discarded.' }
+      }
     }
   }
 
@@ -657,9 +765,8 @@ export async function createTicketPaymentCheckoutAction(
   const { data: openSessions } = await admin
     .from('payments')
     .select('payment_id, amount_php, paymongo_checkout_id, checkout_url')
-    .eq('customer_id', profile.user_id)
     .eq('ticket_id', repair.ticket_id)
-    .eq('session_kind', 'ticket_balance')
+    .eq('payment_type', 'balance')
     .eq('payment_status', 'awaiting_payment')
     .order('created_at', { ascending: false })
 
@@ -731,7 +838,6 @@ export async function createTicketPaymentCheckoutAction(
     const { error: insertErr } = await admin.from('payments').insert({
       payment_id: sessionId,
       ticket_id: repair.ticket_id,
-      customer_id: profile.user_id,
       payment_method: null,
       amount_php: parsed.data.amount_php,
       reference_no: null,
@@ -739,9 +845,7 @@ export async function createTicketPaymentCheckoutAction(
       paymongo_checkout_id: pmSession.id,
       checkout_url: pmSession.checkoutUrl,
       payment_status: 'awaiting_payment',
-      session_kind: 'ticket_balance',
-      payment_mode: 'installment',
-      service_fee_php: summary.serviceFeePhp,
+      payment_type: 'balance',
     })
 
     if (insertErr) {
@@ -791,7 +895,7 @@ export async function updateCustomerProfileAction(
       middle_name: parsed.data.middle_name?.trim() || null,
       last_name: parsed.data.last_name.trim(),
       phone: normalizePHPhone(parsed.data.phone),
-      branch_location: parsed.data.branch_location.trim(),
+      branch_id: getBranchIdByName(parsed.data.branch_location),
       address_street: parsed.data.address_street.trim(),
       address_barangay: parsed.data.address_barangay.trim(),
       address_city: parsed.data.address_city.trim(),

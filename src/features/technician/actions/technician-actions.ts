@@ -102,7 +102,7 @@ async function syncPaidOpenCheckoutSessions(ticketId: string): Promise<{
     .from('payments')
     .select('payment_id, amount_php, paymongo_checkout_id, checkout_url')
     .eq('ticket_id', ticketId)
-    .eq('session_kind', 'ticket_balance')
+    .eq('payment_type', 'balance')
     .eq('payment_status', 'awaiting_payment')
     .order('created_at', { ascending: false })
 
@@ -218,14 +218,12 @@ export async function updateTechnicianRepairAction(
       .from('appointments')
       .update({ appointment_status: 'completed' })
       .eq('ticket_id', parsed.data.ticket_id)
-      .eq('technician_id', profile.user_id)
       .in('appointment_status', ['requested', 'confirmed', 'rescheduled'])
   } else if (resolvedStatus === 'in_progress' || resolvedStatus === 'awaiting_payment') {
     await supabase
       .from('appointments')
       .update({ appointment_status: 'confirmed' })
       .eq('ticket_id', parsed.data.ticket_id)
-      .eq('technician_id', profile.user_id)
       .in('appointment_status', ['requested', 'rescheduled'])
   }
 
@@ -384,7 +382,7 @@ export async function recordOnsitePaymentAction(
       .from('payments')
       .update({ payment_status: 'cancelled' })
       .eq('ticket_id', parsed.data.ticket_id)
-      .eq('session_kind', 'ticket_balance')
+      .eq('payment_type', 'balance')
       .eq('payment_status', 'awaiting_payment')
   }
 
@@ -525,14 +523,11 @@ export async function createTechnicianPayMongoCheckoutAction(
 
     const { error: insertErr } = await admin.from('payments').insert({
       payment_id: sessionId,
-      session_kind: 'ticket_balance',
-      payment_mode: 'installment',
-      customer_id: repair.customer_id,
+      payment_type: 'balance',
       ticket_id: repair.ticket_id,
       payment_method: null,
       amount_php: amountPhp,
       reference_no: null,
-      service_fee_php: summary.serviceFeePhp,
       remarks:
         parsed.data.remarks?.trim() ||
         `Field PayMongo payment initiated by ${profile.first_name} ${profile.last_name}`,
@@ -631,8 +626,8 @@ export async function updateTechnicianAppointmentAction(
 
   const supabase = await createClient()
   const { data: apt, error: fetchError } = await supabase
-    .from('appointments')
-    .select('appointment_id, ticket_id, customer_id, appointment_status, scheduled_date, time_slot')
+    .from('v_appointment_details')
+    .select('appointment_id, ticket_id, customer_id, appointment_status, scheduled_date, time_slot, repair_status')
     .eq('appointment_id', parsed.data.appointment_id)
     .eq('technician_id', profile.user_id)
     .single()
@@ -641,7 +636,7 @@ export async function updateTechnicianAppointmentAction(
     return { success: false, error: 'Assigned appointment not found.' }
   }
 
-  if (['completed', 'cancelled'].includes(apt.appointment_status)) {
+  if (['completed', 'cancelled'].includes(apt.appointment_status) || apt.repair_status === 'awaiting_deposit') {
     return { success: false, error: 'Completed or cancelled appointments cannot be modified.' }
   }
 
@@ -651,11 +646,12 @@ export async function updateTechnicianAppointmentAction(
     }
 
     const { count: conflictCount } = await supabase
-      .from('appointments')
+      .from('v_appointment_details')
       .select('appointment_id', { count: 'exact', head: true })
       .eq('technician_id', profile.user_id)
       .eq('scheduled_date', parsed.data.scheduled_date)
       .eq('time_slot', parsed.data.time_slot)
+      .neq('repair_status', 'awaiting_deposit')
       .not('appointment_status', 'in', '(cancelled,completed)')
       .neq('appointment_id', apt.appointment_id)
 
@@ -671,12 +667,10 @@ export async function updateTechnicianAppointmentAction(
     .from('appointments')
     .update({
       appointment_status: parsed.data.appointment_status,
-      scheduled_date: parsed.data.scheduled_date,
       time_slot: parsed.data.time_slot,
       remarks: parsed.data.remarks || null,
     })
     .eq('appointment_id', apt.appointment_id)
-    .eq('technician_id', profile.user_id)
 
   if (error) {
     await logServerError({

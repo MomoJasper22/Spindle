@@ -62,7 +62,7 @@ export function NotificationBell({
   }, [userId])
 
   const notifications = liveNotifications ?? initialNotifications
-  const unreadCount = notifications.filter((n) => !n.is_read).length
+  const unreadCount = notifications.filter((n) => !n.read_at).length
   const active = pathname === href || pathname.startsWith(`${href}/`)
 
   return (

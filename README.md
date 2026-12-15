@@ -32,8 +32,7 @@
 - **Notifications (`/technician/notifications`)**: Dedicated notifications feed for dispatches, schedule changes, payments, and refunds.
 - **Profile (`/technician/profile`)**: Inline display nickname editor, avatar framing editor, password change, and read-only branch/TESDA/specialization credentials.
 
-### 4. Operations Admin Portal (`/admin/*`)
-Granular RBAC controlled via `users.admin_permissions` (`null` = Full/System Admin; `string[]` = Limited Admin scoped to `ADMIN_FEATURES`). All management tables run **on-demand server-side search + `<` / `>` segment pagination (`10 rows/page`)** with fixed-fit layouts:
+- **Operations Admin Portal (`/admin/*`)** — Granular RBAC controlled via the `public.admin_permissions` junction table (0 rows = Full/System Admin; scoped rows = Limited Admin matching `ADMIN_FEATURES`). All management tables run **on-demand server-side search + `<` / `>` segment pagination (`10 rows/page`)** with fixed-fit layouts:
 - **Executive Summary (`/admin/dashboard`)**: SQL-aggregated operational KPIs via `rpc_admin_dashboard_summary` (clicking **Revenue Collected** routes to `/admin/revenue`), repair pipeline distribution, and quick dispatch navigation.
 - **Repairs & Dispatch Board (`/admin/repairs`)**: On-demand paginated ticket & dispatch queue with workflow views (`All Tickets`, `Needs Dispatch`, `Scheduled`, `In Progress`, `Awaiting Payment`, `Completed`), multi-select checkbox filters (Status, Priority, Channel, Branch), **Visit Date Range** (`Date From` – `Date To`) + **Search** button, async searchable Customer & Appliance comboboxes on **Create Ticket**, automatic priority calculation (`low`, `normal`, `high`, `urgent`) with override notes, initial payment/estimated pricing capture, and `TicketDispatchDrawer` for technician slot-locked assignment, billing, and synced refund initiation.
 - **Payments Ledger (`/admin/payments`)**: On-demand paginated verification ledger with inline single-select **Payment Status** & **Sort** dropdowns, **Date From / Date To** inputs, **Search** button, async ticket lookup on **Record Payment**, atomic verification (`rpc_record_and_verify_payment`), and **Process Refund** modal (PayMongo or manual reference, automatically deducting the non-refundable **Service Fee**).
@@ -61,7 +60,7 @@ Granular RBAC controlled via `users.admin_permissions` (`null` = Full/System Adm
 
 ## Database Schema & Normalization (ERD)
 
-Spindle uses **8 normalized core tables** with human-readable alphanumeric IDs (`USR-*`, `BRN-*`, `APL-*`, `TKT-*`, `APT-*`, `PAY-*`, `NTF-*`) generated via `public.generate_alphanumeric_id`.
+Spindle uses **10 normalized core tables** with human-readable alphanumeric IDs (`USR-*`, `BRN-*`, `APL-*`, `TKT-*`, `APT-*`, `PAY-*`, `NTF-*`) generated via `public.generate_alphanumeric_id`.
 
 ### Entity Relationship Diagram
 
@@ -77,10 +76,15 @@ erDiagram
     varchar branch_id PK
     varchar branch_name UK
     varchar region
-    text walk_in_address
+    varchar walk_in_street
+    varchar walk_in_barangay
+    varchar walk_in_city
+    varchar walk_in_province
     varchar contact_email
     varchar contact_phone
-    varchar walk_in_hours
+    varchar walk_in_days
+    time opens_at
+    time closes_at
     boolean is_active
   }
 
@@ -95,19 +99,30 @@ erDiagram
     varchar password "bcrypt hash"
     varchar phone "PH mobile or landline"
     varchar user_type_id FK "-> user_types"
-    varchar branch_location FK "-> service_branches"
+    varchar branch_id FK "-> service_branches"
+    numeric avatar_offset_x
+    numeric avatar_offset_y
+    numeric avatar_zoom
     varchar address_street "1NF atomic"
     varchar address_barangay "1NF atomic"
     varchar address_city "1NF atomic"
     varchar address_province "1NF atomic"
     varchar address_zip_code "1NF 4-digit PH zip"
-    text_array admin_permissions
-    text_array specializations
-    text_array proposed_specializations
     varchar certification_no
     boolean is_system_admin
     boolean is_onboarded
     boolean is_active
+  }
+
+  TECHNICIAN_SPECIALIZATIONS {
+    varchar technician_id PK "FK -> users"
+    varchar category PK "13 appliance categories CHECK"
+    varchar status "assigned | proposed"
+  }
+
+  ADMIN_PERMISSIONS {
+    varchar admin_id PK "FK -> users"
+    varchar permission PK "feature key CHECK"
   }
 
   CUSTOMER_APPLIANCES {
@@ -115,7 +130,7 @@ erDiagram
     varchar customer_id FK "-> users"
     varchar appliance_name
     varchar brand
-    varchar category
+    varchar category "13 appliance categories CHECK"
     varchar icon
     varchar model_number
     varchar serial_number UK
@@ -126,13 +141,13 @@ erDiagram
 
   REPAIR {
     varchar ticket_id PK
-    varchar customer_id FK "-> users"
+    varchar customer_id FK "-> users & composite FK"
     varchar technician_id FK "-> users"
     varchar appliance_id FK "-> customer_appliances"
     varchar service_type
     varchar ticket_source "walk_in | phone | app"
     boolean is_urgent_safety
-    varchar status
+    varchar status "awaiting_deposit .. cancelled"
     varchar priority "low | normal | high | urgent"
     numeric estimated_cost_php
     numeric final_cost_php
@@ -142,28 +157,23 @@ erDiagram
 
   APPOINTMENTS {
     varchar appointment_id PK
-    varchar ticket_id FK "-> repair"
-    varchar customer_id FK "-> users"
-    varchar technician_id FK "-> users"
-    date scheduled_date
+    varchar ticket_id UK "1:1 FK -> repair"
     varchar time_slot
-    text service_address
     varchar appointment_status
+    text remarks
   }
 
   PAYMENTS {
     varchar payment_id PK
-    varchar ticket_id FK "-> repair"
-    varchar customer_id FK "-> users"
+    varchar ticket_id FK "NOT NULL -> repair"
     varchar received_by FK "-> users"
     varchar payment_method
     numeric amount_php
     numeric refund_amount_php
     varchar payment_status
+    varchar payment_type "service_fee | full_payment | balance"
     varchar paymongo_checkout_id UK
     varchar paymongo_payment_id UK
-    varchar session_kind
-    varchar payment_mode
     text refund_reason
     varchar refund_reference_no
   }
@@ -178,29 +188,38 @@ erDiagram
     text message
     varchar entity_type
     varchar entity_id
-    boolean is_read
+    timestamptz read_at "NULL = unread"
     varchar error_source
     varchar error_code
     jsonb error_context
-    boolean resolved
+    timestamptz resolved_at "NULL = unresolved"
   }
 
   USER_TYPES ||--o{ USERS : "classifies"
   SERVICE_BRANCHES ||--o{ USERS : "serves"
+  USERS ||--o{ TECHNICIAN_SPECIALIZATIONS : "specializes_in"
+  USERS ||--o{ ADMIN_PERMISSIONS : "granted"
   USERS ||--o{ CUSTOMER_APPLIANCES : "owns"
   USERS ||--o{ REPAIR : "requests"
   USERS ||--o{ REPAIR : "assigned_to"
   CUSTOMER_APPLIANCES ||--o{ REPAIR : "serviced_in"
-  REPAIR ||--o{ APPOINTMENTS : "schedules"
-  USERS ||--o{ APPOINTMENTS : "books_or_visits"
+  REPAIR ||--|| APPOINTMENTS : "schedules"
   REPAIR ||--o{ PAYMENTS : "settles_or_refunds"
-  USERS ||--o{ PAYMENTS : "pays_or_receives"
+  USERS ||--o{ PAYMENTS : "collects_or_refunds"
   USERS ||--o{ NOTIFICATIONS : "receives"
 ```
 
 ### Normalization Summary (`users` & Domain Tables)
-- **1NF (Atomic Columns)**: Addresses are decomposed into `address_street`, `address_barangay`, `address_city`, `address_province`, and `address_zip_code` (validated via `chk_users_zip_code_format`); `phone` is normalized and constrained via `chk_users_phone_ph_format`; `email` is trimmed/lowercased (`chk_users_email_normalized`); `password` stores a synchronized bcrypt hash (`hash_password_bcrypt()`, `chk_users_password_nonempty`).
-- **2NF / 3NF (Lookup Decomposition)**: Role metadata lives in `public.user_types` (`users.user_type_id` FK), and branch hub metadata (`region`, `walk_in_address`, support email/phone, walk-in hours) lives in `public.service_branches` (`users.branch_location` FK with `ON UPDATE CASCADE ON DELETE RESTRICT`).
+- **1NF (Atomic Columns & Junctions)**:
+  - `users` stores atomic 5-part addresses (`address_street`, `address_barangay`, `address_city`, `address_province`, `address_zip_code`), normalized `phone`, lowercased `email`, synchronized `password` bcrypt hash, and atomic avatar crop fields (`avatar_offset_x`, `avatar_offset_y`, `avatar_zoom`).
+  - `service_branches` stores atomic walk-in addresses (`walk_in_street`, `walk_in_barangay`, `walk_in_city`, `walk_in_province`) and operating windows (`walk_in_days`, `opens_at`, `closes_at`).
+  - Array repeating groups were extracted into `public.technician_specializations` and `public.admin_permissions`.
+- **2NF / 3NF (Lookup Decomposition & Zero Derived Redundancy)**:
+  - `users.user_type_id` -> `public.user_types(user_type_id)` and `users.branch_id` -> `public.service_branches(branch_id)`.
+  - `repair` uses a composite ownership FK `(appliance_id, customer_id)` -> `customer_appliances(appliance_id, customer_id)` and triggers `'awaiting_deposit'` -> `'pending'` on PayMongo checkout completion (eliminating `booking_draft` JSONB and `payments.customer_id`).
+  - `appointments` enforces strict 1:1 `UNIQUE(ticket_id)` and reads `customer_id`, `technician_id`, `scheduled_date`, and `service_address` from `repair`/`users`.
+  - `payments` requires `ticket_id NOT NULL`, unifies classification into `payment_type` (`service_fee | full_payment | balance`), and relies on `repair.service_fee_php` as single source of truth.
+  - `notifications` derives read/resolved state directly from `read_at` and `resolved_at` timestamps.
 - **Views (`security_invoker = true`)**: `v_repair_details`, `v_appointment_details`, `v_payment_details`.
 - **Atomic RPCs**:
   - `rpc_create_repair_with_appointment`
@@ -208,6 +227,7 @@ erDiagram
   - `rpc_record_and_verify_payment`
   - `rpc_finalize_paid_booking_checkout`
   - `rpc_finalize_ticket_payment_checkout`
+  - `rpc_cleanup_unpaid_booking_checkout`
   - `rpc_mark_notifications_read`
   - `rpc_resolve_error_notification`
   - `rpc_technician_verify_appliance`
@@ -215,6 +235,8 @@ erDiagram
   - `rpc_process_ticket_refund`
   - `rpc_admin_dashboard_summary`
   - `rpc_admin_revenue_breakdown`
+  - `rpc_set_admin_permissions`
+  - `rpc_set_technician_specializations`
 - **Scalability Indexes (`pg_trgm` + Composite B-Tree)**: GIN trigram search indexes on `users`, `customer_appliances`, `repair`, and `payments`, plus composite B-tree pagination/range indexes across scheduling, status, and payment ledgers.
 - **Security Triggers & Storage**: `enforce_user_field_locks`, `enforce_user_delete_locks`, and `sync_repair_and_appointment`; public `avatars` bucket (2 MB limit, JPEG/PNG/WebP) with owner-scoped RLS.
 
@@ -268,11 +290,12 @@ src/
 
 supabase/
 └── migrations/
-    ├── 001_spindle_schema.sql                       # Full baseline schema (synced through 005)
+    ├── 001_spindle_schema.sql                       # Full baseline schema (synced through 006)
     ├── 002_refactor_operations_notifications.sql    # Unified dispatch, priority, notifications, error handling
     ├── 003_consolidate_schema_and_refunds.sql       # Consolidation, revenue RBAC, System Admin, synced refunds
     ├── 004_normalize_users_and_branches.sql         # 3NF service_branches lookup + users normalization constraints
-    └── 005_scalability_indexes_and_rpcs.sql         # pg_trgm + composite indexes & SQL-side admin summary/revenue RPCs
+    ├── 005_scalability_indexes_and_rpcs.sql         # pg_trgm + composite indexes & SQL-side admin summary/revenue RPCs
+    └── 006_erd_normalization_and_atomicity.sql      # 10-table 1NF/3NF normalization, junctions, awaiting_deposit & atomic columns
 ```
 
 Design tokens, typography, floating toast specifications, and responsive rules are documented in [DESIGN.md](./DESIGN.md). Agent engineering rules live in [AGENTS.md](./AGENTS.md).
@@ -303,7 +326,7 @@ In your Supabase Dashboard:
 
 ### 3. Apply Supabase Schema
 - **Fresh database**: Run [supabase/migrations/001_spindle_schema.sql](./supabase/migrations/001_spindle_schema.sql) in your Supabase SQL Editor or via Supabase CLI.
-- **Existing database**: Run migrations `002`, `003`, `004`, and `005` in sequential order (`002` -> `003` -> `004` -> `005`).
+- **Existing database**: Run migrations `002`, `003`, `004`, `005`, and `006` in sequential order (`002` -> `003` -> `004` -> `005` -> `006`).
 
 ### 4. Install & Run Locally
 

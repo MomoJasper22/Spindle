@@ -145,6 +145,7 @@ export function AdminRepairsPanel({
   const [customerOptions, setCustomerOptions] = React.useState<ComboboxOption[]>([])
   const [isSearchingCustomers, setIsSearchingCustomers] = React.useState(false)
   const [customerAppliances, setCustomerAppliances] = React.useState<CustomerApplianceRow[]>([])
+  const [customerDefaultAddress, setCustomerDefaultAddress] = React.useState('')
   const [isLoadingAppliances, setIsLoadingAppliances] = React.useState(false)
   const [technicians, setTechnicians] = React.useState<UserWithRole[]>([])
 
@@ -307,7 +308,6 @@ export function AdminRepairsPanel({
       issue_description: '',
       scheduled_date: todayISO,
       time_slot: TIME_SLOTS[0],
-      service_address: '',
       remarks: '',
       technician_id: '',
       estimated_cost_php: getServiceFullPricePhp(defaultServiceType),
@@ -385,6 +385,7 @@ export function AdminRepairsPanel({
   function openCreate() {
     setPriorityOverridden(false)
     setCustomerAppliances([])
+    setCustomerDefaultAddress('')
     void ensureTechniciansLoaded()
     createForm.reset({
       customer_id: '',
@@ -396,7 +397,6 @@ export function AdminRepairsPanel({
       issue_description: '',
       scheduled_date: todayISO,
       time_slot: TIME_SLOTS[0],
-      service_address: '',
       remarks: '',
       technician_id: '',
       estimated_cost_php: getServiceFullPricePhp('repair'),
@@ -414,6 +414,7 @@ export function AdminRepairsPanel({
   async function handleCustomerSelect(customerId: string) {
     createForm.setValue('customer_id', customerId, { shouldValidate: true })
     createForm.setValue('appliance_id', '', { shouldValidate: false })
+    setCustomerDefaultAddress('')
     setIsLoadingAppliances(true)
     try {
       const [apps, addr] = await Promise.all([
@@ -421,12 +422,11 @@ export function AdminRepairsPanel({
         getCustomerDefaultAddressAction(customerId),
       ])
       setCustomerAppliances(apps)
+      setCustomerDefaultAddress(addr)
       createForm.setValue('appliance_id', apps[0]?.appliance_id ?? '', { shouldValidate: true })
-      if (addr) {
-        createForm.setValue('service_address', addr, { shouldValidate: true })
-      }
     } catch {
       setCustomerAppliances([])
+      setCustomerDefaultAddress('')
     } finally {
       setIsLoadingAppliances(false)
     }
@@ -1244,16 +1244,13 @@ export function AdminRepairsPanel({
               )}
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="adm-r-addr">
-                Service Address <span className="text-destructive">*</span>
-              </Label>
-              <Textarea id="adm-r-addr" rows={2} {...createForm.register('service_address')} />
-              {createForm.formState.errors.service_address && (
-                <p role="alert" className="text-xs text-destructive">
-                  {createForm.formState.errors.service_address.message}
-                </p>
-              )}
+            <div className="rounded-xl border border-border bg-muted/25 p-3 text-xs">
+              <p className="font-semibold text-foreground">Customer Profile Address</p>
+              <p className="mt-1 text-muted-foreground">
+                {selectedCustomerId
+                  ? customerDefaultAddress || 'No home address recorded on this customer account.'
+                  : 'Select a customer above to preview their home visit address.'}
+              </p>
             </div>
 
             {/* Pricing & Initial Payment Details */}

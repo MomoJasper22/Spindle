@@ -39,7 +39,7 @@ export function CustomerHomeView({
 }: CustomerHomeViewProps) {
   const activeAppliances = appliances.filter((a) => a.registration_status !== 'cancelled')
   const activeBookings = repairs
-    .filter((r) => !['completed', 'cancelled'].includes(r.status))
+    .filter((r) => !['awaiting_deposit', 'completed', 'cancelled'].includes(r.status))
     .sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date))
   const nextBooking = activeBookings[0] ?? null
   const nextAppointment = nextBooking

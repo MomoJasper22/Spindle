@@ -42,12 +42,14 @@ export function NotificationsFeed({
   const items = React.useMemo(
     () =>
       notifications.map((n) =>
-        markedAllRead || readIds.has(n.notification_id) ? { ...n, is_read: true } : n
+        markedAllRead || readIds.has(n.notification_id)
+          ? { ...n, read_at: n.read_at ?? new Date().toISOString() }
+          : n
       ),
     [notifications, markedAllRead, readIds]
   )
 
-  const unreadCount = items.filter((n) => !n.is_read).length
+  const unreadCount = items.filter((n) => !n.read_at).length
 
   function handleMarkAll() {
     setMarkedAllRead(true)
@@ -58,7 +60,7 @@ export function NotificationsFeed({
   }
 
   function handleClick(item: NotificationRow) {
-    if (!item.is_read) {
+    if (!item.read_at) {
       setReadIds((prev) => new Set(prev).add(item.notification_id))
       startTransition(async () => {
         await markNotificationReadAction(item.notification_id)
@@ -111,13 +113,13 @@ export function NotificationsFeed({
                     className={cn(
                       'flex w-full flex-col gap-1 rounded-xl border border-border border-l-4 px-3.5 py-2.5 text-left transition-colors hover:bg-muted/50 sm:flex-row sm:items-center sm:justify-between sm:gap-4',
                       SEVERITY_BORDER_CLASS[item.severity] ?? 'border-l-sky-500',
-                      !item.is_read ? 'bg-primary-tint/30' : 'bg-card'
+                      !item.read_at ? 'bg-primary-tint/30' : 'bg-card'
                     )}
                   >
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex items-center gap-2">
                         <p className="text-sm font-semibold text-foreground">{item.title}</p>
-                        {!item.is_read && (
+                        {!item.read_at && (
                           <span className="rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-bold uppercase text-primary-foreground">
                             New
                           </span>

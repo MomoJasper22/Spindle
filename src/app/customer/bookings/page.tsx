@@ -7,6 +7,7 @@ import {
   getCustomerRepairs,
 } from '@/lib/data/portal-data'
 import { formatAddress } from '@/lib/formatters'
+import { cleanupUnpaidBookingCheckout } from '@/lib/paymongo-checkout'
 import { RepairsPanel } from '@/features/customer/components/repairs-panel'
 import { CustomerBookingsFallback } from '@/features/customer/components/customer-cached-fallbacks'
 
@@ -24,10 +25,19 @@ async function CustomerBookingsContent({
     payment_cancelled?: string
     payment_pending?: string
     payment_error?: string
+    session_id?: string
     ticket?: string
   }>
 }) {
   const [profile, params] = await Promise.all([requireRole('customer'), searchParams])
+
+  let cancelledCheckoutOutcome: { finalized: boolean; ticketId?: string } | null = null
+  if (params.payment_cancelled === '1' && params.session_id) {
+    cancelledCheckoutOutcome = await cleanupUnpaidBookingCheckout({
+      sessionId: params.session_id,
+      expectedCustomerId: profile.user_id,
+    })
+  }
 
   const [appliances, repairs, appointments] = await Promise.all([
     getCustomerAppliances(profile.user_id),
@@ -50,14 +60,19 @@ async function CustomerBookingsContent({
           message: `Payment confirmed! Your home visit booking${params.ticket ? ` (${params.ticket})` : ''} has been placed.`,
         }
       : params.payment_cancelled === '1'
-        ? {
-            type: 'error' as const,
-            message: 'Payment was cancelled, so no home visit booking was placed.',
-          }
+        ? cancelledCheckoutOutcome?.finalized
+          ? {
+              type: 'success' as const,
+              message: `Payment confirmed! Your home visit booking${cancelledCheckoutOutcome.ticketId ? ` (${cancelledCheckoutOutcome.ticketId})` : ''} has been placed.`,
+            }
+          : {
+              type: 'error' as const,
+              message: 'Payment was cancelled, so your pending booking draft was removed.',
+            }
         : params.payment_pending === '1'
           ? {
               type: 'error' as const,
-              message: 'Your payment is still pending confirmation. Your booking will be placed once payment completes.',
+              message: 'Your payment is still pending confirmation. Your booking will activate once payment completes.',
             }
           : params.payment_error
             ? {
@@ -91,6 +106,7 @@ export default function CustomerBookingsPage({
     payment_cancelled?: string
     payment_pending?: string
     payment_error?: string
+    session_id?: string
     ticket?: string
   }>
 }) {

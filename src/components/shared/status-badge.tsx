@@ -25,6 +25,7 @@ type StatusConfig = {
 
 const STATUS_MAP: Record<string, StatusConfig> = {
   pending: { label: 'Pending', variant: 'amber', icon: Clock },
+  awaiting_deposit: { label: 'Waiting for Payment', variant: 'amber', icon: CreditCard },
   requested: { label: 'Requested', variant: 'amber', icon: Clock },
   pending_verification: { label: 'Pending Verification', variant: 'amber', icon: Clock },
   refund_requested: { label: 'Refund Requested', variant: 'amber', icon: RotateCcw },
@@ -57,6 +58,7 @@ const STATUS_MAP: Record<string, StatusConfig> = {
 }
 
 const CUSTOMER_LABELS: Record<string, string> = {
+  awaiting_deposit: 'Waiting for payment',
   pending: 'Requested',
   confirmed: 'Confirmed',
   requested: 'Requested',

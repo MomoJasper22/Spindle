@@ -26,11 +26,11 @@ export async function GET(request: NextRequest) {
       const admin = createAdminClient()
       const { data: paymentRow } = await admin
         .from('payments')
-        .select('ticket_id, session_kind')
+        .select('ticket_id, payment_type')
         .eq('payment_id', sessionId)
         .maybeSingle()
 
-      if (!paymentRow?.ticket_id || paymentRow.session_kind !== 'ticket_balance') {
+      if (!paymentRow?.ticket_id || paymentRow.payment_type !== 'balance') {
         return NextResponse.redirect(
           new URL('/technician/jobs?payment_error=invalid_session', request.url)
         )

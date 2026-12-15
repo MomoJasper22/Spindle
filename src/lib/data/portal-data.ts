@@ -244,15 +244,18 @@ export async function getAdminDashboardSummary(): Promise<AdminDashboardSummary>
     pendingPaymentsRes,
     settledPaymentsRes,
   ] = await Promise.all([
-    supabase.from('repair').select('ticket_id', { count: 'exact', head: true }),
     supabase
       .from('repair')
       .select('ticket_id', { count: 'exact', head: true })
-      .not('status', 'in', '(completed,cancelled)'),
+      .neq('status', 'awaiting_deposit'),
     supabase
       .from('repair')
       .select('ticket_id', { count: 'exact', head: true })
-      .not('status', 'in', '(completed,cancelled)')
+      .not('status', 'in', '(awaiting_deposit,completed,cancelled)'),
+    supabase
+      .from('repair')
+      .select('ticket_id', { count: 'exact', head: true })
+      .not('status', 'in', '(awaiting_deposit,completed,cancelled)')
       .is('technician_id', null),
     supabase.from('repair').select('ticket_id', { count: 'exact', head: true }).eq('status', 'pending'),
     supabase.from('repair').select('ticket_id', { count: 'exact', head: true }).eq('status', 'confirmed'),

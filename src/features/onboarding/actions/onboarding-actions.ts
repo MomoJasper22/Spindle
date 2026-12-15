@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getRoleHomePath, requireAuthenticatedUser } from '@/lib/auth/session'
+import { getBranchIdByName } from '@/lib/constants'
 import { normalizePHPhone } from '@/lib/formatters'
 import { formatAppError, logServerError } from '@/lib/errors'
 import { notifyAdminsServer } from '@/lib/notifications'
@@ -139,11 +140,31 @@ export async function completeOnboardingAction(
 
   const normalizedPhone = normalizePHPhone(parsed.data.phone)
 
+  // Save proposed technician specializations while is_onboarded is still FALSE
+  if (profile.role === 'technician') {
+    const { error: specErr } = await supabase.rpc('rpc_set_technician_specializations', {
+      p_technician_id: profile.user_id,
+      p_assigned: null,
+      p_proposed: parsed.data.proposed_specializations ?? [],
+    })
+    if (specErr) {
+      await logServerError({
+        source: 'completeOnboardingAction.techSpecs',
+        error: specErr,
+        userId: profile.user_id,
+      })
+      return {
+        success: false,
+        error: formatAppError(specErr, 'Failed to save proposed specializations.'),
+      }
+    }
+  }
+
   const { error: updateUserError } = await supabase
     .from('users')
     .update({
       phone: normalizedPhone,
-      branch_location: parsed.data.branch_location.trim(),
+      branch_id: getBranchIdByName(parsed.data.branch_location),
       address_street: parsed.data.address_street.trim(),
       address_barangay: parsed.data.address_barangay.trim(),
       address_city: parsed.data.address_city.trim(),
@@ -153,7 +174,6 @@ export async function completeOnboardingAction(
         ? {
             nickname: parsed.data.nickname?.trim() || null,
             certification_no: parsed.data.certification_no?.trim() || null,
-            proposed_specializations: parsed.data.proposed_specializations ?? [],
           }
         : {}),
       is_onboarded: true,

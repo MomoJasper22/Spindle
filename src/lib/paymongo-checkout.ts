@@ -4,18 +4,24 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { retrievePayMongoCheckoutSession } from '@/lib/paymongo'
 import { formatAppError, logServerError } from '@/lib/errors'
 
+import type { PaymentType } from '@/lib/constants'
+
 export type CheckoutSessionKind = 'booking_deposit' | 'ticket_balance'
 
 export interface CheckoutPaymentRecord {
   payment_id: string
-  session_kind: CheckoutSessionKind | 'ticket_payment'
-  customer_id: string | null
-  ticket_id: string | null
+  payment_type: PaymentType
+  ticket_id: string
   amount_php: number
-  paymongo_checkout_id: string
+  paymongo_checkout_id: string | null
   paymongo_payment_id: string | null
   checkout_url: string | null
   payment_status: string
+  repair: {
+    customer_id: string
+    technician_id: string | null
+    status: string
+  } | null
 }
 
 export type FinalizePayMongoOutcome =
@@ -78,7 +84,7 @@ export async function finalizePayMongoCheckoutSession(options: {
   let query = admin
     .from('payments')
     .select(
-      'payment_id, session_kind, customer_id, ticket_id, amount_php, paymongo_checkout_id, paymongo_payment_id, checkout_url, payment_status'
+      'payment_id, payment_type, ticket_id, amount_php, paymongo_checkout_id, paymongo_payment_id, checkout_url, payment_status, repair!inner(customer_id, technician_id, status)'
     )
 
   if (options.sessionId) {
@@ -94,15 +100,25 @@ export async function finalizePayMongoCheckoutSession(options: {
     return { finalized: false, kind: null, reason: 'Payment checkout record not found.' }
   }
 
-  const payment = rowData as CheckoutPaymentRecord
-  const sessionKind: CheckoutSessionKind =
-    payment.session_kind === 'booking_deposit' ? 'booking_deposit' : 'ticket_balance'
+  const rawRow = rowData as unknown as Omit<CheckoutPaymentRecord, 'repair'> & {
+    repair: CheckoutPaymentRecord['repair'] | Array<NonNullable<CheckoutPaymentRecord['repair']>>
+  }
+  const repairInfo = Array.isArray(rawRow.repair) ? (rawRow.repair[0] ?? null) : rawRow.repair
+  const payment: CheckoutPaymentRecord = { ...rawRow, repair: repairInfo }
 
-  if (options.expectedCustomerId && payment.customer_id !== options.expectedCustomerId) {
+  const sessionKind: CheckoutSessionKind =
+    payment.payment_type === 'balance' ? 'ticket_balance' : 'booking_deposit'
+  const customerId = repairInfo?.customer_id ?? null
+
+  if (options.expectedCustomerId && customerId !== options.expectedCustomerId) {
     return { finalized: false, kind: sessionKind, reason: 'Unauthorized payment session.' }
   }
 
-  if (payment.payment_status === 'verified' && payment.ticket_id) {
+  if (
+    payment.payment_status === 'verified' &&
+    payment.ticket_id &&
+    (sessionKind !== 'booking_deposit' || repairInfo?.status !== 'awaiting_deposit')
+  ) {
     return {
       finalized: true,
       alreadyFinalized: true,
@@ -150,19 +166,19 @@ export async function finalizePayMongoCheckoutSession(options: {
       await logServerError({
         source: 'finalizePayMongoCheckoutSession.booking_deposit',
         error,
-        userId: payment.customer_id,
+        userId: customerId,
         context: { paymentId: payment.payment_id },
       })
       return { finalized: false, kind: 'booking_deposit', reason: formatAppError(error) }
     }
 
     const row = Array.isArray(data) ? data[0] : data
-    revalidatePaymentPortalTags(payment.customer_id)
+    revalidatePaymentPortalTags(customerId)
     return {
       finalized: true,
       alreadyFinalized: Boolean(row?.already_finalized),
       kind: 'booking_deposit',
-      ticketId: String(row?.ticket_id ?? ''),
+      ticketId: String(row?.ticket_id ?? payment.ticket_id ?? ''),
       paymentId: row?.payment_id ? String(row.payment_id) : payment.payment_id,
       amountPhp: paidAmountPhp,
     }
@@ -179,24 +195,16 @@ export async function finalizePayMongoCheckoutSession(options: {
     await logServerError({
       source: 'finalizePayMongoCheckoutSession.ticket_balance',
       error,
-      userId: payment.customer_id,
+      userId: customerId,
       context: { paymentId: payment.payment_id, ticketId: payment.ticket_id },
     })
     return { finalized: false, kind: 'ticket_balance', reason: formatAppError(error) }
   }
 
   const row = Array.isArray(data) ? data[0] : data
-  let technicianId: string | null = null
+  const technicianId: string | null = repairInfo?.technician_id ?? null
   const resolvedTicketId = String(row?.ticket_id ?? payment.ticket_id ?? '')
-  if (resolvedTicketId) {
-    const { data: repairRow } = await admin
-      .from('repair')
-      .select('technician_id')
-      .eq('ticket_id', resolvedTicketId)
-      .maybeSingle()
-    technicianId = (repairRow?.technician_id as string | null | undefined) ?? null
-  }
-  revalidatePaymentPortalTags(payment.customer_id, technicianId)
+  revalidatePaymentPortalTags(customerId, technicianId)
   return {
     finalized: true,
     alreadyFinalized: Boolean(row?.already_finalized),
@@ -205,4 +213,71 @@ export async function finalizePayMongoCheckoutSession(options: {
     paymentId: row?.payment_id ? String(row.payment_id) : payment.payment_id,
     amountPhp: paidAmountPhp,
   }
+}
+
+export async function cleanupUnpaidBookingCheckout(options: {
+  sessionId: string
+  expectedCustomerId?: string | null
+}): Promise<{ cleaned: boolean; finalized: boolean; ticketId?: string }> {
+  const admin = createAdminClient()
+
+  const { data: rowData } = await admin
+    .from('payments')
+    .select(
+      'payment_id, payment_type, ticket_id, paymongo_checkout_id, payment_status, repair!inner(customer_id, status)'
+    )
+    .eq('payment_id', options.sessionId)
+    .maybeSingle()
+
+  if (!rowData) {
+    return { cleaned: false, finalized: false }
+  }
+
+  const repairRel = (
+    rowData as unknown as {
+      repair:
+        | { customer_id: string; status: string }
+        | Array<{ customer_id: string; status: string }>
+    }
+  ).repair
+  const repairInfo = Array.isArray(repairRel) ? (repairRel[0] ?? null) : repairRel
+
+  if (!repairInfo || (options.expectedCustomerId && repairInfo.customer_id !== options.expectedCustomerId)) {
+    return { cleaned: false, finalized: false }
+  }
+
+  if (rowData.payment_type === 'balance' || repairInfo.status !== 'awaiting_deposit') {
+    return {
+      cleaned: false,
+      finalized: repairInfo.status !== 'awaiting_deposit',
+      ticketId: rowData.ticket_id,
+    }
+  }
+
+  if (rowData.paymongo_checkout_id) {
+    try {
+      const pmSession = await retrievePayMongoCheckoutSession(rowData.paymongo_checkout_id)
+      if (pmSession.paidPayment || pmSession.paymentIntentStatus === 'succeeded') {
+        const finalized = await finalizePayMongoCheckoutSession({
+          sessionId: rowData.payment_id,
+          expectedCustomerId: options.expectedCustomerId,
+        })
+        if (finalized.finalized) {
+          return { cleaned: false, finalized: true, ticketId: finalized.ticketId }
+        }
+      }
+    } catch {
+      // Proceed to delete unpaid draft if PayMongo session is unreachable/expired
+    }
+  }
+
+  const { data: deleted } = await admin.rpc('rpc_cleanup_unpaid_booking_checkout', {
+    p_payment_id: rowData.payment_id,
+  })
+
+  if (deleted) {
+    revalidatePaymentPortalTags(repairInfo.customer_id)
+  }
+
+  return { cleaned: Boolean(deleted), finalized: false }
 }

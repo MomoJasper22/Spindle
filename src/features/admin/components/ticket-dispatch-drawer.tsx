@@ -162,7 +162,7 @@ function TicketDispatchDrawerBody({
     mode: 'onBlur',
     defaultValues: {
       ticket_id: ticket.ticket_id,
-      status: ticket.status,
+      status: ticket.status === 'awaiting_deposit' ? 'pending' : ticket.status,
       priority: ticket.priority,
       ticket_source: ticket.ticket_source ?? 'walk_in',
       is_urgent_safety: Boolean(ticket.is_urgent_safety),

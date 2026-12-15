@@ -130,22 +130,23 @@ export function NotificationsPageView({
 
   const notifications = React.useMemo(() => {
     const base = liveNotifications ?? initialNotifications
+    const nowIso = new Date().toISOString()
     return base.map((n) => ({
       ...n,
-      is_read: markedAllRead || readIds.has(n.notification_id) ? true : n.is_read,
-      resolved: resolvedIds.has(n.notification_id) ? true : Boolean(n.resolved),
+      read_at: markedAllRead || readIds.has(n.notification_id) ? (n.read_at ?? nowIso) : n.read_at,
+      resolved_at: resolvedIds.has(n.notification_id) ? (n.resolved_at ?? nowIso) : n.resolved_at,
     }))
   }, [liveNotifications, initialNotifications, markedAllRead, readIds, resolvedIds])
 
-  const unreadCount = notifications.filter((n) => !n.is_read).length
+  const unreadCount = notifications.filter((n) => !n.read_at).length
   const unresolvedErrorCount = notifications.filter(
-    (n) => n.type === 'system_error' && !n.resolved
+    (n) => n.type === 'system_error' && !n.resolved_at
   ).length
 
   const filtered = React.useMemo(() => {
     const q = search.trim().toLowerCase()
     return notifications.filter((item) => {
-      if (tab === 'unread' && item.is_read) return false
+      if (tab === 'unread' && item.read_at) return false
       if (tab === 'payments' && !isPaymentOrRefundNotification(item)) return false
       if (tab === 'jobs' && !isJobOrBookingNotification(item)) return false
       if (tab === 'errors' && item.type !== 'system_error') return false
@@ -175,7 +176,7 @@ export function NotificationsPageView({
   }
 
   function handleMarkSingleRead(item: NotificationRow) {
-    if (item.is_read) return
+    if (item.read_at) return
     setReadIds((prev) => new Set(prev).add(item.notification_id))
     startTransition(async () => {
       const res = await markNotificationReadAction(item.notification_id)
@@ -322,7 +323,7 @@ export function NotificationsPageView({
                     key={item.notification_id}
                     className={cn(
                       'flex flex-col gap-3 p-4 sm:p-5 transition-colors sm:flex-row sm:items-start sm:justify-between',
-                      !item.is_read && 'bg-primary-tint/25'
+                      !item.read_at && 'bg-primary-tint/25'
                     )}
                   >
                     <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -338,15 +339,15 @@ export function NotificationsPageView({
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="text-sm font-semibold text-foreground">{item.title}</p>
                           <Badge variant={sev.badgeVariant}>{sev.label}</Badge>
-                          {!item.is_read && (
+                          {!item.read_at && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
                               <Circle className="h-2 w-2 fill-current" aria-hidden="true" />
                               Unread
                             </span>
                           )}
                           {isSystemError && (
-                            <Badge variant={item.resolved ? 'emerald' : 'rose'}>
-                              {item.resolved ? 'Resolved' : 'Unresolved'}
+                            <Badge variant={item.resolved_at ? 'emerald' : 'rose'}>
+                              {item.resolved_at ? 'Resolved' : 'Unresolved'}
                             </Badge>
                           )}
                           {item.entity_id && (
@@ -394,7 +395,7 @@ export function NotificationsPageView({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 pl-5 sm:pl-0 sm:shrink-0">
-                      {!item.is_read && (
+                      {!item.read_at && (
                         <Button
                           type="button"
                           variant="ghost"
@@ -407,7 +408,7 @@ export function NotificationsPageView({
                         </Button>
                       )}
 
-                      {isSystemError && showSystemErrors && !item.resolved && (
+                      {isSystemError && showSystemErrors && !item.resolved_at && (
                         <Button
                           type="button"
                           variant="outline"
@@ -426,7 +427,7 @@ export function NotificationsPageView({
                           <Link
                             href={item.action_url}
                             onClick={() => {
-                              if (!item.is_read) {
+                              if (!item.read_at) {
                                 handleMarkSingleRead(item)
                               }
                             }}

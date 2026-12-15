@@ -108,14 +108,17 @@ export async function logServerError(options: {
     const { code, message } = extractRawError(options.error)
     const admin = createAdminClient()
 
-    const { data: fullAdmins } = await admin
+    const { data: adminRows } = await admin
       .from('users')
-      .select('user_id')
+      .select('user_id, admin_permissions(permission)')
       .eq('user_type_id', 'UTP-ADMIN')
       .eq('is_active', true)
-      .is('admin_permissions', null)
 
-    if (!fullAdmins || fullAdmins.length === 0) return
+    const fullAdmins = (adminRows ?? []).filter(
+      (a) => !Array.isArray(a.admin_permissions) || a.admin_permissions.length === 0
+    )
+
+    if (fullAdmins.length === 0) return
 
     const notifSeverity = options.severity === 'warning' ? 'warning' : 'error'
     const cleanSource = options.source.slice(0, 100)
@@ -134,7 +137,7 @@ export async function logServerError(options: {
       error_source: cleanSource,
       error_code: cleanCode,
       error_context: options.context ?? {},
-      resolved: false,
+      resolved_at: null,
     }))
 
     await admin.from('notifications').insert(rows)

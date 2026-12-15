@@ -41,11 +41,6 @@ export const repairBookingSchema = z.object({
     .trim()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'Select a preferred service date.'),
   time_slot: z.enum(TIME_SLOTS, { message: 'Select a preferred time slot.' }),
-  service_address: z
-    .string()
-    .trim()
-    .min(8, 'Enter the full Philippine service address.')
-    .max(500),
   remarks: z.string().trim().max(500).optional().or(z.literal('')),
 })
 

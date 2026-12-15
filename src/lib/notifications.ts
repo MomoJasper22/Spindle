@@ -99,7 +99,7 @@ export async function notifyAdminsServer(options: {
     const admin = createAdminClient()
     const { data: admins, error } = await admin
       .from('users')
-      .select('user_id, admin_permissions')
+      .select('user_id, admin_permissions(permission)')
       .eq('user_type_id', 'UTP-ADMIN')
       .eq('is_active', true)
 
@@ -114,8 +114,13 @@ export async function notifyAdminsServer(options: {
       .filter((a) => {
         if (options.actorId && a.user_id === options.actorId) return false
         if (!options.requiredFeature) return true
-        if (!Array.isArray(a.admin_permissions)) return true
-        return (a.admin_permissions as AdminFeatureKey[]).includes(options.requiredFeature)
+        const permRows = Array.isArray(a.admin_permissions)
+          ? (a.admin_permissions as Array<{ permission?: string }>)
+              .map((p) => p.permission)
+              .filter((p): p is AdminFeatureKey => Boolean(p))
+          : []
+        if (permRows.length === 0) return true
+        return permRows.includes(options.requiredFeature)
       })
       .map((a) => a.user_id as string)
 

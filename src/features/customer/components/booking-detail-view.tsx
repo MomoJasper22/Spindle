@@ -2,6 +2,7 @@
 
 import * as React from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
@@ -91,6 +92,7 @@ export function BookingDetailView({
   appointment,
   payments,
 }: BookingDetailViewProps) {
+  const router = useRouter()
   const [rescheduleOpen, setRescheduleOpen] = React.useState(false)
   const [isPending, startTransition] = React.useTransition()
 
@@ -103,10 +105,10 @@ export function BookingDetailView({
   const paidTotal = paymentSummary.verifiedPaid
   const balance = paymentSummary.remainingBalance
 
-  const canModify = ['pending', 'confirmed'].includes(repair.status)
+  const canModify = ['awaiting_deposit', 'pending', 'confirmed'].includes(repair.status)
   const canReschedule =
     Boolean(appointment) &&
-    !['completed', 'cancelled'].includes(repair.status) &&
+    !['awaiting_deposit', 'completed', 'cancelled'].includes(repair.status) &&
     appointment?.appointment_status !== 'completed' &&
     appointment?.appointment_status !== 'cancelled'
 
@@ -134,10 +136,14 @@ export function BookingDetailView({
   }
 
   function handleCancelVisit() {
+    const isDraft = repair.status === 'awaiting_deposit'
     startTransition(async () => {
       const result = await cancelRepairTicketAction(repair.ticket_id)
       if (result.success) {
         toast.success(result.message)
+        if (isDraft) {
+          router.push('/customer/bookings')
+        }
       } else {
         toast.error(result.error)
       }
@@ -190,6 +196,10 @@ export function BookingDetailView({
           {repair.status === 'cancelled' ? (
             <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">
               This home visit was cancelled. You can book a new visit anytime from your bookings page.
+            </div>
+          ) : repair.status === 'awaiting_deposit' ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              Waiting for initial PayMongo payment confirmation. Once paid, your booking moves to Requested automatically — or you can discard this draft below.
             </div>
           ) : (
             <ol className="grid gap-4 sm:grid-cols-4">

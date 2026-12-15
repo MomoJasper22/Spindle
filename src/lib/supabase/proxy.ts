@@ -108,7 +108,7 @@ export async function updateSession(request: NextRequest): Promise<NextResponse>
 
   const { data: profile } = await supabase
     .from('users')
-    .select('user_id, is_onboarded, is_active, admin_permissions, user_types(type_name)')
+    .select('user_id, is_onboarded, is_active, user_types(type_name), admin_permissions(permission)')
     .eq('auth_user_id', authUserId)
     .maybeSingle()
 
@@ -135,9 +135,12 @@ export async function updateSession(request: NextRequest): Promise<NextResponse>
     return supabaseResponse
   }
 
-  const adminPermissions = Array.isArray(profile.admin_permissions)
-    ? (profile.admin_permissions as AdminFeatureKey[])
-    : null
+  const permRows = Array.isArray(profile.admin_permissions)
+    ? (profile.admin_permissions as Array<{ permission?: string }>)
+        .map((p) => p.permission)
+        .filter((p): p is AdminFeatureKey => Boolean(p))
+    : []
+  const adminPermissions = permRows.length > 0 ? permRows : null
   const roleHome = getRoleHomePath(rawRole, adminPermissions)
 
   if (isOnboardingRoute || isAuthRoute) {

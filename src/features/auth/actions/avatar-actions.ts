@@ -54,10 +54,13 @@ async function persistAvatarPositionMetadata(
     },
   })
 
-  // Best-effort sync to public.users if migration 004 avatar_position column has been applied
   const { error: dbErr } = await admin
     .from('users')
-    .update({ avatar_position: position })
+    .update({
+      avatar_offset_x: position.x,
+      avatar_offset_y: position.y,
+      avatar_zoom: position.zoom,
+    })
     .eq('user_id', userId)
 
   if (dbErr && dbErr.code !== '42703') {
