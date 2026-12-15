@@ -67,8 +67,7 @@ export function CustomerHomeFallback() {
     !cached.appliances ||
     !cached.repairs ||
     !cached.appointments ||
-    !cached.payments ||
-    !cached.notifications
+    !cached.payments
   ) {
     return <PortalContentSkeleton />
   }
@@ -80,7 +79,6 @@ export function CustomerHomeFallback() {
       repairs={cached.repairs}
       appointments={cached.appointments}
       payments={cached.payments}
-      notifications={cached.notifications}
     />
   )
 }

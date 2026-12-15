@@ -62,9 +62,9 @@ import {
   TICKET_SOURCES,
   TICKET_SOURCE_LABELS,
   TIME_SLOTS,
+  getApplianceDisplayName,
   getServiceBookingFeePhp,
   getServiceFullPricePhp,
-  getTechAvailabilityLabel,
   type PaymentMethod,
   type RepairPriority,
   type TicketSource,
@@ -84,7 +84,6 @@ import type {
   CustomerApplianceRow,
   PaymentDetailView,
   RepairDetailView,
-  TechnicianProfileRow,
   UserWithRole,
 } from '@/types/database'
 import { adminCreateRepairAction, adminUpdateRepairAction } from '../actions/admin-actions'
@@ -96,7 +95,6 @@ interface AdminRepairsPanelProps {
   appointments?: AppointmentDetailView[]
   payments?: PaymentDetailView[]
   users: UserWithRole[]
-  techProfiles?: TechnicianProfileRow[]
   appliances: CustomerApplianceRow[]
   initialStatusFilter?: string
   initialTicketId?: string | null
@@ -130,7 +128,6 @@ export function AdminRepairsPanel({
   appointments = [],
   payments = [],
   users,
-  techProfiles = [],
   appliances,
   initialStatusFilter = 'all',
   initialTicketId = null,
@@ -166,10 +163,6 @@ export function AdminRepairsPanel({
     () => users.filter((u) => u.user_type_id === 'UTP-TECH' && u.is_active),
     [users]
   )
-  const techProfileMap = React.useMemo(
-    () => new Map(techProfiles.map((tp) => [tp.technician_id, tp])),
-    [techProfiles]
-  )
 
   const appointmentByTicket = React.useMemo(() => {
     const map = new Map<string, AppointmentDetailView>()
@@ -185,6 +178,7 @@ export function AdminRepairsPanel({
   const paymentsByTicket = React.useMemo(() => {
     const map = new Map<string, PaymentDetailView[]>()
     for (const pay of payments) {
+      if (!pay.ticket_id) continue
       const list = map.get(pay.ticket_id)
       if (list) list.push(pay)
       else map.set(pay.ticket_id, [pay])
@@ -260,9 +254,9 @@ export function AdminRepairsPanel({
     () =>
       customerAppliances.map((a) => ({
         value: a.appliance_id,
-        label: `${a.brand} ${a.category} (${a.model_number})`,
-        sublabel: `Serial: ${a.serial_number} · ${humanizeLabel(a.registration_status)}`,
-        keywords: `${a.brand} ${a.category} ${a.model_number} ${a.serial_number}`,
+        label: `${getApplianceDisplayName(a)} (${a.model_number})`,
+        sublabel: `${a.brand} · ${a.category} · SN: ${a.serial_number} · ${humanizeLabel(a.registration_status)}`,
+        keywords: `${a.appliance_name ?? ''} ${a.brand} ${a.category} ${a.model_number} ${a.serial_number}`,
       })),
     [customerAppliances]
   )
@@ -473,6 +467,7 @@ export function AdminRepairsPanel({
           (apt?.appointment_id ?? r.appointment_id ?? '').toLowerCase().includes(q) ||
           `${r.customer_first_name} ${r.customer_last_name}`.toLowerCase().includes(q) ||
           `${r.technician_first_name ?? ''} ${r.technician_last_name ?? ''}`.toLowerCase().includes(q) ||
+          (r.appliance_name ?? '').toLowerCase().includes(q) ||
           r.appliance_brand.toLowerCase().includes(q) ||
           r.appliance_category.toLowerCase().includes(q) ||
           r.appliance_serial_number.toLowerCase().includes(q) ||
@@ -802,7 +797,7 @@ export function AdminRepairsPanel({
                             {t.customer_first_name} {t.customer_last_name}
                           </p>
                           <p className="text-xs text-muted-foreground">
-                            {t.appliance_brand} {t.appliance_model_number} &middot; {t.customer_branch || '—'}
+                            {getApplianceDisplayName(t)} &middot; {t.customer_branch || '—'}
                           </p>
                         </div>
                         <div className="flex flex-col items-end gap-1">
@@ -892,11 +887,11 @@ export function AdminRepairsPanel({
                           </p>
                         </TableCell>
                         <TableCell>
-                          <p className="font-medium">
-                            {t.appliance_brand} {t.appliance_model_number}
+                          <p className="font-medium text-foreground">
+                            {getApplianceDisplayName(t)}
                           </p>
                           <p className="font-mono text-xs text-muted-foreground">
-                            {t.appliance_serial_number}
+                            {t.appliance_brand} {t.appliance_model_number} &middot; {t.appliance_serial_number}
                           </p>
                         </TableCell>
                         <TableCell>
@@ -1241,17 +1236,11 @@ export function AdminRepairsPanel({
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="__unassigned__">Leave unassigned (Queue)</SelectItem>
-                        {technicians.map((tech) => {
-                          const tp = techProfileMap.get(tech.user_id)
-                          const statusLbl = tp
-                            ? getTechAvailabilityLabel(tp.availability_status)
-                            : 'Available'
-                          return (
-                            <SelectItem key={tech.user_id} value={tech.user_id}>
-                              {formatFullName(tech)} ({statusLbl})
-                            </SelectItem>
-                          )
-                        })}
+                        {technicians.map((tech) => (
+                          <SelectItem key={tech.user_id} value={tech.user_id}>
+                            {formatFullName(tech)} ({tech.branch_location || 'Unassigned'})
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   )}
@@ -1295,7 +1284,7 @@ export function AdminRepairsPanel({
                   <span>Estimated Pricing &amp; Initial Payment</span>
                 </h3>
                 <span className="text-[11px] text-muted-foreground">
-                  Base Down Payment: {formatPHP(downPaymentAmount)} &middot; Base Full:{' '}
+                  Service Fee (Non-Refundable): {formatPHP(downPaymentAmount)} &middot; Base Full:{' '}
                   {formatPHP(fullServiceAmount)}
                 </span>
               </div>
@@ -1332,7 +1321,11 @@ export function AdminRepairsPanel({
                   {(
                     [
                       { id: 'none', label: 'No Payment Yet', sub: 'Collect later' },
-                      { id: 'down_payment', label: 'Down Payment', sub: formatPHP(downPaymentAmount) },
+                      {
+                        id: 'down_payment',
+                        label: 'Service Fee',
+                        sub: `${formatPHP(downPaymentAmount)} (Non-refundable)`,
+                      },
                       {
                         id: 'full_payment',
                         label: 'Full Payment',
@@ -1357,6 +1350,9 @@ export function AdminRepairsPanel({
                     </button>
                   ))}
                 </div>
+                <p className="text-[11px] text-muted-foreground">
+                  The {formatPHP(downPaymentAmount)} service fee portion is non-refundable even on full upfront payments.
+                </p>
               </div>
 
               {watchedPaymentMode !== 'none' && (
@@ -1486,7 +1482,6 @@ export function AdminRepairsPanel({
         appointment={activeDrawerAppointment}
         payments={activeDrawerPayments}
         technicians={technicians}
-        techProfiles={techProfiles}
         allAppointments={appointments}
         open={Boolean(activeDrawerTicket)}
         initialTab={drawerTab}

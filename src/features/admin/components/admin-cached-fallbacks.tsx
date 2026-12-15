@@ -14,6 +14,7 @@ import { AdminAppliancesPanel } from './appliances-panel'
 import { ExecutiveSummaryPanel } from './executive-summary-panel'
 import { AdminPaymentsPanel } from './payments-panel'
 import { AdminRepairsPanel } from './repairs-panel'
+import { AdminRevenuePanel } from './revenue-panel'
 import { TechniciansPanel } from './technicians-panel'
 import { UsersPanel } from './users-panel'
 
@@ -30,13 +31,12 @@ export function AdminCacheSeeder(props: AdminPortalCacheData) {
     adminId,
     adminFirstName,
     adminPermissions,
+    adminIsSystemAdmin,
     users,
-    techProfiles,
     appliances,
     repairs,
     appointments,
     payments,
-    statusLogs,
     notifications,
   } = props
 
@@ -45,26 +45,24 @@ export function AdminCacheSeeder(props: AdminPortalCacheData) {
       adminId,
       adminFirstName,
       adminPermissions,
+      adminIsSystemAdmin,
       users,
-      techProfiles,
       appliances,
       repairs,
       appointments,
       payments,
-      statusLogs,
       notifications,
     })
   }, [
     adminId,
     adminFirstName,
     adminPermissions,
+    adminIsSystemAdmin,
     users,
-    techProfiles,
     appliances,
     repairs,
     appointments,
     payments,
-    statusLogs,
     notifications,
   ])
 
@@ -76,7 +74,6 @@ export function AdminDashboardFallback() {
   if (
     !cached?.adminFirstName ||
     !cached.users ||
-    !cached.techProfiles ||
     !cached.appliances ||
     !cached.repairs ||
     !cached.payments ||
@@ -98,7 +95,6 @@ export function AdminDashboardFallback() {
 
       <ExecutiveSummaryPanel
         users={cached.users}
-        techProfiles={cached.techProfiles}
         appliances={cached.appliances}
         repairs={cached.repairs}
         payments={cached.payments}
@@ -129,7 +125,6 @@ export function AdminRepairsFallback() {
         repairs={cached.repairs}
         appointments={cached.appointments}
         payments={cached.payments}
-        techProfiles={cached.techProfiles}
         users={cached.users}
         appliances={cached.appliances}
       />
@@ -159,15 +154,35 @@ export function AdminPaymentsFallback() {
   )
 }
 
+export function AdminRevenueFallback() {
+  const cached = useAdminPortalCache()
+  if (!cached?.payments) {
+    return <PortalContentSkeleton />
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+          Revenue Analytics
+        </h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Analyze net revenue, gross collections, non-refundable service fees, and refunds by date range.
+        </p>
+      </div>
+
+      <AdminRevenuePanel payments={cached.payments} />
+    </div>
+  )
+}
+
 export function AdminTechniciansFallback() {
   const cached = useAdminPortalCache()
   if (
     !cached?.users ||
-    !cached.techProfiles ||
     !cached.repairs ||
     !cached.appointments ||
-    !cached.payments ||
-    !cached.statusLogs
+    !cached.payments
   ) {
     return <PortalContentSkeleton />
   }
@@ -179,17 +194,15 @@ export function AdminTechniciansFallback() {
           Technician Roster
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Monitor field workload, click a technician to inspect productivity, and assign specializations or daily job limits.
+          Monitor field workload, click a technician to inspect productivity, and manage branch assignments or specializations.
         </p>
       </div>
 
       <TechniciansPanel
         users={cached.users}
-        techProfiles={cached.techProfiles}
         repairs={cached.repairs}
         appointments={cached.appointments}
         payments={cached.payments}
-        statusLogs={cached.statusLogs}
       />
     </div>
   )
@@ -238,6 +251,7 @@ export function AdminUsersFallback() {
         users={cached.users}
         currentAdminId={cached.adminId}
         currentAdminPermissions={cached.adminPermissions}
+        currentAdminIsSystemAdmin={Boolean(cached.adminIsSystemAdmin)}
       />
     </div>
   )
@@ -254,6 +268,9 @@ export function AdminRouteFallback() {
   }
   if (pathname === '/admin/payments') {
     return <AdminPaymentsFallback />
+  }
+  if (pathname === '/admin/revenue') {
+    return <AdminRevenueFallback />
   }
   if (pathname === '/admin/technicians') {
     return <AdminTechniciansFallback />

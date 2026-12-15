@@ -5,7 +5,6 @@ import {
   getTechnicianAppointments,
   getTechnicianPayments,
   getTechnicianRepairs,
-  getUserNotifications,
 } from '@/lib/data/portal-data'
 import { TechnicianOverviewView } from '@/features/technician/components/technician-overview-view'
 import { TechnicianDashboardFallback } from '@/features/technician/components/technician-cached-fallbacks'
@@ -18,22 +17,19 @@ export const metadata: Metadata = {
 async function TechnicianDashboardContent() {
   const profile = await requireRole('technician')
 
-  const [repairs, appointments, payments, notifications] = await Promise.all([
+  const [repairs, appointments, payments] = await Promise.all([
     getTechnicianRepairs(profile.user_id),
     getTechnicianAppointments(profile.user_id),
     getTechnicianPayments(profile.user_id),
-    getUserNotifications(profile.user_id, 20),
   ])
 
   return (
     <TechnicianOverviewView
       techId={profile.user_id}
       techDisplayName={formatTechnicianGreetingName(profile)}
-      availabilityStatus={profile.technician_profile?.availability_status ?? 'available'}
       repairs={repairs}
       appointments={appointments}
       payments={payments}
-      notifications={notifications}
     />
   )
 }

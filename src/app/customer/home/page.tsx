@@ -6,7 +6,6 @@ import {
   getCustomerAppointments,
   getCustomerPayments,
   getCustomerRepairs,
-  getUserNotifications,
 } from '@/lib/data/portal-data'
 import { CustomerHomeView } from '@/features/customer/components/customer-home-view'
 import {
@@ -21,12 +20,11 @@ export const metadata: Metadata = {
 async function CustomerHomeContent() {
   const profile = await requireRole('customer')
 
-  const [appliances, repairs, appointments, payments, notifications] = await Promise.all([
+  const [appliances, repairs, appointments, payments] = await Promise.all([
     getCustomerAppliances(profile.user_id),
     getCustomerRepairs(profile.user_id),
     getCustomerAppointments(profile.user_id),
     getCustomerPayments(profile.user_id),
-    getUserNotifications(profile.user_id, 20),
   ])
 
   return (
@@ -38,7 +36,6 @@ async function CustomerHomeContent() {
         repairs={repairs}
         appointments={appointments}
         payments={payments}
-        notifications={notifications}
       />
       <CustomerHomeView
         firstName={profile.first_name}
@@ -46,7 +43,6 @@ async function CustomerHomeContent() {
         repairs={repairs}
         appointments={appointments}
         payments={payments}
-        notifications={notifications}
       />
     </>
   )

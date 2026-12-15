@@ -9,6 +9,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { requireRole } from '@/lib/auth/session'
 import { getManilaTodayISO, normalizePHPhone } from '@/lib/formatters'
 import {
+  getApplianceDisplayName,
   getDefaultApplianceIcon,
   getServiceBookingFeePhp,
   getServiceFullPricePhp,
@@ -46,7 +47,7 @@ async function getRequestOrigin(): Promise<string> {
 }
 
 function generateCheckoutSessionId(): string {
-  return `CHK-${crypto.randomBytes(4).toString('hex').toUpperCase()}`
+  return `PAY-${crypto.randomBytes(4).toString('hex').toUpperCase()}`
 }
 
 export type ActionResult<T = void> =
@@ -79,17 +80,22 @@ export async function createApplianceAction(input: ApplianceInput): Promise<Acti
   }
 
   const supabase = await createClient()
+  const purchaseDateUnknown =
+    Boolean(parsed.data.purchase_date_unknown) || !parsed.data.purchase_date?.trim()
   const basePayload = {
     customer_id: profile.user_id,
+    appliance_name: parsed.data.appliance_name.trim(),
     brand: parsed.data.brand,
     category: parsed.data.category,
     model_number: parsed.data.model_number,
     serial_number: parsed.data.serial_number.toUpperCase(),
-    purchase_date: parsed.data.purchase_date || null,
+    purchase_date: purchaseDateUnknown ? null : parsed.data.purchase_date?.trim() || null,
+    purchase_date_unknown: purchaseDateUnknown,
     notes: parsed.data.notes || null,
     registration_status: 'pending_verification',
   }
   const resolvedIcon = parsed.data.icon ?? getDefaultApplianceIcon(parsed.data.category)
+  const displayName = getApplianceDisplayName(basePayload)
 
   let { data: inserted, error } = await supabase
     .from('customer_appliances')
@@ -123,7 +129,7 @@ export async function createApplianceAction(input: ApplianceInput): Promise<Acti
     type: 'appliance_registered',
     severity: 'info',
     title: 'New Appliance Pending Verification',
-    message: `${profile.first_name} ${profile.last_name} registered ${parsed.data.brand} ${parsed.data.category} (${parsed.data.model_number}).`,
+    message: `${profile.first_name} ${profile.last_name} registered ${displayName} (${parsed.data.brand} ${parsed.data.model_number}).`,
     entity_type: 'appliance',
     entity_id: inserted.appliance_id,
     action_url: '/admin/appliances',
@@ -144,12 +150,16 @@ export async function updateApplianceAction(
   }
 
   const supabase = await createClient()
+  const purchaseDateUnknown =
+    Boolean(parsed.data.purchase_date_unknown) || !parsed.data.purchase_date?.trim()
   const basePayload = {
+    appliance_name: parsed.data.appliance_name.trim(),
     brand: parsed.data.brand,
     category: parsed.data.category,
     model_number: parsed.data.model_number,
     serial_number: parsed.data.serial_number.toUpperCase(),
-    purchase_date: parsed.data.purchase_date || null,
+    purchase_date: purchaseDateUnknown ? null : parsed.data.purchase_date?.trim() || null,
+    purchase_date_unknown: purchaseDateUnknown,
     notes: parsed.data.notes || null,
   }
   const resolvedIcon = parsed.data.icon ?? getDefaultApplianceIcon(parsed.data.category)
@@ -246,7 +256,7 @@ export async function createBookingCheckoutAction(
   const supabase = await createClient()
   const { data: appliance, error: appErr } = await supabase
     .from('customer_appliances')
-    .select('appliance_id, brand, category, model_number, registration_status')
+    .select('appliance_id, appliance_name, brand, category, model_number, registration_status')
     .eq('appliance_id', parsed.data.appliance_id)
     .eq('customer_id', profile.user_id)
     .maybeSingle()
@@ -260,30 +270,37 @@ export async function createBookingCheckoutAction(
   }
 
   const paymentMode = parsed.data.payment_mode
-  const downPaymentPhp = getServiceBookingFeePhp(parsed.data.service_type)
+  const serviceFeePhp = getServiceBookingFeePhp(parsed.data.service_type)
   const fullPricePhp = getServiceFullPricePhp(parsed.data.service_type)
-  const amountPhp = paymentMode === 'full_payment' ? fullPricePhp : downPaymentPhp
+  const amountPhp = paymentMode === 'full_payment' ? fullPricePhp : serviceFeePhp
   const admin = createAdminClient()
 
   // Prevent accidental double checkout/payment for an identical pending booking request
-  const { data: openSessions } = await admin
-    .from('payment_checkout_sessions')
-    .select('session_id, payment_mode, paymongo_checkout_id, checkout_url, created_at')
+  const { data: openPayments } = await admin
+    .from('payments')
+    .select('payment_id, payment_mode, paymongo_checkout_id, checkout_url, booking_draft, created_at')
     .eq('customer_id', profile.user_id)
     .eq('session_kind', 'booking_deposit')
-    .eq('status', 'awaiting_payment')
-    .eq('appliance_id', parsed.data.appliance_id)
-    .eq('service_type', parsed.data.service_type)
-    .eq('scheduled_date', parsed.data.scheduled_date)
-    .eq('time_slot', parsed.data.time_slot)
+    .eq('payment_status', 'awaiting_payment')
     .order('created_at', { ascending: false })
 
-  for (const existingOpen of openSessions ?? []) {
+  const matchingOpen = (openPayments ?? []).filter((row) => {
+    const draft = (row.booking_draft ?? {}) as Record<string, unknown>
+    return (
+      draft.appliance_id === parsed.data.appliance_id &&
+      draft.service_type === parsed.data.service_type &&
+      draft.scheduled_date === parsed.data.scheduled_date &&
+      draft.time_slot === parsed.data.time_slot
+    )
+  })
+
+  for (const existingOpen of matchingOpen) {
+    if (!existingOpen.paymongo_checkout_id) continue
     try {
       const existingPm = await retrievePayMongoCheckoutSession(existingOpen.paymongo_checkout_id)
       if (existingPm.paidPayment || existingPm.paymentIntentStatus === 'succeeded') {
         await finalizePayMongoCheckoutSession({
-          sessionId: existingOpen.session_id,
+          sessionId: existingOpen.payment_id,
           expectedCustomerId: profile.user_id,
         })
         return {
@@ -301,22 +318,20 @@ export async function createBookingCheckoutAction(
           message: 'Resuming your open PayMongo checkout session.',
           data: {
             checkoutUrl: existingOpen.checkout_url,
-            sessionId: existingOpen.session_id,
+            sessionId: existingOpen.payment_id,
             amountPhp,
           },
         }
       }
-      // Customer switched between Down Payment and Pay in Full: retire old unpaid checkout session
       await admin
-        .from('payment_checkout_sessions')
-        .update({ status: 'cancelled' })
-        .eq('session_id', existingOpen.session_id)
+        .from('payments')
+        .update({ payment_status: 'cancelled' })
+        .eq('payment_id', existingOpen.payment_id)
     } catch {
-      // If existing session is expired or unreadable, expire it and create a fresh one
       await admin
-        .from('payment_checkout_sessions')
-        .update({ status: 'expired' })
-        .eq('session_id', existingOpen.session_id)
+        .from('payments')
+        .update({ payment_status: 'expired' })
+        .eq('payment_id', existingOpen.payment_id)
     }
   }
 
@@ -324,16 +339,17 @@ export async function createBookingCheckoutAction(
   const origin = await getRequestOrigin()
   const successUrl = `${origin}/api/paymongo/callback?session_id=${encodeURIComponent(sessionId)}`
   const cancelUrl = `${origin}/customer/bookings?payment_cancelled=1`
+  const applianceDisplayName = getApplianceDisplayName(appliance)
 
   const checkoutDescription =
     paymentMode === 'full_payment'
-      ? `Full upfront service payment (${parsed.data.scheduled_date}, ${parsed.data.time_slot}).`
-      : `Down payment (${parsed.data.scheduled_date}, ${parsed.data.time_slot}) — remaining balance due in full after repair.`
+      ? `Full upfront payment (${parsed.data.scheduled_date}, ${parsed.data.time_slot}) — includes PHP ${serviceFeePhp.toFixed(2)} non-refundable service fee.`
+      : `Service Fee (Non-Refundable) (${parsed.data.scheduled_date}, ${parsed.data.time_slot}) — remaining balance due after repair.`
 
   try {
     const pmSession = await createPayMongoCheckoutSession({
       amountPhp,
-      lineItemName: `Spindle Home Visit — ${appliance.brand} ${appliance.category}`,
+      lineItemName: `Spindle Home Visit — ${applianceDisplayName}`,
       description: checkoutDescription,
       referenceNumber: sessionId,
       successUrl,
@@ -342,6 +358,7 @@ export async function createBookingCheckoutAction(
       customerEmail: profile.email,
       customerPhone: profile.phone ?? undefined,
       metadata: {
+        spindle_payment_id: sessionId,
         spindle_session_id: sessionId,
         spindle_kind: 'booking_deposit',
         payment_mode: paymentMode,
@@ -357,26 +374,33 @@ export async function createBookingCheckoutAction(
       isUrgentSafety: parsed.data.is_urgent_safety,
     })
 
-    const { error: insertErr } = await admin.from('payment_checkout_sessions').insert({
-      session_id: sessionId,
-      session_kind: 'booking_deposit',
+    const { error: insertErr } = await admin.from('payments').insert({
+      payment_id: sessionId,
+      ticket_id: null,
       customer_id: profile.user_id,
-      appliance_id: parsed.data.appliance_id,
-      service_type: parsed.data.service_type,
-      ticket_source: 'app',
-      is_urgent_safety: parsed.data.is_urgent_safety,
-      priority: resolvedPriority,
-      payment_mode: paymentMode,
-      estimated_service_cost_php: fullPricePhp,
-      issue_description: parsed.data.issue_description,
-      scheduled_date: parsed.data.scheduled_date,
-      time_slot: parsed.data.time_slot,
-      service_address: parsed.data.service_address,
-      remarks: parsed.data.remarks || null,
+      payment_method: null,
       amount_php: amountPhp,
+      reference_no: null,
+      payment_status: 'awaiting_payment',
+      session_kind: 'booking_deposit',
+      payment_mode: paymentMode,
       paymongo_checkout_id: pmSession.id,
       checkout_url: pmSession.checkoutUrl,
-      status: 'awaiting_payment',
+      service_fee_php: serviceFeePhp,
+      booking_draft: {
+        appliance_id: parsed.data.appliance_id,
+        service_type: parsed.data.service_type,
+        ticket_source: 'app',
+        is_urgent_safety: parsed.data.is_urgent_safety,
+        priority: resolvedPriority,
+        estimated_service_cost_php: fullPricePhp,
+        issue_description: parsed.data.issue_description,
+        scheduled_date: parsed.data.scheduled_date,
+        time_slot: parsed.data.time_slot,
+        service_address: parsed.data.service_address,
+        remarks: parsed.data.remarks || null,
+      },
+      remarks: parsed.data.remarks || null,
     })
 
     if (insertErr) {
@@ -631,20 +655,21 @@ export async function createTicketPaymentCheckoutAction(
 
   // Check if an open PayMongo checkout session already exists for this ticket to avoid double charging
   const { data: openSessions } = await admin
-    .from('payment_checkout_sessions')
-    .select('session_id, amount_php, paymongo_checkout_id, checkout_url')
+    .from('payments')
+    .select('payment_id, amount_php, paymongo_checkout_id, checkout_url')
     .eq('customer_id', profile.user_id)
     .eq('ticket_id', repair.ticket_id)
     .eq('session_kind', 'ticket_balance')
-    .eq('status', 'awaiting_payment')
+    .eq('payment_status', 'awaiting_payment')
     .order('created_at', { ascending: false })
 
   for (const openSession of openSessions ?? []) {
+    if (!openSession.paymongo_checkout_id) continue
     try {
       const pmCheck = await retrievePayMongoCheckoutSession(openSession.paymongo_checkout_id)
       if (pmCheck.paidPayment || pmCheck.paymentIntentStatus === 'succeeded') {
         await finalizePayMongoCheckoutSession({
-          sessionId: openSession.session_id,
+          sessionId: openSession.payment_id,
           expectedCustomerId: profile.user_id,
         })
         return {
@@ -662,19 +687,19 @@ export async function createTicketPaymentCheckoutAction(
           message: 'Resuming your active PayMongo checkout session.',
           data: {
             checkoutUrl: openSession.checkout_url,
-            sessionId: openSession.session_id,
+            sessionId: openSession.payment_id,
           },
         }
       }
       await admin
-        .from('payment_checkout_sessions')
-        .update({ status: 'cancelled' })
-        .eq('session_id', openSession.session_id)
+        .from('payments')
+        .update({ payment_status: 'cancelled' })
+        .eq('payment_id', openSession.payment_id)
     } catch {
       await admin
-        .from('payment_checkout_sessions')
-        .update({ status: 'expired' })
-        .eq('session_id', openSession.session_id)
+        .from('payments')
+        .update({ payment_status: 'expired' })
+        .eq('payment_id', openSession.payment_id)
     }
   }
 
@@ -686,7 +711,7 @@ export async function createTicketPaymentCheckoutAction(
   try {
     const pmSession = await createPayMongoCheckoutSession({
       amountPhp: parsed.data.amount_php,
-      lineItemName: `${repair.appliance_brand} ${repair.appliance_category} (${repair.ticket_id})`,
+      lineItemName: `${getApplianceDisplayName(repair)} (${repair.ticket_id})`,
       description: `Service balance payment for ${repair.ticket_id}`,
       referenceNumber: `${repair.ticket_id}-${sessionId}`,
       successUrl,
@@ -695,6 +720,7 @@ export async function createTicketPaymentCheckoutAction(
       customerEmail: profile.email,
       customerPhone: profile.phone ?? undefined,
       metadata: {
+        spindle_payment_id: sessionId,
         spindle_session_id: sessionId,
         spindle_kind: 'ticket_balance',
         ticket_id: repair.ticket_id,
@@ -702,16 +728,20 @@ export async function createTicketPaymentCheckoutAction(
       },
     })
 
-    const { error: insertErr } = await admin.from('payment_checkout_sessions').insert({
-      session_id: sessionId,
-      session_kind: 'ticket_balance',
-      customer_id: profile.user_id,
+    const { error: insertErr } = await admin.from('payments').insert({
+      payment_id: sessionId,
       ticket_id: repair.ticket_id,
+      customer_id: profile.user_id,
+      payment_method: null,
       amount_php: parsed.data.amount_php,
+      reference_no: null,
       remarks: parsed.data.remarks || null,
       paymongo_checkout_id: pmSession.id,
       checkout_url: pmSession.checkoutUrl,
-      status: 'awaiting_payment',
+      payment_status: 'awaiting_payment',
+      session_kind: 'ticket_balance',
+      payment_mode: 'installment',
+      service_fee_php: summary.serviceFeePhp,
     })
 
     if (insertErr) {
@@ -798,4 +828,55 @@ export async function deactivateCustomerAccountAction(): Promise<ActionResult> {
   updateTag('admin-users')
   await supabase.auth.signOut()
   redirect('/login?error=account_inactive')
+}
+
+export async function customerRequestRefundAction(
+  ticketId: string,
+  reason?: string
+): Promise<ActionResult<{ refundableAmountPhp: number; serviceFeePhp: number }>> {
+  const profile = await requireRole('customer')
+  const supabase = await createClient()
+
+  const { data: repairInfo } = await supabase
+    .from('repair')
+    .select('technician_id')
+    .eq('ticket_id', ticketId)
+    .eq('customer_id', profile.user_id)
+    .maybeSingle()
+
+  const { data, error } = await supabase.rpc('rpc_request_ticket_refund', {
+    p_ticket_id: ticketId,
+    p_reason: reason?.trim() || 'Booking cancelled; customer requested refundable balance',
+  })
+
+  if (error) {
+    await logServerError({
+      source: 'customerRequestRefundAction',
+      error,
+      userId: profile.user_id,
+      context: { ticketId },
+    })
+    return { success: false, error: formatAppError(error) }
+  }
+
+  const row = Array.isArray(data) ? data[0] : data
+  const refundableAmountPhp = Number(row?.refundable_amount_php ?? 0)
+  const serviceFeePhp = Number(row?.service_fee_php ?? 0)
+
+  updateTag(`customer-repairs:${profile.user_id}`)
+  updateTag(`customer-payments:${profile.user_id}`)
+  updateTag('admin-repairs')
+  updateTag('admin-payments')
+  updateTag('admin-revenue')
+  if (repairInfo?.technician_id) {
+    updateTag(`technician-repairs:${repairInfo.technician_id}`)
+    updateTag(`technician-payments:${repairInfo.technician_id}`)
+  }
+  revalidateNotificationTags([profile.user_id, repairInfo?.technician_id])
+
+  return {
+    success: true,
+    message: `Refund request submitted for PHP ${refundableAmountPhp.toLocaleString('en-PH', { minimumFractionDigits: 2 })} (PHP ${serviceFeePhp.toLocaleString('en-PH', { minimumFractionDigits: 2 })} non-refundable service fee retained).`,
+    data: { refundableAmountPhp, serviceFeePhp },
+  }
 }

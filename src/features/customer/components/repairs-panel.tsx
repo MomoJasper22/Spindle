@@ -44,8 +44,10 @@ import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge, TicketSourceBadge, getCustomerStatusLabel } from '@/components/shared/status-badge'
 import {
   REPAIR_STATUSES,
+  SERVICE_FEE_LABEL,
   SERVICE_TYPES,
   TIME_SLOTS,
+  getApplianceDisplayName,
   getServiceBookingFeePhp,
   getServiceFullPricePhp,
 } from '@/lib/constants'
@@ -251,6 +253,7 @@ export function RepairsPanel({
     const q = search.trim().toLowerCase()
     if (!q) return true
     return (
+      getApplianceDisplayName(r).toLowerCase().includes(q) ||
       r.appliance_brand.toLowerCase().includes(q) ||
       r.appliance_category.toLowerCase().includes(q) ||
       r.appliance_model_number.toLowerCase().includes(q) ||
@@ -381,8 +384,11 @@ export function RepairsPanel({
                         <TicketSourceBadge source={repair.ticket_source} />
                       </div>
                       <h2 className="mt-0.5 font-heading text-lg font-bold text-foreground">
-                        {repair.appliance_brand} {repair.appliance_category}
+                        {getApplianceDisplayName(repair)}
                       </h2>
+                      <p className="text-xs text-muted-foreground">
+                        {repair.appliance_brand} {repair.appliance_category}
+                      </p>
                     </div>
                     <div className="flex flex-col items-end gap-1">
                       <StatusBadge status={repair.status} audience="customer" />
@@ -445,6 +451,22 @@ export function RepairsPanel({
                       </Button>
                     )}
 
+                    {paymentSummary.canRequestRefund && (
+                      <Button asChild size="sm" variant="outline" className="border-amber-300 text-amber-900">
+                        <Link href={`/customer/payments`}>
+                          <span>Request Refund ({formatPHP(paymentSummary.refundableRemainingPhp)})</span>
+                        </Link>
+                      </Button>
+                    )}
+
+                    {paymentSummary.hasRefundPending && (
+                      <StatusBadge status="refund_requested" audience="customer" />
+                    )}
+
+                    {paymentSummary.refundedPhp > 0 && (
+                      <StatusBadge status="refunded" audience="customer" />
+                    )}
+
                     {canReschedule && apt && (
                       <Button
                         type="button"
@@ -470,7 +492,7 @@ export function RepairsPanel({
                           </Button>
                         }
                         title="Cancel this booking?"
-                        description={`This will cancel your scheduled visit for the ${repair.appliance_brand} ${repair.appliance_category}.`}
+                        description={`This will cancel your scheduled visit for ${getApplianceDisplayName(repair)}. Note: the ${formatPHP(paymentSummary.serviceFeePhp)} service fee is non-refundable; any balance paid above it can be refunded from Payments.`}
                         confirmLabel="Yes, Cancel Visit"
                         isPending={isPending}
                         onConfirm={() => handleCancelTicket(repair.ticket_id)}
@@ -520,7 +542,7 @@ export function RepairsPanel({
                     <SelectContent>
                       {activeAppliances.map((app) => (
                         <SelectItem key={app.appliance_id} value={app.appliance_id}>
-                          {app.brand} {app.category} ({app.model_number})
+                          {getApplianceDisplayName(app)} ({app.brand} {app.model_number})
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -697,13 +719,13 @@ export function RepairsPanel({
                       )}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold text-foreground">Down Payment</span>
+                        <span className="text-sm font-semibold text-foreground">{SERVICE_FEE_LABEL}</span>
                         <span className="font-heading text-sm font-bold tabular-nums text-primary">
                           {formatPHP(downPaymentPhp)}
                         </span>
                       </div>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        Pay this deposit now via PayMongo, then pay the remaining balance in full after repair.
+                        Pay this non-refundable service fee now via PayMongo, then pay any remaining balance after repair.
                       </p>
                     </button>
 
@@ -726,7 +748,7 @@ export function RepairsPanel({
                         </span>
                       </div>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        Pay the full base service amount now via PayMongo before your visit.
+                        Pay the full base service amount now via PayMongo (includes {formatPHP(downPaymentPhp)} non-refundable service fee).
                       </p>
                     </button>
                   </div>

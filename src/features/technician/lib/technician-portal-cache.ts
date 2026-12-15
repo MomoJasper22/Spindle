@@ -1,9 +1,7 @@
 'use client'
 
-import type { TechAvailabilityStatus } from '@/lib/constants'
 import type {
   AppointmentDetailView,
-  NotificationRow,
   PaymentDetailView,
   RepairDetailView,
 } from '@/types/database'
@@ -11,11 +9,9 @@ import type {
 export interface TechnicianPortalCacheData {
   techId?: string
   techDisplayName?: string
-  availabilityStatus?: TechAvailabilityStatus
   repairs?: RepairDetailView[]
   appointments?: AppointmentDetailView[]
   payments?: PaymentDetailView[]
-  notifications?: NotificationRow[]
 }
 
 let store: TechnicianPortalCacheData | null = null
@@ -50,11 +46,9 @@ export function seedTechnicianCache(patch: TechnicianPortalCacheData): void {
   const next: TechnicianPortalCacheData = { ...(store ?? {}) }
   if (patch.techId !== undefined) next.techId = patch.techId
   if (patch.techDisplayName !== undefined) next.techDisplayName = patch.techDisplayName
-  if (patch.availabilityStatus !== undefined) next.availabilityStatus = patch.availabilityStatus
   if (patch.repairs !== undefined) next.repairs = patch.repairs
   if (patch.appointments !== undefined) next.appointments = patch.appointments
   if (patch.payments !== undefined) next.payments = patch.payments
-  if (patch.notifications !== undefined) next.notifications = patch.notifications
 
   store = next
   emitChange()

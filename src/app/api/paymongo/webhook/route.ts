@@ -36,7 +36,10 @@ export async function POST(request: NextRequest) {
     eventType = payload?.data?.attributes?.type ?? ''
     const checkoutObj = payload?.data?.attributes?.data
     paymongoCheckoutId = checkoutObj?.id ?? null
-    sessionId = checkoutObj?.attributes?.metadata?.spindle_session_id ?? null
+    sessionId =
+      checkoutObj?.attributes?.metadata?.spindle_payment_id ??
+      checkoutObj?.attributes?.metadata?.spindle_session_id ??
+      null
   } catch {
     return NextResponse.json({ error: 'Invalid JSON payload.' }, { status: 400 })
   }

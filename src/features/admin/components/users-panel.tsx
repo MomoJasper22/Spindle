@@ -68,11 +68,20 @@ interface UsersPanelProps {
   users: UserWithRole[]
   currentAdminId: string
   currentAdminPermissions: AdminFeatureKey[] | null
+  currentAdminIsSystemAdmin?: boolean
 }
 
 function getAdminScopeBadge(user: UserWithRole) {
   const role = user.user_types?.type_name
   if (role !== 'admin') return null
+  if (user.is_system_admin) {
+    return (
+      <Badge variant="default" className="text-[10px]">
+        <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+        System Admin
+      </Badge>
+    )
+  }
   if (!user.admin_permissions || user.admin_permissions.length === 0) {
     return (
       <Badge variant="emerald" className="text-[10px]">
@@ -91,6 +100,7 @@ export function UsersPanel({
   users,
   currentAdminId,
   currentAdminPermissions,
+  currentAdminIsSystemAdmin = false,
 }: UsersPanelProps) {
   const [search, setSearch] = React.useState('')
   const [roleFilter, setRoleFilter] = React.useState<string>('all')
@@ -127,7 +137,6 @@ export function UsersPanel({
       address_zip_code: '',
       specializations: [],
       certification_no: '',
-      max_daily_jobs: 4,
       admin_permissions: null,
     },
   })
@@ -179,7 +188,6 @@ export function UsersPanel({
       address_zip_code: '',
       specializations: [],
       certification_no: '',
-      max_daily_jobs: 4,
       admin_permissions: initialMode === 'full' ? null : grantableFeatures.slice(0, 1).map((f) => f.key),
     })
     setFeedback(null)
@@ -239,19 +247,28 @@ export function UsersPanel({
   function onEditSubmit(values: AdminUpdateUserInput) {
     setFeedback(null)
     const isSelf = editingUser?.user_id === currentAdminId
-    const payload: AdminUpdateUserInput = {
-      ...values,
-      admin_permissions:
-        values.role === 'admin'
-          ? isSelf
-            ? editingUser?.admin_permissions ?? null
-            : editAccessMode === 'full'
-              ? null
-              : values.admin_permissions ?? []
-          : null,
-    }
+    const lockedRole = editingUser?.user_types?.type_name ?? 'customer'
+    const keepCritical = !isActingFullAdmin || Boolean(editingUser?.is_system_admin) || isSelf
+
+    const payload: AdminUpdateUserInput = keepCritical
+      ? {
+          ...values,
+          role: lockedRole,
+          is_active: editingUser?.is_active ?? values.is_active,
+          admin_permissions:
+            lockedRole === 'admin' ? (editingUser?.admin_permissions ?? null) : null,
+        }
+      : {
+          ...values,
+          admin_permissions:
+            values.role === 'admin'
+              ? editAccessMode === 'full'
+                ? null
+                : values.admin_permissions ?? []
+              : null,
+        }
     if (
-      !isSelf &&
+      !keepCritical &&
       payload.role === 'admin' &&
       editAccessMode === 'limited' &&
       (!payload.admin_permissions || payload.admin_permissions.length === 0)
@@ -315,6 +332,7 @@ export function UsersPanel({
     onToggle: (key: AdminFeatureKey, checked: boolean) => void
     idPrefix: string
     disabled?: boolean
+    disabledNote?: string
   }) {
     return (
       <div className="space-y-3 rounded-xl border border-border bg-muted/30 p-3.5">
@@ -358,7 +376,7 @@ export function UsersPanel({
 
         {params.disabled ? (
           <p className="text-xs text-muted-foreground">
-            You cannot change your own role or administrator permissions.
+            {params.disabledNote ?? 'Role and administrator permissions are locked for this account.'}
           </p>
         ) : params.mode === 'full' ? (
           <p className="text-xs text-muted-foreground">
@@ -378,7 +396,8 @@ export function UsersPanel({
                     key={feature.key}
                     htmlFor={id}
                     className={cn(
-                      'flex items-start gap-2.5 rounded-lg border px-3 py-2 text-xs cursor-pointer transition-colors',
+                      'flex items-start gap-2.5 rounded-lg border px-3 py-2 text-xs transition-colors',
+                      params.disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
                       checked
                         ? 'border-primary bg-primary-tint/70 text-foreground'
                         : 'border-border bg-card hover:bg-muted/50'
@@ -386,6 +405,7 @@ export function UsersPanel({
                   >
                     <Checkbox
                       id={id}
+                      disabled={params.disabled}
                       checked={checked}
                       onCheckedChange={(v) => params.onToggle(feature.key, v === true)}
                     />
@@ -472,6 +492,14 @@ export function UsersPanel({
                 {filtered.map((user) => {
                 const role = user.user_types?.type_name ?? 'customer'
                 const isSelf = user.user_id === currentAdminId
+                const isTargetSystemAdmin = Boolean(user.is_system_admin)
+                const isTargetFullAdmin = user.user_type_id === 'UTP-ADMIN' && !user.admin_permissions
+                const isTargetAnyAdmin = user.user_type_id === 'UTP-ADMIN'
+                const canEditRow = isActingFullAdmin
+                  ? !(isTargetSystemAdmin && !currentAdminIsSystemAdmin)
+                  : !isTargetSystemAdmin && !isTargetFullAdmin && !isSelf
+                const canToggleRow =
+                  !isSelf && !isTargetSystemAdmin && (isActingFullAdmin || !isTargetAnyAdmin)
                 const displayName = formatFullName(user)
                 return (
                   <div key={user.user_id} className="rounded-xl border border-border bg-card p-4 space-y-2.5">
@@ -504,11 +532,13 @@ export function UsersPanel({
                       <span>{formatPHPhone(user.phone)}</span>
                     </div>
                     <div className="flex items-center gap-1.5 border-t border-border pt-2.5">
-                      <Button type="button" variant="outline" size="sm" onClick={() => openEdit(user)}>
-                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Edit</span>
-                      </Button>
-                      {!isSelf && (
+                      {canEditRow && (
+                        <Button type="button" variant="outline" size="sm" onClick={() => openEdit(user)}>
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Edit</span>
+                        </Button>
+                      )}
+                      {canToggleRow && (
                         <Button
                           type="button"
                           variant="ghost"
@@ -522,6 +552,11 @@ export function UsersPanel({
                           />
                           <span>{user.is_active ? 'Deactivate' : 'Activate'}</span>
                         </Button>
+                      )}
+                      {!canEditRow && !canToggleRow && (
+                        <span className="text-[11px] font-medium text-muted-foreground">
+                          Protected administrator account
+                        </span>
                       )}
                     </div>
                   </div>
@@ -546,6 +581,15 @@ export function UsersPanel({
                   {filtered.map((user) => {
                     const role = user.user_types?.type_name ?? 'customer'
                     const isSelf = user.user_id === currentAdminId
+                    const isTargetSystemAdmin = Boolean(user.is_system_admin)
+                    const isTargetFullAdmin = user.user_type_id === 'UTP-ADMIN' && !user.admin_permissions
+                    const isTargetAnyAdmin = user.user_type_id === 'UTP-ADMIN'
+                    const canEditRow = isActingFullAdmin
+                      ? !(isTargetSystemAdmin && !currentAdminIsSystemAdmin)
+                      : !isTargetSystemAdmin && !isTargetFullAdmin && !isSelf
+                    const canToggleRow =
+                      !isSelf && !isTargetSystemAdmin && (isActingFullAdmin || !isTargetAnyAdmin)
+                    const canDeleteRow = isActingFullAdmin && !isSelf && !isTargetSystemAdmin
                     const displayName = formatFullName(user)
                     return (
                       <TableRow key={user.user_id}>
@@ -592,16 +636,18 @@ export function UsersPanel({
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="inline-flex items-center justify-end gap-1.5">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => openEdit(user)}
-                              aria-label={`Edit ${user.user_id}`}
-                            >
-                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                            </Button>
-                            {!isSelf && (
+                            {canEditRow && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => openEdit(user)}
+                                aria-label={`Edit ${user.user_id}`}
+                              >
+                                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                              </Button>
+                            )}
+                            {canToggleRow && (
                               <Button
                                 type="button"
                                 variant="ghost"
@@ -616,7 +662,7 @@ export function UsersPanel({
                                 />
                               </Button>
                             )}
-                            {!isSelf && (
+                            {canDeleteRow && (
                               <ConfirmationDialog
                                 trigger={
                                   <Button
@@ -634,6 +680,11 @@ export function UsersPanel({
                                 isPending={isPending}
                                 onConfirm={() => handleDeleteUser(user.user_id)}
                               />
+                            )}
+                            {!canEditRow && !canToggleRow && !canDeleteRow && (
+                              <span className="text-[11px] font-medium text-muted-foreground">
+                                Protected
+                              </span>
                             )}
                           </div>
                         </TableCell>
@@ -721,7 +772,9 @@ export function UsersPanel({
                       <SelectContent>
                         <SelectItem value="customer">Customer (UTP-CUST)</SelectItem>
                         <SelectItem value="technician">Technician (UTP-TECH)</SelectItem>
-                        <SelectItem value="admin">Admin (UTP-ADMIN)</SelectItem>
+                        {isActingFullAdmin && (
+                          <SelectItem value="admin">Admin (UTP-ADMIN)</SelectItem>
+                        )}
                       </SelectContent>
                     </Select>
                   )}
@@ -777,32 +830,15 @@ export function UsersPanel({
             {createRole === 'technician' && (
               <div className="space-y-3 rounded-xl border border-border bg-muted/30 p-3.5">
                 <p className="text-xs text-muted-foreground">
-                  New technicians will complete onboarding on first sign-in (Credentials, Nickname, Profile Photo). Assign their capacity &amp; specializations below:
+                  New technicians will complete onboarding on first sign-in (Credentials, Nickname, Profile Photo). Assign their TESDA certification &amp; specializations below:
                 </p>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="adm-c-cert">TESDA Cert No. (optional)</Label>
-                    <Input
-                      id="adm-c-cert"
-                      placeholder="TESDA-RAC-NCII-..."
-                      {...createForm.register('certification_no')}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="adm-c-cap">Max Daily Jobs (1–15)</Label>
-                    <Input
-                      id="adm-c-cap"
-                      type="number"
-                      min={1}
-                      max={15}
-                      {...createForm.register('max_daily_jobs', { valueAsNumber: true })}
-                    />
-                    {createForm.formState.errors.max_daily_jobs && (
-                      <p role="alert" className="text-xs text-destructive">
-                        {createForm.formState.errors.max_daily_jobs.message}
-                      </p>
-                    )}
-                  </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="adm-c-cert">TESDA Cert No. (optional)</Label>
+                  <Input
+                    id="adm-c-cert"
+                    placeholder="TESDA-RAC-NCII-..."
+                    {...createForm.register('certification_no')}
+                  />
                 </div>
 
                 <div className="space-y-1.5">
@@ -936,7 +972,11 @@ export function UsersPanel({
                     <Select
                       value={field.value}
                       onValueChange={field.onChange}
-                      disabled={editingUser?.user_id === currentAdminId}
+                      disabled={
+                        !isActingFullAdmin ||
+                        editingUser?.user_id === currentAdminId ||
+                        Boolean(editingUser?.is_system_admin)
+                      }
                     >
                       <SelectTrigger id="adm-e-role">
                         <SelectValue />
@@ -944,7 +984,7 @@ export function UsersPanel({
                       <SelectContent>
                         <SelectItem value="customer">Customer</SelectItem>
                         <SelectItem value="technician">Technician</SelectItem>
-                        <SelectItem value="admin">Admin</SelectItem>
+                        {isActingFullAdmin && <SelectItem value="admin">Admin</SelectItem>}
                       </SelectContent>
                     </Select>
                   )}
@@ -1014,7 +1054,15 @@ export function UsersPanel({
                   editForm.setValue('admin_permissions', next)
                 },
                 idPrefix: 'adm-e-perm',
-                disabled: editingUser?.user_id === currentAdminId,
+                disabled:
+                  !isActingFullAdmin ||
+                  editingUser?.user_id === currentAdminId ||
+                  Boolean(editingUser?.is_system_admin),
+                disabledNote: !isActingFullAdmin
+                  ? 'Limited administrators cannot modify account roles or admin permissions.'
+                  : editingUser?.is_system_admin
+                    ? 'Primary System Admin privileges cannot be restricted.'
+                    : 'You cannot change your own role or administrator permissions.',
               })}
 
             <DialogFooter>

@@ -214,35 +214,31 @@ export const REGISTRATION_STATUSES = [
 export type RegistrationStatus = (typeof REGISTRATION_STATUSES)[number]
 
 export const PAYMENT_STATUSES = [
+  'awaiting_payment',
   'pending_verification',
   'verified',
   'cancelled',
+  'expired',
+  'refund_requested',
+  'refunded',
 ] as const
 
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number]
 
-export const TECH_AVAILABILITY_STATUSES = [
-  'available',
-  'busy',
-  'lunch',
-  'off_duty',
-] as const
+export const SERVICE_FEE_LABEL = 'Service Fee (Non-Refundable)' as const
 
-export type TechAvailabilityStatus = (typeof TECH_AVAILABILITY_STATUSES)[number]
-
-export const TECH_AVAILABILITY_LABELS: Record<TechAvailabilityStatus, string> = {
-  available: 'Available',
-  busy: 'Busy',
-  lunch: 'Break',
-  off_duty: 'Off Duty',
-}
-
-export function getTechAvailabilityLabel(status: TechAvailabilityStatus | string | null | undefined): string {
-  if (!status) return '—'
-  if (status in TECH_AVAILABILITY_LABELS) {
-    return TECH_AVAILABILITY_LABELS[status as TechAvailabilityStatus]
-  }
-  return status.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+export function getApplianceDisplayName(input: {
+  appliance_name?: string | null
+  brand?: string | null
+  appliance_brand?: string | null
+  category?: string | null
+  appliance_category?: string | null
+}): string {
+  const custom = input.appliance_name?.trim()
+  if (custom) return custom
+  const brand = (input.brand ?? input.appliance_brand ?? '').trim()
+  const category = (input.category ?? input.appliance_category ?? '').trim()
+  return `${brand} ${category}`.trim() || 'Registered Appliance'
 }
 
 export const USER_TYPE_IDS = {
@@ -269,13 +265,19 @@ export const ADMIN_FEATURES = [
   {
     key: 'payments',
     label: 'Payments Ledger',
-    description: 'Verify payments, track revenue periods, and export payment CSVs',
+    description: 'Verify payments, process refunds, and export payment CSVs',
     href: '/admin/payments',
+  },
+  {
+    key: 'revenue',
+    label: 'Revenue Analytics',
+    description: 'View collected & refunded revenue breakdown across custom date ranges',
+    href: '/admin/revenue',
   },
   {
     key: 'technicians',
     label: 'Technicians Roster',
-    description: 'Assign specializations, daily job capacity, and review productivity',
+    description: 'Assign appliance specializations and review job productivity',
     href: '/admin/technicians',
   },
   {

@@ -2,9 +2,20 @@
 
 import * as React from 'react'
 import Link from 'next/link'
-import { useForm, Controller } from 'react-hook-form'
+import { useForm, Controller, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { CalendarPlus, ChevronRight, Laptop, Loader2, Pencil, Plus, Search, Trash2, XCircle } from 'lucide-react'
+import {
+  CalendarPlus,
+  ChevronRight,
+  Laptop,
+  Loader2,
+  Pencil,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  XCircle,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import {
@@ -34,9 +45,12 @@ import { StatusBadge } from '@/components/shared/status-badge'
 import { ApplianceIcon, ApplianceTypePicker } from '@/components/shared/appliance-icons'
 import {
   APPLIANCE_BRAND_SUGGESTIONS,
+  APPLIANCE_CATEGORIES,
+  getApplianceDisplayName,
   getDefaultApplianceIcon,
 } from '@/lib/constants'
 import { formatManilaDate } from '@/lib/formatters'
+import { cn } from '@/lib/utils'
 import type { CustomerApplianceRow } from '@/types/database'
 import {
   createApplianceAction,
@@ -63,6 +77,7 @@ export function AppliancesPanel({
     }
   }, [customerId, appliances])
   const [search, setSearch] = React.useState('')
+  const [categoryFilter, setCategoryFilter] = React.useState<string>('all')
   const [dialogOpen, setDialogOpen] = React.useState(openAddByDefault)
   const [selectedAppliance, setSelectedAppliance] = React.useState<CustomerApplianceRow | null>(null)
   const [editingAppliance, setEditingAppliance] = React.useState<CustomerApplianceRow | null>(null)
@@ -76,28 +91,35 @@ export function AppliancesPanel({
     control,
     handleSubmit,
     reset,
+    setValue,
     formState: { errors },
   } = useForm<ApplianceInput>({
     resolver: zodResolver(applianceSchema),
     mode: 'onBlur',
     defaultValues: {
+      appliance_name: '',
       brand: '',
       category: '' as ApplianceInput['category'],
       model_number: '',
       serial_number: '',
       purchase_date: '',
+      purchase_date_unknown: false,
       notes: '',
     },
   })
 
+  const purchaseDateUnknown = useWatch({ control, name: 'purchase_date_unknown' })
+
   function openCreateDialog() {
     setEditingAppliance(null)
     reset({
+      appliance_name: '',
       brand: '',
       category: '' as ApplianceInput['category'],
       model_number: '',
       serial_number: '',
       purchase_date: '',
+      purchase_date_unknown: false,
       notes: '',
     })
     setFeedback(null)
@@ -108,11 +130,13 @@ export function AppliancesPanel({
     setSelectedAppliance(null)
     setEditingAppliance(item)
     reset({
+      appliance_name: item.appliance_name ?? `${item.brand} ${item.category}`,
       brand: item.brand,
       category: item.category as ApplianceInput['category'],
       model_number: item.model_number,
       serial_number: item.serial_number,
       purchase_date: item.purchase_date ?? '',
+      purchase_date_unknown: Boolean(item.purchase_date_unknown || !item.purchase_date),
       notes: item.notes ?? '',
     })
     setFeedback(null)
@@ -152,10 +176,19 @@ export function AppliancesPanel({
     })
   }
 
+  const availableCategories = React.useMemo(() => {
+    const present = new Set(appliances.map((a) => a.category))
+    return APPLIANCE_CATEGORIES.filter((cat) => present.has(cat))
+  }, [appliances])
+
   const filtered = appliances.filter((a) => {
+    if (categoryFilter !== 'all' && a.category !== categoryFilter) {
+      return false
+    }
     const q = search.trim().toLowerCase()
     if (!q) return true
     return (
+      getApplianceDisplayName(a).toLowerCase().includes(q) ||
       a.brand.toLowerCase().includes(q) ||
       a.category.toLowerCase().includes(q) ||
       a.model_number.toLowerCase().includes(q) ||
@@ -184,19 +217,76 @@ export function AppliancesPanel({
       {feedback && !dialogOpen && <FormBanner type={feedback.type} message={feedback.message} />}
 
       {appliances.length > 0 && (
-        <div className="relative max-w-sm">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <Input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search brand, type, or room..."
-            aria-label="Search saved appliances"
-            className="pl-9"
-          />
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2 flex-1 max-w-md">
+            <div className="relative flex-1">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search appliance name, brand, type..."
+                aria-label="Search saved appliances"
+                className="pl-9"
+              />
+            </div>
+
+            {categoryFilter !== 'all' && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setCategoryFilter('all')}
+                title="Clear appliance type filter"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Clear</span>
+              </Button>
+            )}
+          </div>
+
+          <div
+            className="flex items-center gap-1.5 overflow-x-auto pb-1"
+            role="group"
+            aria-label="Filter by appliance type"
+          >
+            <button
+              type="button"
+              onClick={() => setCategoryFilter('all')}
+              className={cn(
+                'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors',
+                categoryFilter === 'all'
+                  ? 'border-primary bg-primary text-white shadow-xs'
+                  : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
+              )}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>All ({appliances.length})</span>
+            </button>
+            {availableCategories.map((cat) => {
+              const active = categoryFilter === cat
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  title={cat}
+                  onClick={() => setCategoryFilter(active ? 'all' : cat)}
+                  className={cn(
+                    'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors',
+                    active
+                      ? 'border-primary bg-primary-tint text-primary ring-1 ring-primary/30'
+                      : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
+                  )}
+                >
+                  <ApplianceIcon category={cat} className="h-5 w-5" />
+                  <span className="hidden sm:inline">{cat}</span>
+                </button>
+              )
+            })}
+          </div>
         </div>
       )}
 
@@ -237,11 +327,13 @@ export function AppliancesPanel({
                           className="h-9 w-9"
                         />
                       </div>
-                      <div>
-                        <p className="font-heading text-base font-bold text-foreground">
-                          {item.brand}
+                      <div className="min-w-0">
+                        <p className="font-heading text-base font-bold text-foreground truncate">
+                          {getApplianceDisplayName(item)}
                         </p>
-                        <p className="text-sm text-muted-foreground">{item.category}</p>
+                        <p className="text-xs text-muted-foreground truncate">
+                          {item.brand} &middot; {item.category}
+                        </p>
                       </div>
                     </div>
                     <StatusBadge status={item.registration_status} audience="customer" />
@@ -301,15 +393,21 @@ export function AppliancesPanel({
                     />
                   </div>
                   <SheetTitle>
-                    {selectedAppliance.brand} {selectedAppliance.category}
+                    {getApplianceDisplayName(selectedAppliance)}
                   </SheetTitle>
                 </div>
                 <SheetDescription>
-                  Saved appliance details used when a technician visits your home.
+                  {selectedAppliance.brand} &middot; {selectedAppliance.category}
                 </SheetDescription>
               </SheetHeader>
 
               <dl className="divide-y divide-dashed divide-border rounded-xl border border-border bg-background/60 px-4 py-1 text-sm">
+                <div className="flex justify-between gap-3 py-3">
+                  <dt className="text-muted-foreground">Brand &amp; Type</dt>
+                  <dd className="font-semibold text-foreground text-right">
+                    {selectedAppliance.brand} {selectedAppliance.category}
+                  </dd>
+                </div>
                 <div className="flex justify-between gap-3 py-3">
                   <dt className="text-muted-foreground">Model Number</dt>
                   <dd className="font-semibold text-foreground text-right">
@@ -325,9 +423,9 @@ export function AppliancesPanel({
                 <div className="flex justify-between gap-3 py-3">
                   <dt className="text-muted-foreground">Purchase Date</dt>
                   <dd className="font-medium text-foreground text-right">
-                    {selectedAppliance.purchase_date
-                      ? formatManilaDate(selectedAppliance.purchase_date)
-                      : 'Not added'}
+                    {selectedAppliance.purchase_date_unknown || !selectedAppliance.purchase_date
+                      ? 'N/A'
+                      : formatManilaDate(selectedAppliance.purchase_date)}
                   </dd>
                 </div>
                 <div className="py-3 space-y-1">
@@ -409,6 +507,26 @@ export function AppliancesPanel({
           {feedback && dialogOpen && <FormBanner type={feedback.type} message={feedback.message} />}
 
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+            <div className="space-y-1.5">
+              <Label htmlFor="app-name">
+                Appliance Name <span className="text-destructive">*</span>
+              </Label>
+              <Input
+                id="app-name"
+                placeholder="e.g. Daikin Bedroom Aircon, Kitchen Fridge"
+                aria-invalid={Boolean(errors.appliance_name)}
+                {...register('appliance_name')}
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Shown across your Appliances, Bookings, and Payments pages for easy identification.
+              </p>
+              {errors.appliance_name && (
+                <p role="alert" className="text-xs font-medium text-destructive">
+                  {errors.appliance_name.message}
+                </p>
+              )}
+            </div>
+
             <div className="space-y-1.5">
               <Label htmlFor="app-brand">
                 Brand <span className="text-destructive">*</span>
@@ -492,9 +610,31 @@ export function AppliancesPanel({
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="app-purchase-date">When did you buy it? (optional)</Label>
-              <Input id="app-purchase-date" type="date" {...register('purchase_date')} />
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="app-purchase-date">When did you buy it? (optional)</Label>
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 rounded border-border accent-primary"
+                    checked={Boolean(purchaseDateUnknown)}
+                    onChange={(e) => {
+                      const checked = e.target.checked
+                      setValue('purchase_date_unknown', checked, { shouldDirty: true })
+                      if (checked) {
+                        setValue('purchase_date', '', { shouldDirty: true })
+                      }
+                    }}
+                  />
+                  <span>Cannot recall (N/A)</span>
+                </label>
+              </div>
+              <Input
+                id="app-purchase-date"
+                type="date"
+                disabled={Boolean(purchaseDateUnknown)}
+                {...register('purchase_date')}
+              />
             </div>
 
             <div className="space-y-1.5">

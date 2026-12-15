@@ -19,6 +19,7 @@ async function TechnicianLayoutGuard({ children }: { children: React.ReactNode }
       role="technician"
       userId={profile.user_id}
       initialNotifications={notifications}
+      notificationsHref="/technician/notifications"
       userName={formatFullName(profile)}
       mobileProfileName={formatTechnicianGreetingName(profile)}
       userEmail={profile.email}

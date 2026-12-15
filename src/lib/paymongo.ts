@@ -276,3 +276,60 @@ export function verifyPayMongoWebhookSignature(
   if (a.length !== b.length) return false
   return crypto.timingSafeEqual(a, b)
 }
+
+export async function createPayMongoRefund(input: {
+  paymongoPaymentId: string
+  amountPhp: number
+  reason?: 'requested_by_customer' | 'duplicate' | 'fraudulent' | 'others'
+  notes?: string
+}): Promise<{ refundId: string; status: string }> {
+  const amountCentavos = Math.round(input.amountPhp * 100)
+  if (!Number.isFinite(amountCentavos) || amountCentavos <= 0) {
+    throw new Error('Refund amount must be greater than zero.')
+  }
+
+  const response = await fetch(`${PAYMONGO_API_BASE}/refunds`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      Authorization: getAuthHeader(),
+    },
+    body: JSON.stringify({
+      data: {
+        attributes: {
+          amount: amountCentavos,
+          payment_id: input.paymongoPaymentId,
+          reason: input.reason ?? 'requested_by_customer',
+          ...(input.notes ? { notes: input.notes.slice(0, 250) } : {}),
+        },
+      },
+    }),
+    cache: 'no-store',
+  })
+
+  if (!response.ok) {
+    const errPayload = (await response.json().catch(() => null)) as PayMongoErrorPayload | null
+    const detail =
+      errPayload?.errors?.[0]?.detail ??
+      `PayMongo refund failed (${response.status}).`
+    throw new Error(detail)
+  }
+
+  const json = (await response.json()) as {
+    data?: {
+      id?: string
+      attributes?: { status?: string }
+    }
+  }
+
+  const refundId = json?.data?.id
+  if (!refundId) {
+    throw new Error('PayMongo returned an unexpected refund response.')
+  }
+
+  return {
+    refundId,
+    status: json?.data?.attributes?.status ?? 'succeeded',
+  }
+}

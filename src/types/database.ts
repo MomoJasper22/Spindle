@@ -10,7 +10,6 @@ import type {
   RepairPriority,
   RepairStatus,
   ServiceType,
-  TechAvailabilityStatus,
   TicketSource,
   TimeSlot,
   UserRole,
@@ -30,6 +29,10 @@ export interface UserRow {
   avatar_url?: string | null
   avatar_position?: AvatarPosition | null
   admin_permissions?: AdminFeatureKey[] | null
+  specializations?: string[]
+  proposed_specializations?: string[]
+  certification_no?: string | null
+  is_system_admin?: boolean
   address_street: string | null
   address_barangay: string | null
   address_city: string | null
@@ -48,36 +51,17 @@ export interface UserWithRole extends UserRow {
   } | null
 }
 
-export interface TechnicianProfileRow {
-  tech_profile_id: string
-  technician_id: string
-  specializations: string[]
-  proposed_specializations?: string[]
-  certification_no: string | null
-  availability_status: TechAvailabilityStatus
-  max_daily_jobs: number
-  created_at: string
-  updated_at: string
-}
-
-export interface TechnicianStatusLogRow {
-  log_id: string
-  technician_id: string
-  previous_status: TechAvailabilityStatus | null
-  new_status: TechAvailabilityStatus
-  changed_by: string | null
-  changed_at: string
-}
-
 export interface CustomerApplianceRow {
   appliance_id: string
   customer_id: string
+  appliance_name?: string | null
   brand: string
   category: string
   icon?: ApplianceIconKey | null
   model_number: string
   serial_number: string
   purchase_date: string | null
+  purchase_date_unknown?: boolean
   registration_status: RegistrationStatus
   notes: string | null
   created_at: string
@@ -97,18 +81,11 @@ export interface NotificationRow {
   action_url: string | null
   is_read: boolean
   read_at: string | null
-  created_at: string
-}
-
-export interface ErrorLogRow {
-  error_id: string
-  source: string
-  severity: 'warning' | 'error' | 'critical'
-  error_code: string | null
-  message: string
-  context: Record<string, unknown>
-  user_id: string | null
-  resolved: boolean
+  error_source?: string | null
+  error_code?: string | null
+  error_context?: Record<string, unknown> | null
+  resolved?: boolean
+  resolved_at?: string | null
   created_at: string
 }
 
@@ -124,6 +101,7 @@ export interface RepairDetailView {
   priority: RepairPriority
   estimated_cost_php: number
   final_cost_php: number | null
+  service_fee_php?: number
   scheduled_date: string
   completed_at: string | null
   created_at: string
@@ -142,13 +120,17 @@ export interface RepairDetailView {
   technician_last_name: string | null
   technician_phone: string | null
   technician_branch: string | null
+  appliance_name?: string | null
   appliance_brand: string
   appliance_category: string
   appliance_model_number: string
   appliance_serial_number: string
   appliance_registration_status: RegistrationStatus
+  purchase_date_unknown?: boolean
   verified_paid_php: number
   pending_paid_php: number
+  refund_requested_php?: number
+  refunded_php?: number
   payment_count: number
   appliance_icon?: ApplianceIconKey | null
   ticket_source: TicketSource
@@ -182,21 +164,24 @@ export interface AppointmentDetailView {
   customer_branch: string | null
   technician_first_name: string | null
   technician_last_name: string | null
+  appliance_name?: string | null
   appliance_brand: string
   appliance_category: string
   appliance_model_number: string
   appliance_serial_number: string
+  purchase_date_unknown?: boolean
   ticket_source?: TicketSource
   is_urgent_safety?: boolean
   estimated_cost_php?: number
   final_cost_php?: number | null
+  service_fee_php?: number
 }
 
 export interface PaymentDetailView {
   payment_id: string
   ticket_id: string
   received_by: string | null
-  payment_method: PaymentMethod
+  payment_method: PaymentMethod | null
   amount_php: number
   installment_no: number | null
   payment_date: string
@@ -213,6 +198,7 @@ export interface PaymentDetailView {
   customer_branch: string | null
   received_by_first_name: string | null
   received_by_last_name: string | null
+  appliance_name?: string | null
   appliance_brand: string
   appliance_category: string
   appliance_model_number: string
@@ -221,4 +207,12 @@ export interface PaymentDetailView {
   ticket_source?: TicketSource
   repair_priority?: RepairPriority
   service_type?: ServiceType
+  session_kind?: string
+  payment_mode?: string
+  service_fee_php?: number
+  refund_amount_php?: number
+  refund_reason?: string | null
+  refund_reference_no?: string | null
+  refunded_at?: string | null
+  refunded_by?: string | null
 }

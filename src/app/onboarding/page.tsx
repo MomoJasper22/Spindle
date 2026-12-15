@@ -44,7 +44,7 @@ async function OnboardingContent() {
           role={profile.role}
           avatarUrl={profile.avatar_url}
           avatarPosition={profile.avatar_position}
-          assignedSpecializations={profile.technician_profile?.specializations ?? []}
+          assignedSpecializations={profile.specializations ?? []}
           initialValues={{
             phone: profile.phone ?? '',
             branch_location:
@@ -59,8 +59,8 @@ async function OnboardingContent() {
             address_province: profile.address_province ?? 'Metro Manila',
             address_zip_code: profile.address_zip_code ?? '',
             nickname: profile.nickname ?? '',
-            proposed_specializations: profile.technician_profile?.proposed_specializations ?? [],
-            certification_no: profile.technician_profile?.certification_no ?? '',
+            proposed_specializations: profile.proposed_specializations ?? [],
+            certification_no: profile.certification_no ?? '',
           }}
         />
       </main>

@@ -12,13 +12,12 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { ApplianceIcon } from '@/components/shared/appliance-icons'
 import { StatusBadge } from '@/components/shared/status-badge'
-import { NotificationsFeed } from '@/features/notifications/components/notifications-feed'
+import { getApplianceDisplayName } from '@/lib/constants'
 import { formatManilaDate, formatPHP } from '@/lib/formatters'
 import { getTicketPaymentSummary } from '@/lib/payments'
 import type {
   AppointmentDetailView,
   CustomerApplianceRow,
-  NotificationRow,
   PaymentDetailView,
   RepairDetailView,
 } from '@/types/database'
@@ -29,7 +28,6 @@ interface CustomerHomeViewProps {
   repairs: RepairDetailView[]
   appointments: AppointmentDetailView[]
   payments: PaymentDetailView[]
-  notifications: NotificationRow[]
 }
 
 export function CustomerHomeView({
@@ -38,7 +36,6 @@ export function CustomerHomeView({
   repairs,
   appointments,
   payments,
-  notifications,
 }: CustomerHomeViewProps) {
   const activeAppliances = appliances.filter((a) => a.registration_status !== 'cancelled')
   const activeBookings = repairs
@@ -49,14 +46,20 @@ export function CustomerHomeView({
     ? appointments.find((a) => a.ticket_id === nextBooking.ticket_id) ?? null
     : null
 
-  const openBalancePhp = activeBookings.reduce((sum, r) => {
-    const summary = getTicketPaymentSummary(r)
-    return sum + (summary.canAcceptOnlinePayment ? summary.payableRemaining : 0)
+  const payableBookings = activeBookings.filter((r) => getTicketPaymentSummary(r).canAcceptOnlinePayment)
+  const openBalancePhp = payableBookings.reduce((sum, r) => {
+    return sum + getTicketPaymentSummary(r).payableRemaining
   }, 0)
 
   const totalPaidPhp = payments
-    .filter((p) => p.payment_status === 'verified')
-    .reduce((sum, p) => sum + Number(p.amount_php), 0)
+    .filter((p) => ['verified', 'refund_requested', 'refunded'].includes(p.payment_status))
+    .reduce(
+      (sum, p) =>
+        sum +
+        Number(p.amount_php) -
+        (p.payment_status === 'refunded' ? Number(p.refund_amount_php ?? 0) : 0),
+      0
+    )
 
   return (
     <div className="space-y-6">
@@ -70,7 +73,7 @@ export function CustomerHomeView({
         </p>
       </div>
 
-      {/* Next Upcoming Visit Highlight (Passbook Card) */}
+      {/* Next Upcoming Visit Highlight */}
       {nextBooking ? (
         <div className="overflow-hidden rounded-2xl border-2 border-[#141B29] bg-card shadow-[0_14px_30px_-12px_rgba(20,27,41,0.16),0_4px_10px_rgba(20,27,41,0.05)]">
           <div className="flex flex-wrap items-center justify-between gap-2 bg-[#141B29] px-5 py-3.5 text-[#F8F7F4]">
@@ -94,7 +97,10 @@ export function CustomerHomeView({
               </div>
               <div className="min-w-0 space-y-1">
                 <p className="font-heading text-lg font-bold text-foreground">
-                  {nextBooking.appliance_brand} {nextBooking.appliance_category}
+                  {getApplianceDisplayName(nextBooking)}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {nextBooking.appliance_brand} {nextBooking.appliance_category} · {nextBooking.appliance_model_number}
                 </p>
                 <p className="text-sm text-muted-foreground line-clamp-2">
                   {nextBooking.issue_description}
@@ -115,19 +121,19 @@ export function CustomerHomeView({
                 <span>
                   {nextBooking.technician_first_name
                     ? `Technician: ${nextBooking.technician_first_name} ${nextBooking.technician_last_name}`
-                    : 'Matching you with a technician'}
+                    : 'Assigning a technician soon'}
                 </span>
               </p>
               {nextAppointment?.service_address && (
                 <p className="flex items-start gap-2 text-xs text-muted-foreground">
-                  <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
                   <span className="line-clamp-1">{nextAppointment.service_address}</span>
                 </p>
               )}
             </div>
 
             <div className="flex sm:justify-end">
-              <Button asChild variant="outline" className="w-full sm:w-auto">
+              <Button asChild className="w-full sm:w-auto">
                 <Link href={`/customer/bookings/${nextBooking.ticket_id}`} prefetch={true}>
                   <span>View Details</span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -162,6 +168,35 @@ export function CustomerHomeView({
           </CardContent>
         </Card>
       )}
+
+      {/* Balance Due Card (Transferred above Summary Cards) */}
+      <Card className={openBalancePhp > 0 ? 'border-amber-200 bg-amber-50/40' : undefined}>
+        <CardContent
+          standalone
+          className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="space-y-1">
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Balance Due
+            </p>
+            <p className="font-heading text-3xl font-bold tabular-nums text-foreground">
+              {formatPHP(openBalancePhp)}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {openBalancePhp > 0
+                ? `${payableBookings.length} booking${payableBookings.length === 1 ? '' : 's'} with remaining balance ready to settle.`
+                : 'No unpaid balances across your active bookings.'}
+            </p>
+          </div>
+          <Button asChild variant={openBalancePhp > 0 ? 'default' : 'outline'} className="w-full sm:w-auto shrink-0">
+            <Link href="/customer/payments" prefetch={true}>
+              <CreditCard className="h-4 w-4" aria-hidden="true" />
+              <span>{openBalancePhp > 0 ? 'Pay Remaining Balance' : 'View Billing & Receipts'}</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          </Button>
+        </CardContent>
+      </Card>
 
       {/* 3 Simple Navigation Summary Cards */}
       <div className="grid gap-3.5 sm:grid-cols-3">
@@ -207,28 +242,18 @@ export function CustomerHomeView({
           className="group rounded-2xl border border-border bg-card p-5 shadow-2xs transition-colors hover:border-primary/50"
         >
           <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold text-muted-foreground">
-              {openBalancePhp > 0 ? 'Balance Due' : 'Total Paid'}
-            </span>
+            <span className="text-sm font-semibold text-muted-foreground">Total Paid</span>
             <CreditCard className="h-5 w-5 text-primary" aria-hidden="true" />
           </div>
           <p className="mt-2 font-heading text-2xl font-bold text-foreground tabular-nums">
-            {formatPHP(openBalancePhp > 0 ? openBalancePhp : totalPaidPhp)}
+            {formatPHP(totalPaidPhp)}
           </p>
           <p className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-primary group-hover:underline">
-            <span>{openBalancePhp > 0 ? 'Pay balance' : 'View payments'}</span>
+            <span>View payments</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </p>
         </Link>
       </div>
-
-      {/* Concise Recent Notifications */}
-      <NotificationsFeed
-        notifications={notifications.slice(0, 5)}
-        title="Recent Updates"
-        description="Your latest appliance, booking, and payment updates."
-        audience="customer"
-      />
     </div>
   )
 }

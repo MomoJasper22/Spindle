@@ -56,24 +56,9 @@ export function CustomerShell({
 }: CustomerShellProps) {
   const mobileFirstName = firstName?.trim() || userName.split(' ')[0] || userName
   const pathname = usePathname()
-  const [pendingNav, setPendingNav] = React.useState<{
-    href: string
-    fromPathname: string
-  } | null>(null)
-
-  const activePendingHref = pendingNav?.fromPathname === pathname ? pendingNav.href : null
 
   function isActive(href: string) {
-    if (activePendingHref) {
-      return activePendingHref === href
-    }
     return pathname === href || pathname.startsWith(`${href}/`)
-  }
-
-  function handleNavClick(href: string) {
-    if (pathname !== href) {
-      setPendingNav({ href, fromPathname: pathname })
-    }
   }
 
   const profileActive = isActive('/customer/profile')
@@ -87,7 +72,6 @@ export function CustomerShell({
           <Link
             href="/customer/home"
             prefetch={true}
-            onClick={() => handleNavClick('/customer/home')}
             aria-label="Spindle Home"
             className="shrink-0"
           >
@@ -103,7 +87,6 @@ export function CustomerShell({
                   key={item.href}
                   href={item.href}
                   prefetch={true}
-                  onClick={() => handleNavClick(item.href)}
                   aria-current={active ? 'page' : undefined}
                   className={cn(
                     'inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors',
@@ -124,13 +107,12 @@ export function CustomerShell({
             <NotificationBell
               userId={userId}
               initialNotifications={initialNotifications}
+              href="/customer/notifications"
               variant="light"
-              align="right"
             />
             <Link
               href="/customer/profile"
               prefetch={true}
-              onClick={() => handleNavClick('/customer/profile')}
               aria-current={profileActive ? 'page' : undefined}
               aria-label="Open your profile and settings"
               className={cn(
@@ -175,7 +157,6 @@ export function CustomerShell({
                 key={item.href}
                 href={item.href}
                 prefetch={true}
-                onClick={() => handleNavClick(item.href)}
                 aria-current={active ? 'page' : undefined}
                 className={cn(
                   'relative flex min-h-[54px] flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px] font-semibold transition-colors',

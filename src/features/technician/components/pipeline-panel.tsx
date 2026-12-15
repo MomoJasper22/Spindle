@@ -3,16 +3,20 @@
 import * as React from 'react'
 import {
   ArrowRight,
+  ArrowUpDown,
   CalendarClock,
   CreditCard,
+  Filter,
   MapPin,
   Phone,
   Search,
   Wrench,
+  X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import {
   Table,
   TableBody,
@@ -24,6 +28,7 @@ import {
 import { EmptyState } from '@/components/shared/empty-state'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge, TicketSourceBadge } from '@/components/shared/status-badge'
+import { TIME_SLOTS, getApplianceDisplayName } from '@/lib/constants'
 import { formatManilaDate, formatPHPhone, formatPHP, getManilaTodayISO, humanizeLabel } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import type { PaymentDetailView } from '@/types/database'
@@ -40,8 +45,24 @@ interface PipelinePanelProps {
   onSelectTicketId: (ticketId: string) => void
 }
 
+const PROCESS_SEQUENCE_RANK: Record<string, number> = {
+  pending: 1,
+  confirmed: 2,
+  assigned: 3,
+  in_progress: 4,
+  awaiting_payment: 5,
+  completed: 6,
+  cancelled: 7,
+}
+
 function getBillingBadge(job: TechnicianJobItem): { label: string; tone: string } {
   const { paymentSummary, ticket } = job
+  if (paymentSummary.refundedPhp > 0) {
+    return { label: `Refunded ${formatPHP(paymentSummary.refundedPhp)}`, tone: 'text-sky-700' }
+  }
+  if (paymentSummary.hasRefundPending) {
+    return { label: `Refund Req ${formatPHP(paymentSummary.refundRequestedPhp)}`, tone: 'text-amber-700' }
+  }
   if (ticket.status === 'cancelled') {
     return { label: 'Cancelled', tone: 'text-muted-foreground' }
   }
@@ -69,6 +90,9 @@ export function PipelinePanel({
   onSelectTicketId,
 }: PipelinePanelProps) {
   const [search, setSearch] = React.useState('')
+  const [dateFilterOpen, setDateFilterOpen] = React.useState(false)
+  const [selectedDate, setSelectedDate] = React.useState('')
+  const [sortOrder, setSortOrder] = React.useState<'asc' | 'desc'>('asc')
   const todayISO = getManilaTodayISO()
   const q = search.trim().toLowerCase()
 
@@ -94,28 +118,49 @@ export function PipelinePanel({
           ? completedJobs
           : activeJobs
 
-  const filteredJobs = jobTabPool.filter((job) => {
-    if (!q) return true
-    const { ticket, appointment } = job
-    return (
-      ticket.ticket_id.toLowerCase().includes(q) ||
-      `${ticket.customer_first_name} ${ticket.customer_last_name}`.toLowerCase().includes(q) ||
-      ticket.appliance_brand.toLowerCase().includes(q) ||
-      ticket.appliance_category.toLowerCase().includes(q) ||
-      ticket.appliance_model_number.toLowerCase().includes(q) ||
-      (ticket.customer_address_city ?? '').toLowerCase().includes(q) ||
-      (ticket.customer_address_barangay ?? '').toLowerCase().includes(q) ||
-      (appointment?.service_address ?? '').toLowerCase().includes(q)
-    )
-  })
+  const filteredJobs = React.useMemo(() => {
+    const matching = jobTabPool.filter((job) => {
+      if (selectedDate && job.visitDate !== selectedDate) return false
+      if (!q) return true
+      const { ticket, appointment } = job
+      return (
+        ticket.ticket_id.toLowerCase().includes(q) ||
+        `${ticket.customer_first_name} ${ticket.customer_last_name}`.toLowerCase().includes(q) ||
+        getApplianceDisplayName(ticket).toLowerCase().includes(q) ||
+        ticket.appliance_brand.toLowerCase().includes(q) ||
+        ticket.appliance_category.toLowerCase().includes(q) ||
+        ticket.appliance_model_number.toLowerCase().includes(q) ||
+        (ticket.customer_address_city ?? '').toLowerCase().includes(q) ||
+        (ticket.customer_address_barangay ?? '').toLowerCase().includes(q) ||
+        (appointment?.service_address ?? '').toLowerCase().includes(q)
+      )
+    })
+
+    const dir = sortOrder === 'asc' ? 1 : -1
+    return [...matching].sort((a, b) => {
+      const dateDiff = a.visitDate.localeCompare(b.visitDate)
+      if (dateDiff !== 0) return dateDiff * dir
+
+      const seqA = PROCESS_SEQUENCE_RANK[a.ticket.status] ?? 99
+      const seqB = PROCESS_SEQUENCE_RANK[b.ticket.status] ?? 99
+      if (seqA !== seqB) return (seqA - seqB) * dir
+
+      const slotA = a.appointment?.time_slot ? TIME_SLOTS.indexOf(a.appointment.time_slot) : 99
+      const slotB = b.appointment?.time_slot ? TIME_SLOTS.indexOf(b.appointment.time_slot) : 99
+      if (slotA !== slotB) return (slotA - slotB) * dir
+
+      return a.ticket.ticket_id.localeCompare(b.ticket.ticket_id) * dir
+    })
+  }, [jobTabPool, selectedDate, q, sortOrder])
 
   const filteredPayments = payments.filter((p) => {
+    if (selectedDate && p.payment_date !== selectedDate) return false
     if (!q) return true
     return (
       p.payment_id.toLowerCase().includes(q) ||
       p.ticket_id.toLowerCase().includes(q) ||
       `${p.customer_first_name} ${p.customer_last_name}`.toLowerCase().includes(q) ||
-      p.payment_method.toLowerCase().includes(q) ||
+      (p.payment_method ?? '').toLowerCase().includes(q) ||
       (p.reference_no ?? '').toLowerCase().includes(q)
     )
   })
@@ -163,25 +208,92 @@ export function PipelinePanel({
             })}
           </div>
 
-          <div className="relative w-full lg:max-w-xs">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={
-                activeTab === 'collections'
-                  ? 'Search payment ID, ticket, customer...'
-                  : 'Search ticket, customer, barangay...'
-              }
-              aria-label="Search jobs or collections"
-              className="pl-9"
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[200px] lg:w-64">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={
+                  activeTab === 'collections'
+                    ? 'Search payment ID, ticket, customer...'
+                    : 'Search ticket, customer, barangay...'
+                }
+                aria-label="Search jobs or collections"
+                className="pl-9"
+              />
+            </div>
+
+            <Button
+              type="button"
+              variant={dateFilterOpen || selectedDate ? 'secondary' : 'outline'}
+              size="sm"
+              onClick={() => setDateFilterOpen((prev) => !prev)}
+              aria-expanded={dateFilterOpen}
+              className="shrink-0"
+            >
+              <Filter className="h-4 w-4" aria-hidden="true" />
+              <span>{selectedDate ? formatManilaDate(selectedDate) : 'Date'}</span>
+            </Button>
+
+            {activeTab !== 'collections' && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+                title="Sort tasks by process sequence and schedule"
+                className="shrink-0"
+              >
+                <ArrowUpDown className="h-4 w-4" aria-hidden="true" />
+                <span>{sortOrder === 'asc' ? 'Sequence Asc' : 'Sequence Desc'}</span>
+              </Button>
+            )}
           </div>
         </div>
+
+        {dateFilterOpen && (
+          <div className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-muted/30 p-3">
+            <div className="space-y-1">
+              <Label htmlFor="tech-date-filter" className="text-xs">
+                Filter tasks by visit date
+              </Label>
+              <Input
+                id="tech-date-filter"
+                type="date"
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                className="w-44"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setSelectedDate(todayISO)}
+              >
+                Today
+              </Button>
+              {selectedDate && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSelectedDate('')}
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Clear Date</span>
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
 
         {activeTab === 'collections' ? (
           payments.length === 0 ? (
@@ -221,7 +333,7 @@ export function PipelinePanel({
                         </p>
                         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-xs text-muted-foreground">
                           <span>
-                            {pay.payment_method} &middot; {pay.reference_no || 'Cash'} &middot;{' '}
+                            {pay.payment_method || 'Online'} &middot; {pay.reference_no || 'Cash'} &middot;{' '}
                             {formatManilaDate(pay.payment_date)}
                           </span>
                           {hasJob && (
@@ -270,7 +382,7 @@ export function PipelinePanel({
                             {pay.customer_first_name} {pay.customer_last_name}
                           </TableCell>
                           <TableCell>
-                            <p className="text-sm font-medium">{pay.payment_method}</p>
+                            <p className="text-sm font-medium">{pay.payment_method || 'Online'}</p>
                             <p className="font-mono text-xs text-muted-foreground">
                               {pay.reference_no || 'Cash'}
                             </p>
@@ -359,7 +471,7 @@ export function PipelinePanel({
                             {ticket.customer_first_name} {ticket.customer_last_name}
                           </p>
                           <p className="text-xs font-medium text-foreground/85 truncate">
-                            {ticket.appliance_brand} {ticket.appliance_category} &middot;{' '}
+                            {getApplianceDisplayName(ticket)} &middot;{' '}
                             {humanizeLabel(ticket.service_type)}
                           </p>
                           <p className="font-mono text-[11px] text-muted-foreground">
@@ -463,9 +575,10 @@ export function PipelinePanel({
                         </TableCell>
                         <TableCell>
                           <p className="font-medium text-foreground">
-                            {ticket.appliance_brand} {ticket.appliance_category}
+                            {getApplianceDisplayName(ticket)}
                           </p>
                           <p className="text-xs text-muted-foreground">
+                            {ticket.appliance_brand} {ticket.appliance_category} &middot;{' '}
                             {humanizeLabel(ticket.service_type)} &middot;{' '}
                             <span className="font-mono">{ticket.ticket_id}</span>
                           </p>

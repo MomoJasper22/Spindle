@@ -11,6 +11,7 @@ import {
 } from '@/lib/auth/session'
 import {
   USER_TYPE_IDS,
+  getApplianceDisplayName,
   getDefaultApplianceIcon,
   type AdminFeatureKey,
   type RegistrationStatus,
@@ -18,11 +19,13 @@ import {
 import { normalizePHPhone } from '@/lib/formatters'
 import { formatAppError, logServerError } from '@/lib/errors'
 import { dispatchNotifications, revalidateNotificationTags } from '@/lib/notifications'
+import { createPayMongoRefund } from '@/lib/paymongo'
 import {
   adminApplianceSchema,
   adminAssignTechSchema,
   adminCreateRepairSchema,
   adminCreateUserSchema,
+  adminProcessRefundSchema,
   adminProfileSchema,
   adminRecordPaymentSchema,
   adminTechProfileSchema,
@@ -33,6 +36,7 @@ import {
   type AdminAssignTechInput,
   type AdminCreateRepairInput,
   type AdminCreateUserInput,
+  type AdminProcessRefundInput,
   type AdminProfileInput,
   type AdminRecordPaymentInput,
   type AdminTechProfileInput,
@@ -83,6 +87,7 @@ function revalidateTicketCrossPortalTags(options: {
 
   if (options.includePayments) {
     tags.add('admin-payments')
+    tags.add('admin-revenue')
     tags.add(options.customerId ? `customer-payments:${options.customerId}` : 'customer-payments')
     for (const techId of techIds) {
       tags.add(`technician-payments:${techId}`)
@@ -140,6 +145,13 @@ export async function adminCreateUserAction(
   const parsed = adminCreateUserSchema.safeParse(input)
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? 'Invalid user details.' }
+  }
+
+  if (!isFullAdmin(adminProfile) && parsed.data.role === 'admin') {
+    return {
+      success: false,
+      error: 'Limited administrators cannot create administrator accounts.',
+    }
   }
 
   const permCheck = validateAdminPermissionsInput(
@@ -203,6 +215,10 @@ export async function adminCreateUserAction(
       user_type_id: USER_TYPE_IDS[parsed.data.role],
       branch_location: parsed.data.branch_location,
       admin_permissions: permCheck.value,
+      specializations: parsed.data.role === 'technician' ? (parsed.data.specializations ?? []) : [],
+      proposed_specializations: [],
+      certification_no:
+        parsed.data.role === 'technician' ? parsed.data.certification_no || null : null,
       address_street: parsed.data.address_street,
       address_barangay: parsed.data.address_barangay,
       address_city: parsed.data.address_city,
@@ -225,16 +241,6 @@ export async function adminCreateUserAction(
       success: false,
       error: formatAppError(insertErr, 'Failed to save user record.'),
     }
-  }
-
-  if (parsed.data.role === 'technician') {
-    await admin.from('technician_profiles').insert({
-      technician_id: insertedUser.user_id,
-      specializations: parsed.data.specializations ?? [],
-      certification_no: parsed.data.certification_no || null,
-      max_daily_jobs: parsed.data.max_daily_jobs ?? 4,
-      availability_status: 'available',
-    })
   }
 
   revalidateTags([
@@ -264,6 +270,59 @@ export async function adminUpdateUserAction(
 
   if (isSelf && parsed.data.role !== 'admin') {
     return { success: false, error: 'You cannot change your own administrator role.' }
+  }
+
+  const admin = createAdminClient()
+  const { data: targetUser } = await admin
+    .from('users')
+    .select('user_id, user_type_id, admin_permissions, is_system_admin, is_active')
+    .eq('user_id', parsed.data.user_id)
+    .maybeSingle()
+
+  if (!targetUser) {
+    return { success: false, error: 'User not found.' }
+  }
+
+  const targetIsFullAdmin =
+    targetUser.user_type_id === USER_TYPE_IDS.admin && targetUser.admin_permissions === null
+
+  if (targetUser.is_system_admin && !isSelf) {
+    if (
+      parsed.data.role !== 'admin' ||
+      !parsed.data.is_active ||
+      (parsed.data.admin_permissions !== null && parsed.data.admin_permissions !== undefined)
+    ) {
+      return {
+        success: false,
+        error: 'The primary System Admin cannot be deactivated or have privileges restricted.',
+      }
+    }
+  }
+
+  if (!isFullAdmin(adminProfile)) {
+    if (isSelf) {
+      return {
+        success: false,
+        error: 'Limited administrators may only update their profile photo and password.',
+      }
+    }
+    if (targetUser.is_system_admin || targetIsFullAdmin) {
+      return {
+        success: false,
+        error: 'Limited administrators cannot modify the System Admin or full-access administrators.',
+      }
+    }
+    if (
+      USER_TYPE_IDS[parsed.data.role] !== targetUser.user_type_id ||
+      parsed.data.is_active !== targetUser.is_active ||
+      JSON.stringify(parsed.data.admin_permissions ?? null) !==
+        JSON.stringify(targetUser.admin_permissions ?? null)
+    ) {
+      return {
+        success: false,
+        error: 'Limited administrators cannot modify account role, activation status, or admin permissions.',
+      }
+    }
   }
 
   const permCheck = isSelf
@@ -310,15 +369,6 @@ export async function adminUpdateUserAction(
     return { success: false, error: formatAppError(error) }
   }
 
-  if (parsed.data.role === 'technician') {
-    await supabase.from('technician_profiles').upsert(
-      {
-        technician_id: parsed.data.user_id,
-      },
-      { onConflict: 'technician_id', ignoreDuplicates: true }
-    )
-  }
-
   revalidateTags(
     [
       updatedUser?.auth_user_id ? `user-profile:${updatedUser.auth_user_id}` : 'user-profile',
@@ -344,6 +394,35 @@ export async function adminToggleUserActiveAction(
 
   if (userId === adminProfile.user_id && !nextActive) {
     return { success: false, error: 'Cannot deactivate your own administrator account.' }
+  }
+
+  const admin = createAdminClient()
+  const { data: targetUser } = await admin
+    .from('users')
+    .select('user_id, user_type_id, admin_permissions, is_system_admin')
+    .eq('user_id', userId)
+    .maybeSingle()
+
+  if (!targetUser) {
+    return { success: false, error: 'User not found.' }
+  }
+
+  if (targetUser.is_system_admin && !nextActive) {
+    return { success: false, error: 'The primary System Admin account cannot be deactivated.' }
+  }
+
+  if (!isFullAdmin(adminProfile)) {
+    if (
+      targetUser.is_system_admin ||
+      targetUser.user_type_id === USER_TYPE_IDS.admin ||
+      !hasAdminPermission(adminProfile, 'technicians') ||
+      targetUser.user_type_id !== USER_TYPE_IDS.technician
+    ) {
+      return {
+        success: false,
+        error: 'Limited administrators cannot deactivate System Admin, admin, or directory user accounts.',
+      }
+    }
   }
 
   const supabase = await createClient()
@@ -372,6 +451,13 @@ export async function adminToggleUserActiveAction(
 
 export async function adminDeleteUserAction(userId: string): Promise<AdminActionResult> {
   const adminProfile = await requireAdminFeature('users')
+  if (!isFullAdmin(adminProfile)) {
+    return {
+      success: false,
+      error: 'Limited administrators cannot delete user accounts.',
+    }
+  }
+
   if (userId === adminProfile.user_id) {
     return { success: false, error: 'You cannot delete your own active account.' }
   }
@@ -379,11 +465,14 @@ export async function adminDeleteUserAction(userId: string): Promise<AdminAction
   const admin = createAdminClient()
   const { data: target } = await admin
     .from('users')
-    .select('auth_user_id, first_name, last_name')
+    .select('auth_user_id, first_name, last_name, is_system_admin')
     .eq('user_id', userId)
     .single()
 
   if (!target) return { success: false, error: 'User not found.' }
+  if (target.is_system_admin) {
+    return { success: false, error: 'The primary System Admin account cannot be deleted.' }
+  }
 
   const { error: deleteErr } = await admin.from('users').delete().eq('user_id', userId)
   if (deleteErr) {
@@ -417,43 +506,19 @@ export async function adminUpdateTechProfileAction(
 
   const supabase = await createClient()
 
-  const { data: existingTp } = await supabase
-    .from('technician_profiles')
-    .select('availability_status')
-    .eq('technician_id', parsed.data.technician_id)
-    .maybeSingle()
-
   const { data: updatedUser, error: userErr } = await supabase
     .from('users')
-    .update({ branch_location: parsed.data.branch_location })
+    .update({
+      branch_location: parsed.data.branch_location,
+      specializations: parsed.data.specializations,
+      proposed_specializations: [],
+      certification_no: parsed.data.certification_no,
+    })
     .eq('user_id', parsed.data.technician_id)
     .select('auth_user_id')
     .maybeSingle()
 
-  if (userErr) return { success: false, error: userErr.message }
-
-  const { error: tpErr } = await supabase.from('technician_profiles').upsert(
-    {
-      technician_id: parsed.data.technician_id,
-      specializations: parsed.data.specializations,
-      proposed_specializations: [],
-      certification_no: parsed.data.certification_no,
-      availability_status: parsed.data.availability_status,
-      max_daily_jobs: parsed.data.max_daily_jobs,
-    },
-    { onConflict: 'technician_id' }
-  )
-
-  if (tpErr) return { success: false, error: tpErr.message }
-
-  if (existingTp?.availability_status !== parsed.data.availability_status) {
-    await supabase.from('technician_status_logs').insert({
-      technician_id: parsed.data.technician_id,
-      previous_status: existingTp?.availability_status ?? null,
-      new_status: parsed.data.availability_status,
-      changed_by: adminProfile.user_id,
-    })
-  }
+  if (userErr) return { success: false, error: formatAppError(userErr) }
 
   await dispatchNotifications([
     {
@@ -462,7 +527,7 @@ export async function adminUpdateTechProfileAction(
       type: 'technician_profile_updated',
       severity: 'info',
       title: 'Technician Profile Updated',
-      message: `Specializations, branch (${parsed.data.branch_location}), or daily job limit (${parsed.data.max_daily_jobs}/day) updated by admin.`,
+      message: `Specializations and branch (${parsed.data.branch_location}) updated by admin.`,
       entity_type: 'technician',
       entity_id: parsed.data.technician_id,
       action_url: '/technician/profile',
@@ -473,7 +538,6 @@ export async function adminUpdateTechProfileAction(
     updatedUser?.auth_user_id ? `user-profile:${updatedUser.auth_user_id}` : 'user-profile',
     'admin-users',
     'admin-tech-profiles',
-    'admin-status-logs',
   ])
   return { success: true, message: 'Technician profile updated.' }
 }
@@ -539,16 +603,21 @@ export async function adminUpsertApplianceAction(
   }
 
   const supabase = await createClient()
+  const purchaseDateUnknown =
+    Boolean(parsed.data.purchase_date_unknown) || !parsed.data.purchase_date?.trim()
   const basePayload = {
     customer_id: parsed.data.customer_id,
+    appliance_name: parsed.data.appliance_name?.trim() || null,
     brand: parsed.data.brand,
     category: parsed.data.category,
     model_number: parsed.data.model_number,
     serial_number: parsed.data.serial_number.toUpperCase(),
-    purchase_date: parsed.data.purchase_date || null,
+    purchase_date: purchaseDateUnknown ? null : parsed.data.purchase_date?.trim() || null,
+    purchase_date_unknown: purchaseDateUnknown,
     registration_status: parsed.data.registration_status,
     notes: parsed.data.notes || null,
   }
+  const displayName = getApplianceDisplayName(basePayload)
   const resolvedIcon = parsed.data.icon ?? getDefaultApplianceIcon(parsed.data.category)
 
   if (applianceId) {
@@ -578,8 +647,8 @@ export async function adminUpsertApplianceAction(
         actor_id: adminProfile.user_id,
         type: 'appliance_updated',
         severity: parsed.data.registration_status === 'verified' ? 'success' : 'info',
-        title: `Appliance Updated (${parsed.data.brand})`,
-        message: `${parsed.data.brand} ${parsed.data.model_number} status is now ${parsed.data.registration_status.replace('_', ' ')}.`,
+        title: `Appliance Updated (${displayName})`,
+        message: `${displayName} (${parsed.data.brand} ${parsed.data.model_number}) status is now ${parsed.data.registration_status.replace('_', ' ')}.`,
         entity_type: 'appliance',
         entity_id: applianceId,
         action_url: '/customer/appliances',
@@ -618,8 +687,8 @@ export async function adminUpsertApplianceAction(
       actor_id: adminProfile.user_id,
       type: 'appliance_registered',
       severity: 'info',
-      title: `Appliance Registered (${parsed.data.brand})`,
-      message: `${parsed.data.brand} ${parsed.data.model_number} was added to your account.`,
+      title: `Appliance Registered (${displayName})`,
+      message: `${displayName} (${parsed.data.brand} ${parsed.data.model_number}) was added to your account.`,
       entity_type: 'appliance',
       entity_id: created.appliance_id,
       action_url: '/customer/appliances',
@@ -1179,4 +1248,158 @@ export async function updateAdminProfileAction(
     { revalidateAdminLayout: true }
   )
   return { success: true, message: 'Administrator profile saved.' }
+}
+
+export async function adminRequestRefundAction(
+  ticketId: string,
+  reason?: string
+): Promise<AdminActionResult> {
+  const adminProfile = await requireRole('admin')
+  if (!hasAdminPermission(adminProfile, 'payments') && !hasAdminPermission(adminProfile, 'repairs')) {
+    return { success: false, error: 'You do not have permission to initiate ticket refunds.' }
+  }
+
+  const supabase = await createClient()
+  const { data, error } = await supabase.rpc('rpc_request_ticket_refund', {
+    p_ticket_id: ticketId,
+    p_reason: reason?.trim() || 'Cancelled ticket refund initiated by administrator',
+  })
+
+  if (error) {
+    await logServerError({
+      source: 'adminRequestRefundAction',
+      error,
+      userId: adminProfile.user_id,
+      context: { ticketId },
+    })
+    return { success: false, error: formatAppError(error) }
+  }
+
+  const { data: repairInfo } = await supabase
+    .from('repair')
+    .select('customer_id, technician_id')
+    .eq('ticket_id', ticketId)
+    .maybeSingle()
+
+  revalidateTicketCrossPortalTags({
+    customerId: repairInfo?.customer_id,
+    technicianIds: [repairInfo?.technician_id],
+    includePayments: true,
+  })
+
+  const row = Array.isArray(data) ? data[0] : data
+  return {
+    success: true,
+    message: `Refund request opened for PHP ${Number(row?.refundable_amount_php ?? 0).toLocaleString('en-PH', { minimumFractionDigits: 2 })}.`,
+  }
+}
+
+export async function adminProcessRefundAction(
+  input: AdminProcessRefundInput
+): Promise<AdminActionResult> {
+  const adminProfile = await requireAdminFeature('payments')
+  const parsed = adminProcessRefundSchema.safeParse(input)
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message ?? 'Invalid refund details.' }
+  }
+
+  const supabase = await createClient()
+  const { data: paymentRow, error: payFetchErr } = await supabase
+    .from('v_payment_details')
+    .select('*')
+    .eq('payment_id', parsed.data.payment_id)
+    .maybeSingle()
+
+  if (payFetchErr || !paymentRow) {
+    return { success: false, error: 'Payment record not found.' }
+  }
+
+  let refundRef = parsed.data.refund_reference_no?.trim() || ''
+
+  if (parsed.data.use_paymongo) {
+    if (!paymentRow.paymongo_payment_id) {
+      return {
+        success: false,
+        error: 'This payment was not settled via PayMongo online checkout. Enter a manual refund reference number instead.',
+      }
+    }
+
+    const { data: repairView } = await supabase
+      .from('v_repair_details')
+      .select('verified_paid_php, service_fee_php, service_type')
+      .eq('ticket_id', paymentRow.ticket_id)
+      .maybeSingle()
+
+    const totalPaid = Number(repairView?.verified_paid_php ?? paymentRow.amount_php)
+    const serviceFee = Number(repairView?.service_fee_php ?? paymentRow.service_fee_php ?? 0)
+    const refundableAmount =
+      Number(paymentRow.refund_amount_php ?? 0) > 0
+        ? Number(paymentRow.refund_amount_php)
+        : Math.max(0, Math.round((totalPaid - serviceFee) * 100) / 100)
+
+    if (refundableAmount <= 0) {
+      return {
+        success: false,
+        error: 'No refundable balance remains above the non-refundable service fee.',
+      }
+    }
+
+    try {
+      const pmRefund = await createPayMongoRefund({
+        paymongoPaymentId: paymentRow.paymongo_payment_id,
+        amountPhp: refundableAmount,
+        reason: 'requested_by_customer',
+        notes: parsed.data.remarks?.trim() || `Refund for ${paymentRow.ticket_id}`,
+      })
+      refundRef = pmRefund.refundId
+    } catch (err) {
+      await logServerError({
+        source: 'adminProcessRefundAction.paymongo',
+        error: err,
+        userId: adminProfile.user_id,
+        context: { paymentId: parsed.data.payment_id, ticketId: paymentRow.ticket_id },
+      })
+      return {
+        success: false,
+        error: formatAppError(
+          err,
+          'PayMongo refund request failed. Switch to manual refund reference if refunded offline.'
+        ),
+      }
+    }
+  }
+
+  const { data, error } = await supabase.rpc('rpc_process_ticket_refund', {
+    p_payment_id: parsed.data.payment_id,
+    p_refund_reference_no: refundRef,
+    p_remarks: parsed.data.remarks?.trim() || null,
+  })
+
+  if (error) {
+    await logServerError({
+      source: 'adminProcessRefundAction.rpc',
+      error,
+      userId: adminProfile.user_id,
+      context: { paymentId: parsed.data.payment_id, refundRef },
+    })
+    return { success: false, error: formatAppError(error) }
+  }
+
+  const { data: repairInfo } = await supabase
+    .from('repair')
+    .select('customer_id, technician_id')
+    .eq('ticket_id', paymentRow.ticket_id)
+    .maybeSingle()
+
+  revalidateTicketCrossPortalTags({
+    customerId: repairInfo?.customer_id ?? paymentRow.customer_id,
+    technicianIds: [repairInfo?.technician_id],
+    includePayments: true,
+  })
+
+  const row = Array.isArray(data) ? data[0] : data
+  return {
+    success: true,
+    message: `Refund of PHP ${Number(row?.refund_amount_php ?? 0).toLocaleString('en-PH', { minimumFractionDigits: 2 })} processed (Ref: ${refundRef}).`,
+  }
 }

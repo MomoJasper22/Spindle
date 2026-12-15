@@ -4,7 +4,7 @@ import * as React from 'react'
 import dynamic from 'next/dynamic'
 import { useForm, Controller, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { BarChart3, Loader2, Pencil, Sparkles, UserCheck, Wrench } from 'lucide-react'
+import { BarChart3, Loader2, Pencil, Search, Sparkles, UserCheck, Wrench } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -43,9 +43,8 @@ import { UserAvatar } from '@/components/shared/user-avatar'
 import {
   APPLIANCE_CATEGORIES,
   SERVICE_BRANCHES,
-  TECH_AVAILABILITY_STATUSES,
   TIME_SLOTS,
-  getTechAvailabilityLabel,
+  getApplianceDisplayName,
 } from '@/lib/constants'
 import { formatFullName, formatPHPhone, getManilaTodayISO } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
@@ -53,8 +52,6 @@ import type {
   AppointmentDetailView,
   PaymentDetailView,
   RepairDetailView,
-  TechnicianProfileRow,
-  TechnicianStatusLogRow,
   UserWithRole,
 } from '@/types/database'
 import {
@@ -79,36 +76,52 @@ const TechnicianProductivitySheet = dynamic(
 
 interface TechniciansPanelProps {
   users: UserWithRole[]
-  techProfiles: TechnicianProfileRow[]
   repairs: RepairDetailView[]
   appointments: AppointmentDetailView[]
   payments: PaymentDetailView[]
-  statusLogs: TechnicianStatusLogRow[]
 }
 
 export function TechniciansPanel({
   users,
-  techProfiles,
   repairs,
   appointments,
   payments,
-  statusLogs,
 }: TechniciansPanelProps) {
+  const [search, setSearch] = React.useState('')
+  const [specializationFilter, setSpecializationFilter] = React.useState('all')
   const [selectedTechForTracker, setSelectedTechForTracker] = React.useState<UserWithRole | null>(
     null
   )
-  const [editingTech, setEditingTech] = React.useState<{
-    user: UserWithRole
-    profile: TechnicianProfileRow | null
-  } | null>(null)
+  const [editingTech, setEditingTech] = React.useState<UserWithRole | null>(null)
   const [assignOpen, setAssignOpen] = React.useState(false)
   const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
     null
   )
   const [isPending, startTransition] = React.useTransition()
 
-  const techUsers = users.filter((u) => u.user_type_id === 'UTP-TECH')
-  const techProfileById = new Map(techProfiles.map((tp) => [tp.technician_id, tp]))
+  const techUsers = React.useMemo(
+    () => users.filter((u) => u.user_type_id === 'UTP-TECH'),
+    [users]
+  )
+  const filteredTechs = React.useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return techUsers.filter((tech) => {
+      const specs = tech.specializations ?? []
+      if (specializationFilter !== 'all' && !specs.includes(specializationFilter)) {
+        return false
+      }
+      if (!q) return true
+      return (
+        formatFullName(tech).toLowerCase().includes(q) ||
+        (tech.nickname ?? '').toLowerCase().includes(q) ||
+        tech.user_id.toLowerCase().includes(q) ||
+        (tech.branch_location ?? '').toLowerCase().includes(q) ||
+        (tech.certification_no ?? '').toLowerCase().includes(q) ||
+        specs.some((s) => s.toLowerCase().includes(q))
+      )
+    })
+  }, [techUsers, search, specializationFilter])
+
   const assignableRepairs = repairs.filter((r) => !['completed', 'cancelled'].includes(r.status))
   const todayISO = getManilaTodayISO()
 
@@ -120,8 +133,6 @@ export function TechniciansPanel({
       branch_location: SERVICE_BRANCHES[0],
       specializations: [],
       certification_no: '',
-      availability_status: 'available',
-      max_daily_jobs: 4,
     },
   })
 
@@ -137,15 +148,12 @@ export function TechniciansPanel({
   })
 
   function openEditTech(user: UserWithRole) {
-    const tp = techProfileById.get(user.user_id) ?? null
-    setEditingTech({ user, profile: tp })
+    setEditingTech(user)
     editForm.reset({
       technician_id: user.user_id,
       branch_location: (user.branch_location as AdminTechProfileInput['branch_location']) ?? SERVICE_BRANCHES[0],
-      specializations: tp?.specializations ?? [],
-      certification_no: tp?.certification_no ?? '',
-      availability_status: tp?.availability_status ?? 'available',
-      max_daily_jobs: tp?.max_daily_jobs ?? 4,
+      specializations: user.specializations ?? [],
+      certification_no: user.certification_no ?? '',
     })
     setFeedback(null)
   }
@@ -201,7 +209,7 @@ export function TechniciansPanel({
   }
 
   const selectedSpecs = useWatch({ control: editForm.control, name: 'specializations' }) ?? []
-  const proposedSpecsForEdit = editingTech?.profile?.proposed_specializations ?? []
+  const proposedSpecsForEdit = editingTech?.proposed_specializations ?? []
 
   return (
     <Card>
@@ -209,7 +217,7 @@ export function TechniciansPanel({
         <div>
           <CardTitle>Technician Roster &amp; Dispatch Allocation</CardTitle>
           <CardDescription>
-            Click any technician to open their productivity &amp; availability tracker, assign specializations and daily capacity (1–15), or dispatch tickets.
+            Click any technician to open their productivity tracker, manage branch &amp; specializations, or dispatch tickets.
           </CardDescription>
         </div>
         <Button
@@ -226,26 +234,62 @@ export function TechniciansPanel({
           <FormBanner type={feedback.type} message={feedback.message} />
         )}
 
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="relative flex-1 max-w-sm">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search technician, nickname, ID, branch, cert..."
+              aria-label="Search technicians"
+              className="pl-9"
+            />
+          </div>
+
+          <Select value={specializationFilter} onValueChange={setSpecializationFilter}>
+            <SelectTrigger className="w-full sm:w-64" aria-label="Filter by specialization">
+              <SelectValue placeholder="All Specializations" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Specializations</SelectItem>
+              {APPLIANCE_CATEGORIES.map((cat) => (
+                <SelectItem key={cat} value={cat}>
+                  {cat}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
         {techUsers.length === 0 ? (
           <EmptyState
             icon={Wrench}
             title="No technicians onboarded yet"
             description="Create a Technician user in the Users module to manage specializations and dispatch assignments."
           />
+        ) : filteredTechs.length === 0 ? (
+          <EmptyState
+            icon={Search}
+            title="No matching technicians"
+            description="Try a different search keyword or specialization filter."
+          />
         ) : (
           <>
             <ScrollableList regionLabel="Technician roster list" className="md:hidden p-0.5 pr-1">
               <div className="space-y-3">
-                {techUsers.map((tech) => {
-                const tp = techProfileById.get(tech.user_id) ?? null
+                {filteredTechs.map((tech) => {
                 const activeJobs = repairs.filter(
                   (r) =>
                     r.technician_id === tech.user_id &&
                     !['completed', 'cancelled'].includes(r.status)
                 ).length
-                const maxJobs = tp?.max_daily_jobs ?? 4
                 const fullName = formatFullName(tech)
-                const proposedCount = tp?.proposed_specializations?.length ?? 0
+                const specs = tech.specializations ?? []
+                const proposedCount = tech.proposed_specializations?.length ?? 0
 
                 return (
                   <div
@@ -279,12 +323,22 @@ export function TechniciansPanel({
                           </p>
                         </div>
                       </div>
-                      <StatusBadge status={tp?.availability_status ?? 'available'} />
+                      <StatusBadge status={tech.is_active ? 'active' : 'inactive'} />
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                       <span>
-                        Load: <span className="font-semibold text-foreground">{activeJobs}</span> / {maxJobs} max daily
+                        Active queue: <span className="font-semibold text-foreground">{activeJobs}</span>
                       </span>
+                      {specs.slice(0, 2).map((spec) => (
+                        <Badge key={spec} variant="outline" className="text-[10px]">
+                          {spec}
+                        </Badge>
+                      ))}
+                      {specs.length > 2 && (
+                        <Badge variant="slate" className="text-[10px]">
+                          +{specs.length - 2}
+                        </Badge>
+                      )}
                       {proposedCount > 0 && (
                         <Badge variant="amber" className="text-[10px]">
                           {proposedCount} proposed
@@ -328,21 +382,20 @@ export function TechniciansPanel({
                     <TableHead>Branch &amp; Cert</TableHead>
                     <TableHead>Specializations</TableHead>
                     <TableHead>Active Load</TableHead>
-                    <TableHead>Availability</TableHead>
+                    <TableHead>Status</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {techUsers.map((tech) => {
-                    const tp = techProfileById.get(tech.user_id) ?? null
+                  {filteredTechs.map((tech) => {
                     const activeJobs = repairs.filter(
                       (r) =>
                         r.technician_id === tech.user_id &&
                         !['completed', 'cancelled'].includes(r.status)
                     ).length
-                    const maxJobs = tp?.max_daily_jobs ?? 4
                     const fullName = formatFullName(tech)
-                    const proposedCount = tp?.proposed_specializations?.length ?? 0
+                    const specs = tech.specializations ?? []
+                    const proposedCount = tech.proposed_specializations?.length ?? 0
 
                     return (
                       <TableRow
@@ -376,13 +429,13 @@ export function TechniciansPanel({
                         <TableCell>
                           <p className="text-xs font-medium">{tech.branch_location || 'Unassigned'}</p>
                           <p className="font-mono text-xs text-muted-foreground">
-                            {tp?.certification_no || 'No cert on file'}
+                            {tech.certification_no || 'No cert on file'}
                           </p>
                         </TableCell>
                         <TableCell className="max-w-xs">
                           <div className="flex flex-wrap gap-1">
-                            {tp && tp.specializations.length > 0 ? (
-                              tp.specializations.slice(0, 3).map((spec) => (
+                            {specs.length > 0 ? (
+                              specs.slice(0, 3).map((spec) => (
                                 <Badge key={spec} variant="outline" className="text-[11px]">
                                   {spec}
                                 </Badge>
@@ -390,9 +443,9 @@ export function TechniciansPanel({
                             ) : (
                               <span className="text-xs text-muted-foreground">None assigned</span>
                             )}
-                            {tp && tp.specializations.length > 3 && (
+                            {specs.length > 3 && (
                               <Badge variant="slate" className="text-[11px]">
-                                +{tp.specializations.length - 3}
+                                +{specs.length - 3}
                               </Badge>
                             )}
                             {proposedCount > 0 && (
@@ -404,13 +457,10 @@ export function TechniciansPanel({
                         </TableCell>
                         <TableCell className="tabular-nums">
                           <span className="font-semibold text-foreground">{activeJobs}</span>
-                          <span className="text-xs text-muted-foreground"> / {maxJobs} max daily</span>
+                          <span className="text-xs text-muted-foreground"> active</span>
                         </TableCell>
                         <TableCell>
-                          <div className="flex flex-col items-start gap-1">
-                            <StatusBadge status={tp?.availability_status ?? 'available'} />
-                            {!tech.is_active && <StatusBadge status="inactive" showIcon={false} />}
-                          </div>
+                          <StatusBadge status={tech.is_active ? 'active' : 'inactive'} />
                         </TableCell>
                         <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                           <div className="inline-flex items-center justify-end gap-1.5">
@@ -476,13 +526,9 @@ export function TechniciansPanel({
       {/* Productivity Tracker Sheet (shown only when a specific technician is clicked) */}
       <TechnicianProductivitySheet
         technician={selectedTechForTracker}
-        techProfile={
-          selectedTechForTracker ? techProfileById.get(selectedTechForTracker.user_id) ?? null : null
-        }
         repairs={repairs}
         appointments={appointments}
         payments={payments}
-        statusLogs={statusLogs}
         open={Boolean(selectedTechForTracker)}
         onOpenChange={(open) => {
           if (!open) setSelectedTechForTracker(null)
@@ -502,10 +548,10 @@ export function TechniciansPanel({
         <DialogContent className="max-w-xl">
           <DialogHeader>
             <DialogTitle>
-              Technician Credentials ({editingTech ? formatFullName(editingTech.user) : ''})
+              Technician Credentials ({editingTech ? formatFullName(editingTech) : ''})
             </DialogTitle>
             <DialogDescription>
-              Assign branch, appliance specializations, max daily jobs (1–15), TESDA credentials, and availability.
+              Assign branch, appliance specializations, and TESDA certification credentials.
             </DialogDescription>
           </DialogHeader>
 
@@ -536,50 +582,11 @@ export function TechniciansPanel({
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="tp-avail">Availability Status</Label>
-                <Controller
-                  name="availability_status"
-                  control={editForm.control}
-                  render={({ field }) => (
-                    <Select value={field.value} onValueChange={field.onChange}>
-                      <SelectTrigger id="tp-avail">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {TECH_AVAILABILITY_STATUSES.map((st) => (
-                          <SelectItem key={st} value={st}>
-                            {getTechAvailabilityLabel(st)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  )}
-                />
-              </div>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
                 <Label htmlFor="tp-cert">TESDA Certification No.</Label>
                 <Input id="tp-cert" {...editForm.register('certification_no')} />
                 {editForm.formState.errors.certification_no && (
                   <p role="alert" className="text-xs text-destructive">
                     {editForm.formState.errors.certification_no.message}
-                  </p>
-                )}
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="tp-cap">Max Daily Jobs (1–15)</Label>
-                <Input
-                  id="tp-cap"
-                  type="number"
-                  min={1}
-                  max={15}
-                  {...editForm.register('max_daily_jobs', { valueAsNumber: true })}
-                />
-                {editForm.formState.errors.max_daily_jobs && (
-                  <p role="alert" className="text-xs text-destructive">
-                    {editForm.formState.errors.max_daily_jobs.message}
                   </p>
                 )}
               </div>
@@ -672,7 +679,7 @@ export function TechniciansPanel({
           <DialogHeader>
             <DialogTitle>Dispatch &amp; Assign Technician</DialogTitle>
             <DialogDescription>
-              Locks the repair ticket, technician profile, and daily slot to prevent double-booking or capacity overflow.
+              Locks the repair ticket and daily time slot to prevent double-booking conflicts.
             </DialogDescription>
           </DialogHeader>
 
@@ -692,7 +699,7 @@ export function TechniciansPanel({
                     <SelectContent>
                       {assignableRepairs.map((r) => (
                         <SelectItem key={r.ticket_id} value={r.ticket_id}>
-                          {r.ticket_id} — {r.customer_first_name} {r.customer_last_name} ({r.appliance_brand})
+                          {r.ticket_id} — {r.customer_first_name} {r.customer_last_name} ({getApplianceDisplayName(r)})
                         </SelectItem>
                       ))}
                     </SelectContent>

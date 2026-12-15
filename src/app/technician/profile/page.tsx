@@ -28,7 +28,7 @@ async function TechnicianProfileContent() {
         </Badge>
       </div>
 
-      <TechnicianProfileForms profile={profile} techProfile={profile.technician_profile} />
+      <TechnicianProfileForms profile={profile} />
     </div>
   )
 }

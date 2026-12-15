@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import {
   PAYMENT_METHODS,
-  TECH_AVAILABILITY_STATUSES,
   TIME_SLOTS,
 } from '@/lib/constants'
 
@@ -87,8 +86,13 @@ export const technicianNicknameSchema = z.object({
 
 export type TechnicianNicknameInput = z.infer<typeof technicianNicknameSchema>
 
-export const technicianAvailabilitySchema = z.object({
-  availability_status: z.enum(TECH_AVAILABILITY_STATUSES),
+export const technicianVerifyApplianceSchema = z.object({
+  ticket_id: z.string().trim().min(1),
+  appliance_id: z.string().trim().min(1),
+  model_number: z.string().trim().min(2, 'Enter the verified model number.').max(100),
+  serial_number: z.string().trim().min(3, 'Enter the verified serial number.').max(100),
+  purchase_date: z.string().trim().optional().or(z.literal('')),
+  purchase_date_unknown: z.boolean().optional(),
 })
 
-export type TechnicianAvailabilityInput = z.infer<typeof technicianAvailabilitySchema>
+export type TechnicianVerifyApplianceInput = z.infer<typeof technicianVerifyApplianceSchema>

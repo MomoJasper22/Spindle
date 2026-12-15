@@ -31,6 +31,7 @@ async function AdminUsersContent() {
         adminId={profile.user_id}
         adminFirstName={profile.first_name}
         adminPermissions={profile.admin_permissions}
+        adminIsSystemAdmin={profile.is_system_admin}
         users={users}
       />
 
@@ -38,6 +39,7 @@ async function AdminUsersContent() {
         users={users}
         currentAdminId={profile.user_id}
         currentAdminPermissions={profile.admin_permissions}
+        currentAdminIsSystemAdmin={profile.is_system_admin}
       />
     </div>
   )

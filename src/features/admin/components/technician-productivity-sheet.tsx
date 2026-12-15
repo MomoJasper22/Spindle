@@ -2,7 +2,6 @@
 
 import * as React from 'react'
 import {
-  Activity,
   CalendarClock,
   CheckCircle2,
   Clock,
@@ -24,11 +23,10 @@ import {
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge } from '@/components/shared/status-badge'
 import { UserAvatar } from '@/components/shared/user-avatar'
-import { getTechAvailabilityLabel, type TechAvailabilityStatus } from '@/lib/constants'
+import { getApplianceDisplayName } from '@/lib/constants'
 import {
   formatFullName,
   formatManilaDate,
-  formatManilaDateTime,
   formatPHPhone,
   formatPHP,
   getManilaTodayISO,
@@ -37,18 +35,14 @@ import type {
   AppointmentDetailView,
   PaymentDetailView,
   RepairDetailView,
-  TechnicianProfileRow,
-  TechnicianStatusLogRow,
   UserWithRole,
 } from '@/types/database'
 
 interface TechnicianProductivitySheetProps {
   technician: UserWithRole | null
-  techProfile: TechnicianProfileRow | null
   repairs: RepairDetailView[]
   appointments: AppointmentDetailView[]
   payments: PaymentDetailView[]
-  statusLogs: TechnicianStatusLogRow[]
   open: boolean
   onOpenChange: (open: boolean) => void
   onEditCredentials: (tech: UserWithRole) => void
@@ -69,19 +63,15 @@ function formatDurationMs(ms: number): string {
 
 export function TechnicianProductivitySheet({
   technician,
-  techProfile,
   repairs,
   appointments,
   payments,
-  statusLogs,
   open,
   onOpenChange,
   onEditCredentials,
   onDispatchTicket,
   canDispatch,
 }: TechnicianProductivitySheetProps) {
-  const [nowMs] = React.useState(() => Date.now())
-
   if (!technician) return null
 
   const todayISO = getManilaTodayISO()
@@ -93,7 +83,8 @@ export function TechnicianProductivitySheet({
   const techPayments = payments.filter(
     (p) =>
       p.payment_status !== 'cancelled' &&
-      (p.received_by === technician.user_id || techTicketIds.has(p.ticket_id))
+      (p.received_by === technician.user_id ||
+        (p.ticket_id ? techTicketIds.has(p.ticket_id) : false))
   )
 
   const nonCancelledRepairs = techRepairs.filter((r) => r.status !== 'cancelled')
@@ -135,44 +126,9 @@ export function TechnicianProductivitySheet({
     .filter((p) => p.payment_status === 'pending_verification')
     .reduce((sum, p) => sum + Number(p.amount_php), 0)
 
-  const techLogs = statusLogs
-    .filter((l) => l.technician_id === technician.user_id)
-    .sort((a, b) => new Date(b.changed_at).getTime() - new Date(a.changed_at).getTime())
-
-  // Compute time spent in each availability status over recorded status logs (last 30 days)
-  const windowStartMs = nowMs - 30 * 24 * 60 * 60 * 1000
-  const ascLogs = [...techLogs].sort(
-    (a, b) => new Date(a.changed_at).getTime() - new Date(b.changed_at).getTime()
-  )
-  const durationsByStatus: Record<TechAvailabilityStatus, number> = {
-    available: 0,
-    busy: 0,
-    lunch: 0,
-    off_duty: 0,
-  }
-
-  for (let i = 0; i < ascLogs.length; i += 1) {
-    const entry = ascLogs[i]
-    const nextEntry = ascLogs[i + 1]
-    const start = Math.max(new Date(entry.changed_at).getTime(), windowStartMs)
-    const end = nextEntry ? new Date(nextEntry.changed_at).getTime() : nowMs
-    if (end > start) {
-      durationsByStatus[entry.new_status] += end - start
-    }
-  }
-
-  const currentStatus = techProfile?.availability_status ?? 'available'
-  const latestLogTime = techLogs[0]?.changed_at ?? techProfile?.updated_at ?? technician.created_at
-  const currentStatusDurationMs = Math.max(0, nowMs - new Date(latestLogTime).getTime())
-  const totalLoggedMs =
-    durationsByStatus.available +
-    durationsByStatus.busy +
-    durationsByStatus.lunch +
-    durationsByStatus.off_duty
-
   const fullName = formatFullName(technician)
-  const maxDaily = techProfile?.max_daily_jobs ?? 4
-  const proposedSpecs = techProfile?.proposed_specializations ?? []
+  const specializations = technician.specializations ?? []
+  const proposedSpecs = technician.proposed_specializations ?? []
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -190,8 +146,7 @@ export function TechnicianProductivitySheet({
                 <span className="font-mono text-xs font-semibold text-primary">
                   {technician.user_id}
                 </span>
-                <StatusBadge status={currentStatus} />
-                {!technician.is_active && <StatusBadge status="inactive" showIcon={false} />}
+                <StatusBadge status={technician.is_active ? 'active' : 'inactive'} />
               </div>
               <SheetTitle className="truncate">
                 {fullName}
@@ -204,7 +159,7 @@ export function TechnicianProductivitySheet({
               <SheetDescription>
                 {technician.branch_location || 'Unassigned Branch'} &middot;{' '}
                 {formatPHPhone(technician.phone)} &middot; Cert:{' '}
-                <span className="font-mono">{techProfile?.certification_no || 'None'}</span>
+                <span className="font-mono">{technician.certification_no || 'None'}</span>
               </SheetDescription>
             </div>
           </div>
@@ -221,7 +176,7 @@ export function TechnicianProductivitySheet({
             }}
           >
             <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Assign Specializations &amp; Capacity</span>
+            <span>Edit Credentials &amp; Specializations</span>
           </Button>
           {canDispatch && technician.is_active && (
             <Button
@@ -262,7 +217,7 @@ export function TechnicianProductivitySheet({
               <CalendarClock className="h-4 w-4 text-primary" aria-hidden="true" />
             </div>
             <p className="font-heading text-2xl font-bold tabular-nums text-foreground">
-              {todaysVisits.length} / {maxDaily}
+              {todaysVisits.length}
               <span className="ml-1.5 text-xs font-medium text-muted-foreground">today</span>
             </p>
             <p className="text-xs text-muted-foreground">
@@ -279,7 +234,7 @@ export function TechnicianProductivitySheet({
               {turnaroundDurations.length > 0 ? formatDurationMs(avgTurnaroundMs) : '—'}
             </p>
             <p className="text-xs text-muted-foreground">
-              Active status now: {getTechAvailabilityLabel(currentStatus)} ({formatDurationMs(currentStatusDurationMs)})
+              Across {completedRepairs.length} completed ticket{completedRepairs.length === 1 ? '' : 's'}
             </p>
           </div>
 
@@ -297,111 +252,6 @@ export function TechnicianProductivitySheet({
           </div>
         </div>
 
-        {/* Availability Time Breakdown */}
-        <div className="space-y-3 rounded-xl border border-border bg-muted/30 p-4">
-          <div className="flex items-center justify-between">
-            <h3 className="flex items-center gap-2 font-heading text-sm font-semibold text-foreground">
-              <Activity className="h-4 w-4 text-primary" aria-hidden="true" />
-              <span>Availability &amp; Time Tracker (Last 30 Days)</span>
-            </h3>
-            <span className="text-[11px] text-muted-foreground">
-              {techLogs.length} status switch{techLogs.length === 1 ? '' : 'es'}
-            </span>
-          </div>
-
-          {totalLoggedMs > 0 ? (
-            <>
-              <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted">
-                <div
-                  className="bg-emerald-500"
-                  style={{ width: `${(durationsByStatus.available / totalLoggedMs) * 100}%` }}
-                  title={`Available: ${formatDurationMs(durationsByStatus.available)}`}
-                />
-                <div
-                  className="bg-amber-500"
-                  style={{ width: `${(durationsByStatus.busy / totalLoggedMs) * 100}%` }}
-                  title={`Busy: ${formatDurationMs(durationsByStatus.busy)}`}
-                />
-                <div
-                  className="bg-sky-500"
-                  style={{ width: `${(durationsByStatus.lunch / totalLoggedMs) * 100}%` }}
-                  title={`Break: ${formatDurationMs(durationsByStatus.lunch)}`}
-                />
-                <div
-                  className="bg-slate-400"
-                  style={{ width: `${(durationsByStatus.off_duty / totalLoggedMs) * 100}%` }}
-                  title={`Off Duty: ${formatDurationMs(durationsByStatus.off_duty)}`}
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-                <div className="rounded-lg border border-border bg-card px-2.5 py-2">
-                  <span className="flex items-center gap-1.5 text-muted-foreground">
-                    <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                    Available
-                  </span>
-                  <p className="mt-0.5 font-semibold tabular-nums text-foreground">
-                    {formatDurationMs(durationsByStatus.available)}
-                  </p>
-                </div>
-                <div className="rounded-lg border border-border bg-card px-2.5 py-2">
-                  <span className="flex items-center gap-1.5 text-muted-foreground">
-                    <span className="h-2 w-2 rounded-full bg-amber-500" />
-                    Busy
-                  </span>
-                  <p className="mt-0.5 font-semibold tabular-nums text-foreground">
-                    {formatDurationMs(durationsByStatus.busy)}
-                  </p>
-                </div>
-                <div className="rounded-lg border border-border bg-card px-2.5 py-2">
-                  <span className="flex items-center gap-1.5 text-muted-foreground">
-                    <span className="h-2 w-2 rounded-full bg-sky-500" />
-                    Break
-                  </span>
-                  <p className="mt-0.5 font-semibold tabular-nums text-foreground">
-                    {formatDurationMs(durationsByStatus.lunch)}
-                  </p>
-                </div>
-                <div className="rounded-lg border border-border bg-card px-2.5 py-2">
-                  <span className="flex items-center gap-1.5 text-muted-foreground">
-                    <span className="h-2 w-2 rounded-full bg-slate-400" />
-                    Off Duty
-                  </span>
-                  <p className="mt-0.5 font-semibold tabular-nums text-foreground">
-                    {formatDurationMs(durationsByStatus.off_duty)}
-                  </p>
-                </div>
-              </div>
-            </>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              No availability transitions recorded yet. Status changes from the Technician Overview dropdown will be tracked here automatically.
-            </p>
-          )}
-
-          {techLogs.length > 0 && (
-            <ScrollableList
-              regionLabel="Availability status switches"
-              maxHeightClassName="max-h-56"
-              className="pr-1"
-            >
-              <ul className="divide-y divide-dashed divide-border pt-1 text-xs">
-                {techLogs.map((log) => (
-                  <li key={log.log_id} className="flex items-center justify-between gap-2 py-2">
-                    <span className="font-medium text-foreground">
-                      {log.previous_status ? `${getTechAvailabilityLabel(log.previous_status)} → ` : ''}
-                      {getTechAvailabilityLabel(log.new_status)}
-                    </span>
-                    <time dateTime={log.changed_at} className="text-muted-foreground tabular-nums">
-                      {formatManilaDateTime(log.changed_at)}
-                    </time>
-                  </li>
-                ))}
-              </ul>
-            </ScrollableList>
-          )}
-        </div>
-
         {/* Specializations & Proposed Review */}
         <div className="space-y-2.5">
           <h3 className="flex items-center gap-2 font-heading text-sm font-semibold text-foreground">
@@ -409,8 +259,8 @@ export function TechnicianProductivitySheet({
             <span>Specializations</span>
           </h3>
           <div className="flex flex-wrap gap-1.5">
-            {techProfile && techProfile.specializations.length > 0 ? (
-              techProfile.specializations.map((spec) => (
+            {specializations.length > 0 ? (
+              specializations.map((spec) => (
                 <Badge key={spec} variant="outline">
                   {spec}
                 </Badge>
@@ -457,7 +307,7 @@ export function TechnicianProductivitySheet({
                       <p className="font-mono font-semibold text-primary">{ticket.ticket_id}</p>
                       <p className="truncate text-foreground">
                         {ticket.customer_first_name} {ticket.customer_last_name} &middot;{' '}
-                        {ticket.appliance_brand} {ticket.appliance_category}
+                        {getApplianceDisplayName(ticket)}
                       </p>
                     </div>
                     <div className="flex flex-col items-end gap-1 shrink-0">

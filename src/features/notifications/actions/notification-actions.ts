@@ -57,7 +57,32 @@ export async function markAllNotificationsReadAction(): Promise<NotificationActi
   return { success: true, updatedCount: typeof data === 'number' ? data : 0 }
 }
 
-export async function fetchMyNotificationsAction(): Promise<NotificationRow[]> {
+export async function resolveErrorNotificationAction(
+  notificationId: string
+): Promise<NotificationActionResult> {
+  const profile = await requireAuthenticatedUser()
+  const supabase = await createClient()
+
+  const { data, error } = await supabase.rpc('rpc_resolve_error_notification', {
+    p_notification_id: notificationId,
+  })
+
+  if (error) {
+    await logServerError({
+      source: 'resolveErrorNotificationAction',
+      error,
+      userId: profile.user_id,
+      context: { notificationId },
+    })
+    return { success: false, error: formatAppError(error, 'Could not resolve system error alert.') }
+  }
+
+  updateTag(`notifications:${profile.user_id}`)
+  updateTag('notifications')
+  return { success: true, updatedCount: typeof data === 'number' ? data : 1 }
+}
+
+export async function fetchMyNotificationsAction(limit = 100): Promise<NotificationRow[]> {
   const profile = await requireAuthenticatedUser({ allowUnonboarded: true })
   const supabase = await createClient()
 
@@ -66,7 +91,7 @@ export async function fetchMyNotificationsAction(): Promise<NotificationRow[]> {
     .select('*')
     .eq('recipient_id', profile.user_id)
     .order('created_at', { ascending: false })
-    .limit(25)
+    .limit(limit)
 
   if (error) {
     await logServerError({

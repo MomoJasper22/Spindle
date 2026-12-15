@@ -4,17 +4,15 @@ import { createClient } from '@/lib/supabase/server'
 import type {
   AppointmentDetailView,
   CustomerApplianceRow,
-  ErrorLogRow,
   NotificationRow,
   PaymentDetailView,
   RepairDetailView,
-  TechnicianProfileRow,
-  TechnicianStatusLogRow,
+  UserRow,
   UserWithRole,
 } from '@/types/database'
 
 const USER_PUBLIC_COLUMNS =
-  'user_id, auth_user_id, first_name, last_name, middle_name, nickname, email, phone, user_type_id, branch_location, avatar_url, avatar_position, admin_permissions, address_street, address_barangay, address_city, address_province, address_zip_code, is_onboarded, is_active, created_at, updated_at, user_types(type_name, description)'
+  'user_id, auth_user_id, first_name, last_name, middle_name, nickname, email, phone, user_type_id, branch_location, avatar_url, avatar_position, admin_permissions, specializations, proposed_specializations, certification_no, is_system_admin, address_street, address_barangay, address_city, address_province, address_zip_code, is_onboarded, is_active, created_at, updated_at, user_types(type_name, description)'
 
 const PORTAL_CACHE = { stale: 300, revalidate: 120, expire: 900 } as const
 
@@ -199,25 +197,6 @@ export async function getTechnicianPayments(techId?: string): Promise<PaymentDet
   return (data ?? []) as PaymentDetailView[]
 }
 
-export async function getAdminErrorLogs(limit = 30): Promise<ErrorLogRow[]> {
-  'use cache: private'
-  cacheTag('admin-error-logs')
-  cacheLife(PORTAL_CACHE)
-
-  const supabase = await createClient()
-  const { data } = await supabase
-    .from('error_logs')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(limit)
-
-  return (data ?? []) as ErrorLogRow[]
-}
-
-// ---------------------------------------------------------------------------
-// Admin Portal Queries
-// ---------------------------------------------------------------------------
-
 export async function getAdminUsers(): Promise<UserWithRole[]> {
   'use cache: private'
   cacheTag('admin-users')
@@ -231,19 +210,37 @@ export async function getAdminUsers(): Promise<UserWithRole[]> {
 
   return (data ?? []).map((row) => ({
     ...row,
+    specializations: Array.isArray(row.specializations) ? row.specializations : [],
+    proposed_specializations: Array.isArray(row.proposed_specializations)
+      ? row.proposed_specializations
+      : [],
+    is_system_admin: Boolean(row.is_system_admin),
     user_types: Array.isArray(row.user_types) ? row.user_types[0] ?? null : row.user_types ?? null,
   })) as unknown as UserWithRole[]
 }
 
-export async function getAdminTechProfiles(): Promise<TechnicianProfileRow[]> {
+export async function getAdminTechnicians(): Promise<UserRow[]> {
   'use cache: private'
-  cacheTag('admin-tech-profiles')
+  cacheTag('admin-users', 'admin-tech-profiles')
   cacheLife(PORTAL_CACHE)
 
   const supabase = await createClient()
-  const { data } = await supabase.from('technician_profiles').select('*')
+  const { data } = await supabase
+    .from('users')
+    .select(
+      'user_id, auth_user_id, first_name, last_name, middle_name, nickname, email, phone, user_type_id, branch_location, avatar_url, avatar_position, admin_permissions, specializations, proposed_specializations, certification_no, is_system_admin, address_street, address_barangay, address_city, address_province, address_zip_code, is_onboarded, is_active, created_at, updated_at'
+    )
+    .eq('user_type_id', 'UTP-TECH')
+    .order('first_name', { ascending: true })
 
-  return (data ?? []) as TechnicianProfileRow[]
+  return (data ?? []).map((row) => ({
+    ...row,
+    specializations: Array.isArray(row.specializations) ? row.specializations : [],
+    proposed_specializations: Array.isArray(row.proposed_specializations)
+      ? row.proposed_specializations
+      : [],
+    is_system_admin: Boolean(row.is_system_admin),
+  })) as UserRow[]
 }
 
 export async function getAdminRepairs(): Promise<RepairDetailView[]> {
@@ -300,19 +297,4 @@ export async function getAdminAppliances(): Promise<CustomerApplianceRow[]> {
     .order('created_at', { ascending: false })
 
   return (data ?? []) as CustomerApplianceRow[]
-}
-
-export async function getAdminStatusLogs(limit = 500): Promise<TechnicianStatusLogRow[]> {
-  'use cache: private'
-  cacheTag('admin-status-logs')
-  cacheLife(PORTAL_CACHE)
-
-  const supabase = await createClient()
-  const { data } = await supabase
-    .from('technician_status_logs')
-    .select('*')
-    .order('changed_at', { ascending: false })
-    .limit(limit)
-
-  return (data ?? []) as TechnicianStatusLogRow[]
 }

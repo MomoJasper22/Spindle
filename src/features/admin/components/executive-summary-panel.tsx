@@ -12,13 +12,11 @@ import type {
   NotificationRow,
   PaymentDetailView,
   RepairDetailView,
-  TechnicianProfileRow,
   UserWithRole,
 } from '@/types/database'
 
 interface ExecutiveSummaryPanelProps {
   users: UserWithRole[]
-  techProfiles: TechnicianProfileRow[]
   appliances: CustomerApplianceRow[]
   repairs: RepairDetailView[]
   payments: PaymentDetailView[]
@@ -27,15 +25,21 @@ interface ExecutiveSummaryPanelProps {
 
 export function ExecutiveSummaryPanel({
   users,
-  techProfiles,
   appliances,
   repairs,
   payments,
   notifications,
 }: ExecutiveSummaryPanelProps) {
-  const verifiedRevenue = payments
-    .filter((p) => p.payment_status === 'verified')
-    .reduce((sum, p) => sum + Number(p.amount_php), 0)
+  const settledPayments = payments.filter((p) =>
+    ['verified', 'refund_requested', 'refunded'].includes(p.payment_status)
+  )
+  const verifiedRevenue = settledPayments.reduce(
+    (sum, p) =>
+      sum +
+      Number(p.amount_php) -
+      (p.payment_status === 'refunded' ? Number(p.refund_amount_php ?? 0) : 0),
+    0
+  )
 
   const activeRepairs = repairs.filter((r) => !['completed', 'cancelled'].includes(r.status)).length
   const pendingAppliances = appliances.filter(
@@ -47,32 +51,35 @@ export function ExecutiveSummaryPanel({
   const activeTechUsers = users.filter(
     (u) => u.user_type_id === 'UTP-TECH' && u.is_active
   ).length
-  const availableTechs = techProfiles.filter((tp) => tp.availability_status === 'available').length
 
   const kpis = [
     {
-      label: 'Revenue Collected (PHP)',
+      label: 'Revenue Collected',
+      href: '/admin/revenue',
       value: formatPHP(verifiedRevenue),
-      sub: `${payments.filter((p) => p.payment_status === 'verified').length} verified payments`,
+      sub: `${settledPayments.length} settled payments`,
       icon: CreditCard,
       accent: 'text-emerald-700 bg-emerald-50',
     },
     {
       label: 'Active Repair Tickets',
+      href: '/admin/repairs',
       value: String(activeRepairs),
       sub: `${repairs.length} total tickets logged`,
       icon: Wrench,
       accent: 'text-primary bg-primary-tint',
     },
     {
-      label: 'Technician Availability',
-      value: `${availableTechs} / ${activeTechUsers}`,
-      sub: 'Available vs. active field roster',
+      label: 'Active Technicians',
+      href: '/admin/technicians',
+      value: String(activeTechUsers),
+      sub: 'Registered field roster',
       icon: Users,
       accent: 'text-teal-700 bg-teal-50',
     },
     {
       label: 'Pending Verifications',
+      href: pendingPayments > 0 ? '/admin/payments' : '/admin/appliances',
       value: String(totalPendingVerifications),
       sub: `${pendingAppliances} appliances · ${pendingPayments} payments`,
       icon: ShieldCheck,
@@ -86,24 +93,26 @@ export function ExecutiveSummaryPanel({
         {kpis.map((item) => {
           const Icon = item.icon
           return (
-            <Card key={item.label} className="h-full">
-              <CardContent standalone className="flex h-full items-start justify-between gap-3">
-                <div className="flex h-full min-w-0 flex-col justify-between gap-2">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    {item.label}
-                  </p>
-                  <div className="space-y-1">
-                    <p className="font-heading text-2xl font-bold text-foreground tabular-nums truncate">
-                      {item.value}
+            <Link key={item.label} href={item.href} prefetch={true} className="group block h-full">
+              <Card className="h-full transition-colors group-hover:border-primary/50">
+                <CardContent standalone className="flex h-full items-start justify-between gap-3">
+                  <div className="flex h-full min-w-0 flex-col justify-between gap-2">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      {item.label}
                     </p>
-                    <p className="text-xs text-muted-foreground">{item.sub}</p>
+                    <div className="space-y-1">
+                      <p className="font-heading text-2xl font-bold text-foreground tabular-nums truncate">
+                        {item.value}
+                      </p>
+                      <p className="text-xs text-muted-foreground">{item.sub}</p>
+                    </div>
                   </div>
-                </div>
-                <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${item.accent}`}>
-                  <Icon className="h-5 w-5" aria-hidden="true" />
-                </div>
-              </CardContent>
-            </Card>
+                  <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${item.accent}`}>
+                    <Icon className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                </CardContent>
+              </Card>
+            </Link>
           )
         })}
       </div>

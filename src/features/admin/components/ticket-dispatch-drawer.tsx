@@ -11,6 +11,7 @@ import {
   MapPin,
   Phone,
   Receipt,
+  RotateCcw,
   Save,
   UserCheck,
   Wrench,
@@ -47,7 +48,7 @@ import {
   TICKET_SOURCES,
   TICKET_SOURCE_LABELS,
   TIME_SLOTS,
-  getTechAvailabilityLabel,
+  getApplianceDisplayName,
   type AppointmentStatus,
   type PaymentMethod,
   type TimeSlot,
@@ -68,13 +69,13 @@ import type {
   AppointmentDetailView,
   PaymentDetailView,
   RepairDetailView,
-  TechnicianProfileRow,
   UserWithRole,
 } from '@/types/database'
 import {
   adminAssignTechnicianAction,
   adminCancelPaymentAction,
   adminRecordPaymentAction,
+  adminRequestRefundAction,
   adminUpdateAppointmentAction,
   adminUpdateRepairAction,
   adminVerifyPaymentAction,
@@ -93,7 +94,6 @@ interface TicketDispatchDrawerProps {
   appointment: AppointmentDetailView | null
   payments: PaymentDetailView[]
   technicians: UserWithRole[]
-  techProfiles: TechnicianProfileRow[]
   allAppointments: AppointmentDetailView[]
   open: boolean
   initialTab?: AdminDrawerTab
@@ -120,7 +120,6 @@ function TicketDispatchDrawerBody({
   appointment,
   payments,
   technicians,
-  techProfiles,
   allAppointments,
   open,
   initialTab = 'dispatch',
@@ -182,7 +181,6 @@ function TicketDispatchDrawerBody({
 
   const selectedPayMethod = useWatch({ control: paymentForm.control, name: 'payment_method' })
 
-  const techProfileMap = new Map(techProfiles.map((tp) => [tp.technician_id, tp]))
   const summary = getTicketPaymentSummary(ticket)
   const serviceLabel =
     SERVICE_TYPES.find((s) => s.value === ticket.service_type)?.label ?? ticket.service_type
@@ -335,6 +333,19 @@ function TicketDispatchDrawerBody({
     })
   }
 
+  function handleInitiateRefund() {
+    if (!ticket) return
+    setFeedback(null)
+    startTransition(async () => {
+      const result = await adminRequestRefundAction(ticket.ticket_id)
+      setFeedback(
+        result.success
+          ? { type: 'success', message: result.message }
+          : { type: 'error', message: result.error }
+      )
+    })
+  }
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="w-full sm:max-w-xl overflow-y-auto p-0 flex flex-col">
@@ -346,11 +357,10 @@ function TicketDispatchDrawerBody({
             <TicketSourceBadge source={ticket.ticket_source} />
           </div>
           <SheetTitle className="text-left text-lg text-white">
-            {ticket.customer_first_name} {ticket.customer_last_name} — {ticket.appliance_brand}{' '}
-            {ticket.appliance_category}
+            {ticket.customer_first_name} {ticket.customer_last_name} — {getApplianceDisplayName(ticket)}
           </SheetTitle>
           <SheetDescription className="text-left text-xs text-slate-300">
-            {serviceLabel} &middot; Model {ticket.appliance_model_number} ({ticket.appliance_serial_number})
+            {serviceLabel} &middot; {ticket.appliance_brand} Model {ticket.appliance_model_number} ({ticket.appliance_serial_number})
           </SheetDescription>
         </SheetHeader>
 
@@ -437,13 +447,10 @@ function TicketDispatchDrawerBody({
                     </SelectTrigger>
                     <SelectContent>
                       {technicians.map((tech) => {
-                        const tp = techProfileMap.get(tech.user_id)
                         const load = getTechDailyLoad(tech.user_id, selectedDate)
-                        const maxJobs = tp?.max_daily_jobs ?? 4
-                        const avail = tp ? getTechAvailabilityLabel(tp.availability_status) : 'Available'
                         return (
                           <SelectItem key={tech.user_id} value={tech.user_id}>
-                            {formatFullName(tech)} — {avail} ({load}/{maxJobs} jobs)
+                            {formatFullName(tech)} — {tech.branch_location || 'Unassigned'} ({load} visit{load === 1 ? '' : 's'} that day)
                           </SelectItem>
                         )
                       })}
@@ -715,7 +722,7 @@ function TicketDispatchDrawerBody({
 
           {activeTab === 'billing' && (
             <div className="space-y-5">
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 rounded-xl border border-border bg-muted/30 p-3 text-xs">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5 rounded-xl border border-border bg-muted/30 p-3 text-xs">
                 <div>
                   <p className="text-muted-foreground">Estimated</p>
                   <p className="mt-0.5 font-semibold tabular-nums">{formatPHP(ticket.estimated_cost_php)}</p>
@@ -724,6 +731,12 @@ function TicketDispatchDrawerBody({
                   <p className="text-muted-foreground">Final Bill</p>
                   <p className="mt-0.5 font-semibold tabular-nums">
                     {ticket.final_cost_php !== null ? formatPHP(ticket.final_cost_php) : 'Pending'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">Service Fee</p>
+                  <p className="mt-0.5 font-semibold tabular-nums" title="Non-refundable booking/dispatch fee">
+                    {formatPHP(summary.serviceFeePhp)}
                   </p>
                 </div>
                 <div>
@@ -739,6 +752,47 @@ function TicketDispatchDrawerBody({
                   </p>
                 </div>
               </div>
+
+              {(summary.refundRequestedPhp > 0 || summary.refundedPhp > 0) && (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-ink">
+                  {summary.refundRequestedPhp > 0 && (
+                    <span className="font-semibold">
+                      Refund Requested: {formatPHP(summary.refundRequestedPhp)} (settle in Payment Ledger)
+                    </span>
+                  )}
+                  {summary.refundedPhp > 0 && (
+                    <span className="font-semibold text-emerald-800">
+                      Refunded: {formatPHP(summary.refundedPhp)}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {ticket.status === 'cancelled' && summary.canRequestRefund && (
+                <div className="rounded-xl border border-primary/30 bg-primary-tint/40 p-3.5 text-xs space-y-2.5">
+                  <div>
+                    <p className="font-semibold text-foreground">
+                      Eligible for Partial Refund ({formatPHP(summary.refundableRemainingPhp)})
+                    </p>
+                    <p className="mt-0.5 text-muted-foreground">
+                      After deducting the non-refundable {formatPHP(summary.serviceFeePhp)} service fee from {formatPHP(summary.verifiedPaid)} verified paid, {formatPHP(summary.refundableRemainingPhp)} can be refunded. Open Payment Ledger after initiating to finalize disbursement.
+                    </p>
+                  </div>
+                  <ConfirmationDialog
+                    trigger={
+                      <Button type="button" size="sm" disabled={isPending}>
+                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Initiate Refund ({formatPHP(summary.refundableRemainingPhp)})</span>
+                      </Button>
+                    }
+                    title={`Initiate refund for ${ticket.ticket_id}?`}
+                    description={`Flags ${formatPHP(summary.refundableRemainingPhp)} as Refund Requested (preserving the non-refundable ${formatPHP(summary.serviceFeePhp)} service fee). Disbursement can then be finalized in Payment Ledger.`}
+                    confirmLabel="Initiate Refund"
+                    isPending={isPending}
+                    onConfirm={handleInitiateRefund}
+                  />
+                </div>
+              )}
 
               <div className="space-y-2">
                 <h3 className="font-heading text-sm font-bold text-foreground">Recorded Payments</h3>
@@ -756,12 +810,19 @@ function TicketDispatchDrawerBody({
                             <StatusBadge status={pay.payment_status} />
                           </div>
                           <p className="mt-1 font-semibold tabular-nums text-foreground">
-                            {formatPHP(pay.amount_php)} &middot; {pay.payment_method}
+                            {formatPHP(pay.amount_php)} &middot; {pay.payment_method || 'Online'}
                           </p>
                           <p className="text-muted-foreground">
                             {formatManilaDate(pay.payment_date)}
                             {pay.reference_no ? ` · Ref: ${pay.reference_no}` : ''}
                           </p>
+                          {Number(pay.refund_amount_php ?? 0) > 0 && (
+                            <p className="mt-0.5 text-[11px] font-medium text-amber-ink">
+                              Refund {pay.payment_status === 'refunded' ? 'Processed' : 'Requested'}:{' '}
+                              {formatPHP(pay.refund_amount_php)}
+                              {pay.refund_reference_no ? ` · Refund Ref: ${pay.refund_reference_no}` : ''}
+                            </p>
+                          )}
                         </div>
                         <div className="flex items-center gap-1.5">
                           {pay.payment_status === 'pending_verification' && (
@@ -776,20 +837,22 @@ function TicketDispatchDrawerBody({
                               <span>Verify</span>
                             </Button>
                           )}
-                          {pay.payment_status !== 'cancelled' && (
-                            <ConfirmationDialog
-                              trigger={
-                                <Button type="button" size="sm" variant="ghost" aria-label={`Cancel ${pay.payment_id}`}>
-                                  <XCircle className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
-                                </Button>
-                              }
-                              title={`Cancel payment ${pay.payment_id}?`}
-                              description="Marks this payment as cancelled and recalculates ticket balance."
-                              confirmLabel="Cancel Payment"
-                              isPending={isPending}
-                              onConfirm={() => handleCancelPayment(pay.payment_id)}
-                            />
-                          )}
+                          {pay.payment_status !== 'cancelled' &&
+                            pay.payment_status !== 'refunded' &&
+                            pay.payment_status !== 'refund_requested' && (
+                              <ConfirmationDialog
+                                trigger={
+                                  <Button type="button" size="sm" variant="ghost" aria-label={`Cancel ${pay.payment_id}`}>
+                                    <XCircle className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
+                                  </Button>
+                                }
+                                title={`Cancel payment ${pay.payment_id}?`}
+                                description="Marks this payment as cancelled and recalculates ticket balance."
+                                confirmLabel="Cancel Payment"
+                                isPending={isPending}
+                                onConfirm={() => handleCancelPayment(pay.payment_id)}
+                              />
+                            )}
                         </div>
                       </li>
                     ))}

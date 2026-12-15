@@ -84,7 +84,6 @@ async function TechnicianJobsContent({
     <TechnicianJobsView
       key={`${initialTab}:${params.ticket ?? ''}:${params.payment_success ?? ''}:${params.payment_cancelled ?? ''}`}
       techId={profile.user_id}
-      availabilityStatus={profile.technician_profile?.availability_status ?? 'available'}
       repairs={repairs}
       appointments={appointments}
       payments={payments}

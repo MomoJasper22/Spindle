@@ -29,43 +29,6 @@ export async function completeOnboardingAction(
   const supabase = await createClient()
   const normalizedPhone = normalizePHPhone(parsed.data.phone)
 
-  // Persist technician credentials & proposed specializations BEFORE flipping is_onboarded = true
-  // so the post-onboarding field-lock trigger allows initial credential submission.
-  if (profile.role === 'technician') {
-    const { data: existingTechProfile } = await supabase
-      .from('technician_profiles')
-      .select('tech_profile_id')
-      .eq('technician_id', profile.user_id)
-      .maybeSingle()
-
-    const techPayload = {
-      certification_no: parsed.data.certification_no?.trim() || null,
-      proposed_specializations: parsed.data.proposed_specializations ?? [],
-    }
-
-    const { error: techError } = existingTechProfile
-      ? await supabase
-          .from('technician_profiles')
-          .update(techPayload)
-          .eq('technician_id', profile.user_id)
-      : await supabase.from('technician_profiles').insert({
-          technician_id: profile.user_id,
-          ...techPayload,
-        })
-
-    if (techError) {
-      await logServerError({
-        source: 'completeOnboardingAction.techProfile',
-        error: techError,
-        userId: profile.user_id,
-      })
-      return {
-        success: false,
-        error: formatAppError(techError, 'Failed to save technician credentials.'),
-      }
-    }
-  }
-
   const { error: updateUserError } = await supabase
     .from('users')
     .update({
@@ -76,7 +39,13 @@ export async function completeOnboardingAction(
       address_city: parsed.data.address_city,
       address_province: parsed.data.address_province,
       address_zip_code: parsed.data.address_zip_code,
-      ...(profile.role === 'technician' ? { nickname: parsed.data.nickname?.trim() || null } : {}),
+      ...(profile.role === 'technician'
+        ? {
+            nickname: parsed.data.nickname?.trim() || null,
+            certification_no: parsed.data.certification_no?.trim() || null,
+            proposed_specializations: parsed.data.proposed_specializations ?? [],
+          }
+        : {}),
       is_onboarded: true,
     })
     .eq('user_id', profile.user_id)

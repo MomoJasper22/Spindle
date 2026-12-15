@@ -39,7 +39,7 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { FormBanner } from '@/components/shared/form-banner'
 import { StatusBadge, TicketSourceBadge } from '@/components/shared/status-badge'
-import { PAYMENT_METHODS, TIME_SLOTS } from '@/lib/constants'
+import { PAYMENT_METHODS, SERVICE_FEE_LABEL, TIME_SLOTS, getApplianceDisplayName } from '@/lib/constants'
 import {
   formatAddress,
   formatManilaDate,
@@ -52,6 +52,7 @@ import { cn } from '@/lib/utils'
 import {
   createTechnicianPayMongoCheckoutAction,
   recordOnsitePaymentAction,
+  technicianVerifyApplianceAction,
   updateTechnicianAppointmentAction,
   updateTechnicianRepairAction,
   verifyTechnicianPayMongoCheckoutAction,
@@ -62,10 +63,12 @@ import {
   technicianPayMongoCheckoutSchema,
   technicianPaymentSchema,
   technicianRepairUpdateSchema,
+  technicianVerifyApplianceSchema,
   type TechnicianAppointmentActionInput,
   type TechnicianPayMongoCheckoutInput,
   type TechnicianPaymentInput,
   type TechnicianRepairUpdateInput,
+  type TechnicianVerifyApplianceInput,
 } from '../schemas/technician-schemas'
 
 export type WorkbenchSectionTab = 'work' | 'billing' | 'collect'
@@ -188,8 +191,25 @@ export function JobWorkbenchDrawer({
     },
   })
 
+  const verifyForm = useForm<TechnicianVerifyApplianceInput>({
+    resolver: zodResolver(technicianVerifyApplianceSchema),
+    mode: 'onBlur',
+    defaultValues: {
+      ticket_id: ticket?.ticket_id ?? '',
+      appliance_id: ticket?.appliance_id ?? '',
+      model_number: ticket?.appliance_model_number ?? '',
+      serial_number: ticket?.appliance_serial_number ?? '',
+      purchase_date: '',
+      purchase_date_unknown: Boolean(ticket?.purchase_date_unknown),
+    },
+  })
+
   const selectedMethod = useWatch({ control: paymentForm.control, name: 'payment_method' })
   const watchedStatus = useWatch({ control: repairForm.control, name: 'status' })
+  const watchedPurchaseUnknown = useWatch({
+    control: verifyForm.control,
+    name: 'purchase_date_unknown',
+  })
 
   React.useEffect(() => {
     if (!job || !ticket) return
@@ -229,7 +249,16 @@ export function JobWorkbenchDrawer({
         remarks: appointment.remarks ?? '',
       })
     }
-  }, [job, ticket, appointment, open, repairForm, paymentForm, paymongoForm, rescheduleForm])
+
+    verifyForm.reset({
+      ticket_id: ticket.ticket_id,
+      appliance_id: ticket.appliance_id,
+      model_number: ticket.appliance_model_number,
+      serial_number: ticket.appliance_serial_number,
+      purchase_date: '',
+      purchase_date_unknown: Boolean(ticket.purchase_date_unknown),
+    })
+  }, [job, ticket, appointment, open, repairForm, paymentForm, paymongoForm, rescheduleForm, verifyForm])
 
   React.useEffect(() => {
     if (selectedMethod === 'Cash') {
@@ -390,6 +419,19 @@ export function JobWorkbenchDrawer({
     })
   }
 
+  function onVerifyApplianceSubmit(values: TechnicianVerifyApplianceInput) {
+    if (!ticket) return
+    setFeedback(null)
+    startTransition(async () => {
+      const result = await technicianVerifyApplianceAction(values)
+      setFeedback(
+        result.success
+          ? { ticketId: ticket.ticket_id, type: 'success', message: result.message }
+          : { ticketId: ticket.ticket_id, type: 'error', message: result.error }
+      )
+    })
+  }
+
   function handleOpenChange(nextOpen: boolean) {
     if (!nextOpen) {
       setFeedback(null)
@@ -460,7 +502,7 @@ export function JobWorkbenchDrawer({
             {ticket.customer_first_name} {ticket.customer_last_name}
           </SheetTitle>
           <SheetDescription className="text-foreground font-medium">
-            {ticket.appliance_brand} {ticket.appliance_category} &middot;{' '}
+            {getApplianceDisplayName(ticket)} ({ticket.appliance_brand} {ticket.appliance_category}) &middot;{' '}
             {humanizeLabel(ticket.service_type)}
           </SheetDescription>
 
@@ -657,6 +699,109 @@ export function JobWorkbenchDrawer({
               </Button>
             </form>
 
+            {/* Appliance Verification After First Visit */}
+            <form
+              onSubmit={verifyForm.handleSubmit(onVerifyApplianceSubmit)}
+              className="space-y-3 rounded-xl border border-border bg-card p-4"
+              noValidate
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                  <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
+                  <span>Appliance Inspection &amp; Verification</span>
+                </div>
+                <StatusBadge status={ticket.appliance_registration_status} />
+              </div>
+
+              {['in_progress', 'awaiting_payment', 'completed'].includes(ticket.status) ? (
+                <>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <Label htmlFor="wb-app-model" className="text-xs">
+                        Model Number
+                      </Label>
+                      <Input
+                        id="wb-app-model"
+                        {...verifyForm.register('model_number')}
+                        aria-invalid={Boolean(verifyForm.formState.errors.model_number)}
+                      />
+                      {verifyForm.formState.errors.model_number && (
+                        <p className="text-xs text-destructive">
+                          {verifyForm.formState.errors.model_number.message}
+                        </p>
+                      )}
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="wb-app-serial" className="text-xs">
+                        Serial Number
+                      </Label>
+                      <Input
+                        id="wb-app-serial"
+                        {...verifyForm.register('serial_number')}
+                        aria-invalid={Boolean(verifyForm.formState.errors.serial_number)}
+                      />
+                      {verifyForm.formState.errors.serial_number && (
+                        <p className="text-xs text-destructive">
+                          {verifyForm.formState.errors.serial_number.message}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label htmlFor="wb-app-date" className="text-xs">
+                        Purchase Date (optional)
+                      </Label>
+                      <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
+                        <input
+                          type="checkbox"
+                          className="h-3.5 w-3.5 rounded border-border accent-primary"
+                          checked={Boolean(watchedPurchaseUnknown)}
+                          onChange={(e) => {
+                            const checked = e.target.checked
+                            verifyForm.setValue('purchase_date_unknown', checked, {
+                              shouldDirty: true,
+                            })
+                            if (checked) {
+                              verifyForm.setValue('purchase_date', '', { shouldDirty: true })
+                            }
+                          }}
+                        />
+                        <span>Cannot recall (N/A)</span>
+                      </label>
+                    </div>
+                    <Input
+                      id="wb-app-date"
+                      type="date"
+                      disabled={Boolean(watchedPurchaseUnknown)}
+                      {...verifyForm.register('purchase_date')}
+                    />
+                  </div>
+
+                  <Button type="submit" variant="outline" disabled={isPending} className="w-full">
+                    {isPending ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    <span>
+                      {ticket.appliance_registration_status === 'verified'
+                        ? 'Update Verified Unit Details'
+                        : 'Verify Appliance After Visit'}
+                    </span>
+                  </Button>
+                </>
+              ) : (
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    Start this repair visit to edit model/serial stickers and verify this appliance.
+                  </span>
+                </p>
+              )}
+            </form>
+
             {appointment && isAppointmentActive && (
               <div className="rounded-xl border border-border bg-muted/20 p-3.5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
@@ -800,6 +945,12 @@ export function JobWorkbenchDrawer({
 
               <div className="space-y-2 border-t border-dashed border-border pt-3 text-sm tabular-nums">
                 <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">{SERVICE_FEE_LABEL}</span>
+                  <span className="font-medium text-foreground">
+                    {formatPHP(paymentSummary.serviceFeePhp)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">Final agreed price</span>
                   <span className="font-semibold text-foreground">
                     {paymentSummary.hasFinalBill ? formatPHP(paymentSummary.targetTotal) : 'Not set yet'}
@@ -811,6 +962,22 @@ export function JobWorkbenchDrawer({
                     {formatPHP(paymentSummary.verifiedPaid)}
                   </span>
                 </div>
+                {paymentSummary.refundedPhp > 0 && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted-foreground">Refunded</span>
+                    <span className="font-semibold text-sky-700">
+                      {formatPHP(paymentSummary.refundedPhp)}
+                    </span>
+                  </div>
+                )}
+                {paymentSummary.hasRefundPending && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted-foreground">Refund requested</span>
+                    <span className="font-medium text-amber-700">
+                      {formatPHP(paymentSummary.refundRequestedPhp)}
+                    </span>
+                  </div>
+                )}
                 {paymentSummary.pendingPaid > 0 && (
                   <div className="flex items-center justify-between">
                     <span className="text-muted-foreground">Pending admin verification</span>

@@ -6,7 +6,6 @@ import {
   getAdminAppointments,
   getAdminPayments,
   getAdminRepairs,
-  getAdminTechProfiles,
   getAdminUsers,
 } from '@/lib/data/portal-data'
 import { AdminRepairsPanel, type WorkflowViewTab } from '@/features/admin/components/repairs-panel'
@@ -47,12 +46,11 @@ async function AdminRepairsContent({
 }) {
   const [profile, params] = await Promise.all([requireAdminFeature('repairs'), searchParams])
 
-  const [repairs, appointments, payments, users, techProfiles, appliances] = await Promise.all([
+  const [repairs, appointments, payments, users, appliances] = await Promise.all([
     getAdminRepairs(),
     getAdminAppointments(),
     getAdminPayments(),
     getAdminUsers(),
-    getAdminTechProfiles(),
     getAdminAppliances(),
   ])
 
@@ -75,11 +73,11 @@ async function AdminRepairsContent({
         adminId={profile.user_id}
         adminFirstName={profile.first_name}
         adminPermissions={profile.admin_permissions}
+        adminIsSystemAdmin={profile.is_system_admin}
         repairs={repairs}
         appointments={appointments}
         payments={payments}
         users={users}
-        techProfiles={techProfiles}
         appliances={appliances}
       />
 
@@ -89,7 +87,6 @@ async function AdminRepairsContent({
         appointments={appointments}
         payments={payments}
         users={users}
-        techProfiles={techProfiles}
         appliances={appliances}
         initialStatusFilter={initialStatusFilter}
         initialView={initialView}

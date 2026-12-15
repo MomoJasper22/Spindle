@@ -3,7 +3,6 @@
 import * as React from 'react'
 import dynamic from 'next/dynamic'
 import { FormBanner } from '@/components/shared/form-banner'
-import type { TechAvailabilityStatus } from '@/lib/constants'
 import type {
   AppointmentDetailView,
   PaymentDetailView,
@@ -11,7 +10,6 @@ import type {
 } from '@/types/database'
 import { buildTechnicianJobItems } from '../lib/technician-jobs'
 import { PipelinePanel, type JobsTabKey } from './pipeline-panel'
-import { TechnicianAvailabilityControl } from './technician-availability-control'
 import type { WorkbenchSectionTab } from './diagnostic-drawer'
 import { seedTechnicianCache } from '../lib/technician-portal-cache'
 
@@ -24,7 +22,6 @@ const JobWorkbenchDrawer = dynamic(
 
 interface TechnicianJobsViewProps {
   techId?: string
-  availabilityStatus: TechAvailabilityStatus
   repairs: RepairDetailView[]
   appointments: AppointmentDetailView[]
   payments: PaymentDetailView[]
@@ -36,7 +33,6 @@ interface TechnicianJobsViewProps {
 
 export function TechnicianJobsView({
   techId,
-  availabilityStatus,
   repairs,
   appointments,
   payments,
@@ -49,21 +45,17 @@ export function TechnicianJobsView({
     if (techId) {
       seedTechnicianCache({
         techId,
-        availabilityStatus,
         repairs,
         appointments,
         payments,
       })
     }
-  }, [techId, availabilityStatus, repairs, appointments, payments])
+  }, [techId, repairs, appointments, payments])
   const [activeTab, setActiveTab] = React.useState<JobsTabKey>(initialTab)
   const [selectedTicketId, setSelectedTicketId] = React.useState<string | null>(initialTicketId)
   const [drawerSection, setDrawerSection] =
     React.useState<WorkbenchSectionTab>(initialDrawerSection)
-  const [statusNotice, setStatusNotice] = React.useState<{
-    type: 'error' | 'success'
-    message: string
-  } | null>(initialNotice)
+  const statusNotice = initialNotice
 
   const jobs = React.useMemo(
     () => buildTechnicianJobItems(repairs, appointments, payments),
@@ -79,20 +71,13 @@ export function TechnicianJobsView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-            My Jobs
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Manage visit schedules, diagnostics, final billing, and PayMongo or cash collections.
-          </p>
-        </div>
-
-        <TechnicianAvailabilityControl
-          availabilityStatus={availabilityStatus}
-          onError={(err) => setStatusNotice(err ? { type: 'error', message: err } : null)}
-        />
+      <div>
+        <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+          My Jobs
+        </h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Manage visit schedules, diagnostics, final billing, and PayMongo or cash collections.
+        </p>
       </div>
 
       {statusNotice && <FormBanner type={statusNotice.type} message={statusNotice.message} />}

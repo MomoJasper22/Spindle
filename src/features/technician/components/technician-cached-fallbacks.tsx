@@ -23,31 +23,6 @@ export function TechnicianDashboardFallback() {
   const cached = useTechnicianPortalCache()
   if (
     !cached?.techDisplayName ||
-    !cached.availabilityStatus ||
-    !cached.repairs ||
-    !cached.appointments ||
-    !cached.payments ||
-    !cached.notifications
-  ) {
-    return <PortalContentSkeleton />
-  }
-
-  return (
-    <TechnicianOverviewView
-      techDisplayName={cached.techDisplayName}
-      availabilityStatus={cached.availabilityStatus}
-      repairs={cached.repairs}
-      appointments={cached.appointments}
-      payments={cached.payments}
-      notifications={cached.notifications}
-    />
-  )
-}
-
-export function TechnicianJobsFallback() {
-  const cached = useTechnicianPortalCache()
-  if (
-    !cached?.availabilityStatus ||
     !cached.repairs ||
     !cached.appointments ||
     !cached.payments
@@ -56,8 +31,23 @@ export function TechnicianJobsFallback() {
   }
 
   return (
+    <TechnicianOverviewView
+      techDisplayName={cached.techDisplayName}
+      repairs={cached.repairs}
+      appointments={cached.appointments}
+      payments={cached.payments}
+    />
+  )
+}
+
+export function TechnicianJobsFallback() {
+  const cached = useTechnicianPortalCache()
+  if (!cached?.repairs || !cached.appointments || !cached.payments) {
+    return <PortalContentSkeleton />
+  }
+
+  return (
     <TechnicianJobsView
-      availabilityStatus={cached.availabilityStatus}
       repairs={cached.repairs}
       appointments={cached.appointments}
       payments={cached.payments}

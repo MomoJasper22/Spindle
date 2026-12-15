@@ -9,13 +9,15 @@ import {
   type AdminFeatureKey,
   type UserRole,
 } from '@/lib/constants'
-import type { TechnicianProfileRow, UserRow } from '@/types/database'
+import type { UserRow } from '@/types/database'
 
 export interface AuthenticatedUserProfile extends UserRow {
   role: UserRole
   avatar_position: AvatarPosition
   admin_permissions: AdminFeatureKey[] | null
-  technician_profile: TechnicianProfileRow | null
+  specializations: string[]
+  proposed_specializations: string[]
+  is_system_admin: boolean
 }
 
 export function isFullAdmin(profile: Pick<AuthenticatedUserProfile, 'role' | 'admin_permissions'>): boolean {
@@ -70,7 +72,7 @@ async function fetchUserProfileByAuthId(
   const { data: profile } = await supabase
     .from('users')
     .select(
-      'user_id, auth_user_id, first_name, last_name, middle_name, nickname, email, phone, user_type_id, branch_location, avatar_url, avatar_position, admin_permissions, address_street, address_barangay, address_city, address_province, address_zip_code, is_onboarded, is_active, created_at, updated_at, user_types(type_name)'
+      'user_id, auth_user_id, first_name, last_name, middle_name, nickname, email, phone, user_type_id, branch_location, avatar_url, avatar_position, admin_permissions, specializations, proposed_specializations, certification_no, is_system_admin, address_street, address_barangay, address_city, address_province, address_zip_code, is_onboarded, is_active, created_at, updated_at, user_types(type_name)'
     )
     .eq('auth_user_id', authUserId)
     .maybeSingle()
@@ -85,16 +87,6 @@ async function fetchUserProfileByAuthId(
 
   if (!rawRole) {
     return null
-  }
-
-  let techProfile: TechnicianProfileRow | null = null
-  if (rawRole === 'technician') {
-    const { data: tp } = await supabase
-      .from('technician_profiles')
-      .select('*')
-      .eq('technician_id', profile.user_id)
-      .maybeSingle()
-    techProfile = tp as TechnicianProfileRow | null
   }
 
   const { user_types: _ignored, ...rest } = profile as UserRow & {
@@ -122,7 +114,11 @@ async function fetchUserProfileByAuthId(
     admin_permissions: Array.isArray(rest.admin_permissions)
       ? (rest.admin_permissions as AdminFeatureKey[])
       : null,
-    technician_profile: techProfile,
+    specializations: Array.isArray(rest.specializations) ? rest.specializations : [],
+    proposed_specializations: Array.isArray(rest.proposed_specializations)
+      ? rest.proposed_specializations
+      : [],
+    is_system_admin: Boolean(rest.is_system_admin),
   }
 }
 

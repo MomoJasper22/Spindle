@@ -7,8 +7,6 @@ import type {
   NotificationRow,
   PaymentDetailView,
   RepairDetailView,
-  TechnicianProfileRow,
-  TechnicianStatusLogRow,
   UserWithRole,
 } from '@/types/database'
 
@@ -16,13 +14,12 @@ export interface AdminPortalCacheData {
   adminId?: string
   adminFirstName?: string
   adminPermissions?: AdminFeatureKey[] | null
+  adminIsSystemAdmin?: boolean
   users?: UserWithRole[]
-  techProfiles?: TechnicianProfileRow[]
   appliances?: CustomerApplianceRow[]
   repairs?: RepairDetailView[]
   appointments?: AppointmentDetailView[]
   payments?: PaymentDetailView[]
-  statusLogs?: TechnicianStatusLogRow[]
   notifications?: NotificationRow[]
 }
 
@@ -59,13 +56,12 @@ export function seedAdminCache(patch: AdminPortalCacheData): void {
   if (patch.adminId !== undefined) next.adminId = patch.adminId
   if (patch.adminFirstName !== undefined) next.adminFirstName = patch.adminFirstName
   if (patch.adminPermissions !== undefined) next.adminPermissions = patch.adminPermissions
+  if (patch.adminIsSystemAdmin !== undefined) next.adminIsSystemAdmin = patch.adminIsSystemAdmin
   if (patch.users !== undefined) next.users = patch.users
-  if (patch.techProfiles !== undefined) next.techProfiles = patch.techProfiles
   if (patch.appliances !== undefined) next.appliances = patch.appliances
   if (patch.repairs !== undefined) next.repairs = patch.repairs
   if (patch.appointments !== undefined) next.appointments = patch.appointments
   if (patch.payments !== undefined) next.payments = patch.payments
-  if (patch.statusLogs !== undefined) next.statusLogs = patch.statusLogs
   if (patch.notifications !== undefined) next.notifications = patch.notifications
 
   store = next

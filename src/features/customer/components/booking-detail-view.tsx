@@ -13,6 +13,7 @@ import {
   MapPin,
   Phone,
   Receipt,
+  RotateCcw,
   UserCheck,
   Wrench,
   XCircle,
@@ -40,7 +41,7 @@ import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
 import { FormBanner } from '@/components/shared/form-banner'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge, TicketSourceBadge } from '@/components/shared/status-badge'
-import { SERVICE_TYPES, TIME_SLOTS } from '@/lib/constants'
+import { SERVICE_FEE_LABEL, SERVICE_TYPES, TIME_SLOTS, getApplianceDisplayName } from '@/lib/constants'
 import {
   formatManilaDate,
   formatPHPhone,
@@ -56,6 +57,7 @@ import type {
 } from '@/types/database'
 import {
   cancelRepairTicketAction,
+  customerRequestRefundAction,
   rescheduleAppointmentAction,
 } from '../actions/customer-actions'
 import {
@@ -147,6 +149,18 @@ export function BookingDetailView({
     })
   }
 
+  function handleRequestRefund() {
+    setFeedback(null)
+    startTransition(async () => {
+      const result = await customerRequestRefundAction(repair.ticket_id)
+      if (result.success) {
+        setFeedback({ type: 'success', message: result.message })
+      } else {
+        setFeedback({ type: 'error', message: result.error })
+      }
+    })
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -170,10 +184,10 @@ export function BookingDetailView({
           <div>
             <p className="text-xs font-medium text-[#CBD5E1]">{serviceLabel}</p>
             <h1 className="mt-1 font-heading text-2xl font-bold">
-              {repair.appliance_brand} {repair.appliance_category}
+              {getApplianceDisplayName(repair)}
             </h1>
             <p className="mt-0.5 text-xs text-[#94A3B8]">
-              Model {repair.appliance_model_number} &middot; Ref {repair.ticket_id}
+              {repair.appliance_brand} {repair.appliance_category} &middot; Model {repair.appliance_model_number} &middot; Ref {repair.ticket_id}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -363,6 +377,13 @@ export function BookingDetailView({
               </div>
 
               <div className="flex items-center justify-between border-b border-dashed border-border pb-2.5">
+                <span className="text-muted-foreground">{SERVICE_FEE_LABEL}</span>
+                <span className="font-medium tabular-nums">
+                  {formatPHP(paymentSummary.serviceFeePhp)}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between border-b border-dashed border-border pb-2.5">
                 <span className="text-muted-foreground">Final agreed price</span>
                 <span className="font-semibold tabular-nums">
                   {repair.final_cost_php !== null ? formatPHP(repair.final_cost_php) : 'Pending checkup'}
@@ -376,6 +397,15 @@ export function BookingDetailView({
                 </span>
               </div>
 
+              {paymentSummary.refundedPhp > 0 && (
+                <div className="flex items-center justify-between border-b border-dashed border-border pb-2.5">
+                  <span className="text-muted-foreground">Refunded</span>
+                  <span className="font-semibold tabular-nums text-sky-700">
+                    {formatPHP(paymentSummary.refundedPhp)}
+                  </span>
+                </div>
+              )}
+
               {repair.pending_paid_php > 0 && (
                 <div className="flex items-center justify-between border-b border-dashed border-border pb-2.5">
                   <span className="text-muted-foreground">Waiting for confirmation</span>
@@ -388,7 +418,7 @@ export function BookingDetailView({
               <div className="flex items-center justify-between pt-1">
                 <span className="font-semibold text-foreground">Remaining balance</span>
                 <span className="font-heading text-lg font-bold tabular-nums text-foreground">
-                  {formatPHP(balance)}
+                  {repair.status === 'cancelled' ? formatPHP(0) : formatPHP(balance)}
                 </span>
               </div>
 
@@ -399,13 +429,37 @@ export function BookingDetailView({
                     <span>Pay {formatPHP(paymentSummary.payableRemaining)} via PayMongo</span>
                   </Link>
                 </Button>
+              ) : paymentSummary.canRequestRefund ? (
+                <div className="mt-2 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                  <p>
+                    Eligible refund: <strong>{formatPHP(paymentSummary.refundableRemainingPhp)}</strong> (after retaining {formatPHP(paymentSummary.serviceFeePhp)} non-refundable service fee).
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={isPending}
+                    onClick={handleRequestRefund}
+                    className="w-full"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Request Refund ({formatPHP(paymentSummary.refundableRemainingPhp)})</span>
+                  </Button>
+                </div>
+              ) : paymentSummary.hasRefundPending ? (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+                  Refund request of {formatPHP(paymentSummary.refundRequestedPhp)} is being processed by our team.
+                </p>
+              ) : paymentSummary.refundedPhp > 0 ? (
+                <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-medium text-sky-900">
+                  {formatPHP(paymentSummary.refundedPhp)} has been refunded. {formatPHP(paymentSummary.serviceFeePhp)} non-refundable service fee was retained.
+                </p>
               ) : paymentSummary.isCoveredByPending ? (
                 <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
                   Your submitted payment already covers this balance and is being confirmed.
                 </p>
               ) : !paymentSummary.hasFinalBill && paidTotal > 0 && repair.status !== 'cancelled' ? (
                 <p className="rounded-lg border border-teal-200 bg-primary-tint/50 px-3 py-2 text-xs font-medium text-primary">
-                  Upfront booking fee paid. Any remaining balance will appear after your technician checks the unit.
+                  Non-refundable service fee paid. Any remaining balance will appear after your technician checks the unit.
                 </p>
               ) : null}
             </CardContent>
@@ -455,7 +509,7 @@ export function BookingDetailView({
             <DialogHeader>
               <DialogTitle>Move Your Visit Time</DialogTitle>
               <DialogDescription>
-                Choose a new date and time window for your {repair.appliance_brand} {repair.appliance_category}.
+                Choose a new date and time window for your {getApplianceDisplayName(repair)}.
               </DialogDescription>
             </DialogHeader>
 

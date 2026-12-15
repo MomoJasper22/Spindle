@@ -94,8 +94,8 @@ export function formatAppError(
 }
 
 /**
- * Best-effort server-side logger that writes operational failures into `public.error_logs`.
- * Never throws so callers can safely log inside catch/error branches.
+ * Best-effort server-side logger that writes operational failures as `system_error` notifications
+ * for active full-access administrators. Never throws so callers can safely log inside catch blocks.
  */
 export async function logServerError(options: {
   source: string
@@ -107,14 +107,37 @@ export async function logServerError(options: {
   try {
     const { code, message } = extractRawError(options.error)
     const admin = createAdminClient()
-    await admin.from('error_logs').insert({
-      source: options.source.slice(0, 100),
-      severity: options.severity ?? 'error',
-      error_code: code ? code.slice(0, 50) : null,
-      message: message || 'Unknown server error',
-      context: options.context ?? {},
-      user_id: options.userId ?? null,
-    })
+
+    const { data: fullAdmins } = await admin
+      .from('users')
+      .select('user_id')
+      .eq('user_type_id', 'UTP-ADMIN')
+      .eq('is_active', true)
+      .is('admin_permissions', null)
+
+    if (!fullAdmins || fullAdmins.length === 0) return
+
+    const notifSeverity = options.severity === 'warning' ? 'warning' : 'error'
+    const cleanSource = options.source.slice(0, 100)
+    const cleanCode = code ? code.slice(0, 50) : null
+    const cleanMessage = message || 'Unknown server error'
+    const rows = fullAdmins.map((a) => ({
+      recipient_id: a.user_id,
+      actor_id: options.userId ?? null,
+      type: 'system_error',
+      severity: notifSeverity,
+      title: `System Error: ${cleanSource}`.slice(0, 160),
+      message: cleanMessage,
+      entity_type: 'system',
+      entity_id: null,
+      action_url: '/admin/notifications?tab=errors',
+      error_source: cleanSource,
+      error_code: cleanCode,
+      error_context: options.context ?? {},
+      resolved: false,
+    }))
+
+    await admin.from('notifications').insert(rows)
   } catch {
     // Logging must never break user-facing error responses
   }

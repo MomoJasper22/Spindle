@@ -6,11 +6,11 @@ import {
   Clock,
   CreditCard,
   Phone,
+  RotateCcw,
   ShieldCheck,
   Smartphone,
   Store,
   UserCheck,
-  UtensilsCrossed,
   Wrench,
   XCircle,
 } from 'lucide-react'
@@ -27,7 +27,7 @@ const STATUS_MAP: Record<string, StatusConfig> = {
   pending: { label: 'Pending', variant: 'amber', icon: Clock },
   requested: { label: 'Requested', variant: 'amber', icon: Clock },
   pending_verification: { label: 'Pending Verification', variant: 'amber', icon: Clock },
-  busy: { label: 'Busy', variant: 'amber', icon: Clock },
+  refund_requested: { label: 'Refund Requested', variant: 'amber', icon: RotateCcw },
 
   confirmed: { label: 'Confirmed', variant: 'sky', icon: CalendarClock },
   rescheduled: { label: 'Rescheduled', variant: 'sky', icon: CalendarClock },
@@ -40,17 +40,16 @@ const STATUS_MAP: Record<string, StatusConfig> = {
 
   completed: { label: 'Completed', variant: 'emerald', icon: CheckCircle2 },
   verified: { label: 'Verified', variant: 'emerald', icon: ShieldCheck },
-  available: { label: 'Available', variant: 'emerald', icon: CheckCircle2 },
-  lunch: { label: 'Break', variant: 'sky', icon: UtensilsCrossed },
+  refunded: { label: 'Refunded', variant: 'sky', icon: RotateCcw },
   active: { label: 'Active', variant: 'emerald', icon: CheckCircle2 },
 
   cancelled: { label: 'Cancelled', variant: 'rose', icon: XCircle },
+  expired: { label: 'Expired', variant: 'slate', icon: XCircle },
   urgent: { label: 'Urgent', variant: 'rose', icon: AlertTriangle },
   inactive: { label: 'Inactive', variant: 'rose', icon: XCircle },
 
   low: { label: 'Low', variant: 'slate', icon: Clock },
   normal: { label: 'Normal', variant: 'sky', icon: Clock },
-  off_duty: { label: 'Off Duty', variant: 'slate', icon: XCircle },
 
   walk_in: { label: 'Walk-in', variant: 'secondary', icon: Store },
   phone: { label: 'On the Phone', variant: 'amber', icon: Phone },
@@ -69,6 +68,8 @@ const CUSTOMER_LABELS: Record<string, string> = {
   cancelled: 'Cancelled',
   rescheduled: 'Rescheduled',
   verified: 'Verified',
+  refund_requested: 'Refund Requested',
+  refunded: 'Refunded',
   high: 'Soon',
   low: 'Flexible',
   normal: 'Standard',

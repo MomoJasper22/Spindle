@@ -1,11 +1,12 @@
 'use client'
 
 import * as React from 'react'
-import { useForm, Controller } from 'react-hook-form'
+import { useForm, Controller, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Laptop, Loader2, Pencil, Plus, Search, ShieldCheck, Trash2, XCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -40,7 +41,9 @@ import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge } from '@/components/shared/status-badge'
 import {
   APPLIANCE_BRAND_SUGGESTIONS,
+  APPLIANCE_CATEGORIES,
   REGISTRATION_STATUSES,
+  getApplianceDisplayName,
   getDefaultApplianceIcon,
 } from '@/lib/constants'
 import { formatFullName, formatManilaDate, humanizeLabel } from '@/lib/formatters'
@@ -59,6 +62,7 @@ interface AppliancesPanelProps {
 
 export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps) {
   const [search, setSearch] = React.useState('')
+  const [categoryFilter, setCategoryFilter] = React.useState('all')
   const [statusFilter, setStatusFilter] = React.useState('all')
   const [dialogOpen, setDialogOpen] = React.useState(false)
   const [editing, setEditing] = React.useState<CustomerApplianceRow | null>(null)
@@ -75,25 +79,33 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
     mode: 'onBlur',
     defaultValues: {
       customer_id: customers[0]?.user_id ?? '',
+      appliance_name: '',
       brand: '',
       category: '' as AdminApplianceInput['category'],
       model_number: '',
       serial_number: '',
       purchase_date: '',
+      purchase_date_unknown: false,
       registration_status: 'verified',
       notes: '',
     },
   })
 
+  const purchaseDateUnknown = Boolean(
+    useWatch({ control: form.control, name: 'purchase_date_unknown' })
+  )
+
   function openCreate() {
     setEditing(null)
     form.reset({
       customer_id: customers[0]?.user_id ?? '',
+      appliance_name: '',
       brand: '',
       category: '' as AdminApplianceInput['category'],
       model_number: '',
       serial_number: '',
       purchase_date: '',
+      purchase_date_unknown: false,
       registration_status: 'verified',
       notes: '',
     })
@@ -105,11 +117,13 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
     setEditing(item)
     form.reset({
       customer_id: item.customer_id,
+      appliance_name: item.appliance_name ?? '',
       brand: item.brand,
       category: item.category as AdminApplianceInput['category'],
       model_number: item.model_number,
       serial_number: item.serial_number,
       purchase_date: item.purchase_date ?? '',
+      purchase_date_unknown: Boolean(item.purchase_date_unknown),
       registration_status: item.registration_status,
       notes: item.notes ?? '',
     })
@@ -119,8 +133,11 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
 
   function onSubmit(values: AdminApplianceInput) {
     setFeedback(null)
+    const isUnknownDate = Boolean(values.purchase_date_unknown)
     const payload: AdminApplianceInput = {
       ...values,
+      purchase_date: isUnknownDate ? '' : values.purchase_date,
+      purchase_date_unknown: isUnknownDate,
       icon: getDefaultApplianceIcon(values.category),
     }
     startTransition(async () => {
@@ -159,6 +176,7 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
   }
 
   const filtered = appliances.filter((a) => {
+    if (categoryFilter !== 'all' && a.category !== categoryFilter) return false
     if (statusFilter !== 'all' && a.registration_status !== statusFilter) return false
     const owner = userById.get(a.customer_id)
     const ownerName = owner ? formatFullName(owner).toLowerCase() : ''
@@ -166,6 +184,7 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
     if (!q) return true
     return (
       a.appliance_id.toLowerCase().includes(q) ||
+      (a.appliance_name ?? '').toLowerCase().includes(q) ||
       a.brand.toLowerCase().includes(q) ||
       a.category.toLowerCase().includes(q) ||
       a.model_number.toLowerCase().includes(q) ||
@@ -192,8 +211,8 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
       <CardContent className="space-y-4">
         {feedback && !dialogOpen && <FormBanner type={feedback.type} message={feedback.message} />}
 
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <div className="relative flex-1 max-w-sm">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="relative flex-1 min-w-[220px] max-w-sm">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
               aria-hidden="true"
@@ -202,11 +221,25 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search serial, model, brand, customer..."
+              placeholder="Search name, serial, model, brand, customer..."
               aria-label="Search appliances"
               className="pl-9"
             />
           </div>
+
+          <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+            <SelectTrigger className="w-full sm:w-56" aria-label="Filter by appliance type">
+              <SelectValue placeholder="All Appliance Types" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Appliance Types</SelectItem>
+              {APPLIANCE_CATEGORIES.map((cat) => (
+                <SelectItem key={cat} value={cat}>
+                  {cat}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
           <Select value={statusFilter} onValueChange={setStatusFilter}>
             <SelectTrigger className="w-full sm:w-52" aria-label="Filter registration status">
@@ -253,10 +286,18 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
                             {item.appliance_id}
                           </span>
                           <p className="mt-0.5 font-semibold text-foreground">
-                            {item.brand} &middot; {item.model_number}
+                            {getApplianceDisplayName(item)}
                           </p>
                           <p className="text-xs text-muted-foreground">
-                            {item.category} &middot; SN {item.serial_number}
+                            {item.brand} &middot; {item.model_number} &middot; {item.category}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            SN {item.serial_number} &middot; Purchase:{' '}
+                            {item.purchase_date_unknown
+                              ? 'N/A'
+                              : item.purchase_date
+                                ? formatManilaDate(item.purchase_date)
+                                : 'Not set'}
                           </p>
                         </div>
                       </div>
@@ -336,17 +377,23 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
                               <ApplianceIcon icon={item.icon} category={item.category} className="h-7 w-7" />
                             </div>
                             <div>
-                              <p className="font-medium">
-                                {item.brand} &middot; {item.model_number}
+                              <p className="font-semibold text-foreground">
+                                {getApplianceDisplayName(item)}
                               </p>
-                              <p className="text-xs text-muted-foreground">{item.category}</p>
+                              <p className="text-xs text-muted-foreground">
+                                {item.brand} &middot; {item.model_number} &middot; {item.category}
+                              </p>
                             </div>
                           </div>
                         </TableCell>
                         <TableCell>
                           <p className="font-mono text-xs">{item.serial_number}</p>
                           <p className="text-xs text-muted-foreground">
-                            {item.purchase_date ? formatManilaDate(item.purchase_date) : 'No purchase date'}
+                            {item.purchase_date_unknown
+                              ? 'N/A'
+                              : item.purchase_date
+                                ? formatManilaDate(item.purchase_date)
+                                : 'No purchase date'}
                           </p>
                         </TableCell>
                         <TableCell>
@@ -453,6 +500,20 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
             </div>
 
             <div className="space-y-1.5">
+              <Label htmlFor="adm-app-name">Appliance Name (Display Label)</Label>
+              <Input
+                id="adm-app-name"
+                placeholder="e.g., Master Bedroom Daikin AC"
+                {...form.register('appliance_name')}
+              />
+              {form.formState.errors.appliance_name && (
+                <p role="alert" className="text-xs text-destructive">
+                  {form.formState.errors.appliance_name.message}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
               <Label htmlFor="adm-app-brand">Brand</Label>
               <Input id="adm-app-brand" list="adm-brands" {...form.register('brand')} />
               <datalist id="adm-brands">
@@ -515,7 +576,31 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="adm-app-date">Purchase Date</Label>
-                <Input id="adm-app-date" type="date" {...form.register('purchase_date')} />
+                <Input
+                  id="adm-app-date"
+                  type="date"
+                  disabled={purchaseDateUnknown}
+                  {...form.register('purchase_date')}
+                />
+                <label className="flex items-center gap-2 pt-1 text-xs text-muted-foreground cursor-pointer">
+                  <Controller
+                    name="purchase_date_unknown"
+                    control={form.control}
+                    render={({ field }) => (
+                      <Checkbox
+                        checked={Boolean(field.value)}
+                        onCheckedChange={(v) => {
+                          const checked = v === true
+                          field.onChange(checked)
+                          if (checked) {
+                            form.setValue('purchase_date', '')
+                          }
+                        }}
+                      />
+                    )}
+                  />
+                  <span>Customer cannot recall purchase date (N/A)</span>
+                </label>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="adm-app-status">Registration Status</Label>

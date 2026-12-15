@@ -5,7 +5,6 @@ import {
   getAdminAppliances,
   getAdminPayments,
   getAdminRepairs,
-  getAdminTechProfiles,
   getAdminUsers,
   getUserNotifications,
 } from '@/lib/data/portal-data'
@@ -22,9 +21,8 @@ export const metadata: Metadata = {
 async function AdminDashboardContent() {
   const profile = await requireAdminFeature('dashboard')
 
-  const [users, techProfiles, appliances, repairs, payments, notifications] = await Promise.all([
+  const [users, appliances, repairs, payments, notifications] = await Promise.all([
     getAdminUsers(),
-    getAdminTechProfiles(),
     getAdminAppliances(),
     getAdminRepairs(),
     getAdminPayments(),
@@ -47,7 +45,6 @@ async function AdminDashboardContent() {
         adminFirstName={profile.first_name}
         adminPermissions={profile.admin_permissions}
         users={users}
-        techProfiles={techProfiles}
         appliances={appliances}
         repairs={repairs}
         payments={payments}
@@ -56,7 +53,6 @@ async function AdminDashboardContent() {
 
       <ExecutiveSummaryPanel
         users={users}
-        techProfiles={techProfiles}
         appliances={appliances}
         repairs={repairs}
         payments={payments}

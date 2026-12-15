@@ -18,12 +18,10 @@ import { EmptyState } from '@/components/shared/empty-state'
 import { FormBanner } from '@/components/shared/form-banner'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge } from '@/components/shared/status-badge'
-import { NotificationsFeed } from '@/features/notifications/components/notifications-feed'
-import type { TechAvailabilityStatus } from '@/lib/constants'
+import { getApplianceDisplayName } from '@/lib/constants'
 import { formatManilaDate, formatPHPhone, formatPHP } from '@/lib/formatters'
 import type {
   AppointmentDetailView,
-  NotificationRow,
   PaymentDetailView,
   RepairDetailView,
 } from '@/types/database'
@@ -32,7 +30,6 @@ import {
   updateTechnicianRepairAction,
 } from '../actions/technician-actions'
 import { buildTechnicianJobItems, type TechnicianJobItem } from '../lib/technician-jobs'
-import { TechnicianAvailabilityControl } from './technician-availability-control'
 import { TechnicianKpiCards } from './technician-kpi-cards'
 import { seedTechnicianCache } from '../lib/technician-portal-cache'
 
@@ -44,35 +41,29 @@ const JobWorkbenchDrawer = dynamic(
 interface TechnicianOverviewViewProps {
   techId?: string
   techDisplayName: string
-  availabilityStatus: TechAvailabilityStatus
   repairs: RepairDetailView[]
   appointments: AppointmentDetailView[]
   payments: PaymentDetailView[]
-  notifications: NotificationRow[]
 }
 
 export function TechnicianOverviewView({
   techId,
   techDisplayName,
-  availabilityStatus,
   repairs,
   appointments,
   payments,
-  notifications,
 }: TechnicianOverviewViewProps) {
   React.useEffect(() => {
     if (techId) {
       seedTechnicianCache({
         techId,
         techDisplayName,
-        availabilityStatus,
         repairs,
         appointments,
         payments,
-        notifications,
       })
     }
-  }, [techId, techDisplayName, availabilityStatus, repairs, appointments, payments, notifications])
+  }, [techId, techDisplayName, repairs, appointments, payments])
   const [selectedTicketId, setSelectedTicketId] = React.useState<string | null>(null)
   const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
     null
@@ -137,22 +128,13 @@ export function TechnicianOverviewView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-            Hi, {techDisplayName}
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Your visits for today and open jobs needing attention.
-          </p>
-        </div>
-
-        <TechnicianAvailabilityControl
-          availabilityStatus={availabilityStatus}
-          onError={(err) =>
-            setFeedback(err ? { type: 'error', message: err } : null)
-          }
-        />
+      <div>
+        <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+          Hi, {techDisplayName}
+        </h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Your visits for today and open jobs needing attention.
+        </p>
       </div>
 
       {feedback && <FormBanner type={feedback.type} message={feedback.message} />}
@@ -236,7 +218,7 @@ export function TechnicianOverviewView({
                         <div>
                           <p className="text-sm font-semibold text-foreground">
                             {ticket.customer_first_name} {ticket.customer_last_name} &mdash;{' '}
-                            {ticket.appliance_brand} {ticket.appliance_category}
+                            {getApplianceDisplayName(ticket)}
                           </p>
                           <p className="mt-0.5 flex items-start gap-1 text-xs text-muted-foreground">
                             <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -351,7 +333,7 @@ export function TechnicianOverviewView({
                         </div>
                         <p className="mt-1 text-sm font-semibold text-foreground">
                           {ticket.customer_first_name} {ticket.customer_last_name} &mdash;{' '}
-                          {ticket.appliance_brand} {ticket.appliance_model_number}
+                          {getApplianceDisplayName(ticket)}
                         </p>
                         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                           <span>
@@ -373,13 +355,6 @@ export function TechnicianOverviewView({
           </CardContent>
         </Card>
       </div>
-
-      <NotificationsFeed
-        notifications={notifications.slice(0, 8)}
-        audience="staff"
-        title="Job & Dispatch Alerts"
-        description="New assignments, schedule updates, and customer payment notifications."
-      />
 
       <JobWorkbenchDrawer
         job={selectedJob}

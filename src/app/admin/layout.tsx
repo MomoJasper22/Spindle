@@ -14,6 +14,7 @@ const ADMIN_NAV: AdminNavItem[] = [
   { feature: 'dashboard', label: 'Executive Summary', mobileLabel: 'Summary', href: '/admin/dashboard', icon: 'dashboard' },
   { feature: 'repairs', label: 'Repairs & Dispatch', mobileLabel: 'Repairs', href: '/admin/repairs', icon: 'wrench' },
   { feature: 'payments', label: 'Payments Ledger', mobileLabel: 'Payments', href: '/admin/payments', icon: 'payments' },
+  { feature: 'revenue', label: 'Revenue', mobileLabel: 'Revenue', href: '/admin/revenue', icon: 'revenue' },
   { feature: 'technicians', label: 'Technicians', href: '/admin/technicians', icon: 'userCog' },
   { feature: 'appliances', label: 'Appliances', href: '/admin/appliances', icon: 'appliances' },
   { feature: 'users', label: 'Users & Roles', href: '/admin/users', icon: 'users' },
@@ -34,6 +35,7 @@ async function AdminLayoutGuard({ children }: { children: React.ReactNode }) {
       role="admin"
       userId={profile.user_id}
       initialNotifications={notifications}
+      notificationsHref="/admin/notifications"
       roleBadgeLabel={isFullAdmin(profile) ? 'Operations Admin' : 'Scoped Admin'}
       userName={formatFullName(profile)}
       userEmail={profile.email}

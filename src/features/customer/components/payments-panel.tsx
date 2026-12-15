@@ -12,6 +12,7 @@ import {
   CreditCard,
   Loader2,
   Receipt,
+  RotateCcw,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -38,12 +39,15 @@ import { EmptyState } from '@/components/shared/empty-state'
 import { FormBanner } from '@/components/shared/form-banner'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge } from '@/components/shared/status-badge'
-import { SERVICE_TYPES } from '@/lib/constants'
+import { SERVICE_FEE_LABEL, SERVICE_TYPES, getApplianceDisplayName } from '@/lib/constants'
 import { formatManilaDate, formatPHP } from '@/lib/formatters'
 import { getTicketPaymentSummary } from '@/lib/payments'
 import { cn } from '@/lib/utils'
 import type { PaymentDetailView, RepairDetailView } from '@/types/database'
-import { createTicketPaymentCheckoutAction } from '../actions/customer-actions'
+import {
+  createTicketPaymentCheckoutAction,
+  customerRequestRefundAction,
+} from '../actions/customer-actions'
 import { customerPaymentSchema, type CustomerPaymentInput } from '../schemas/customer-schemas'
 import { seedCustomerCache } from '../lib/customer-portal-cache'
 
@@ -133,12 +137,22 @@ export function PaymentsPanel({
   )
 
   const verifiedPayments = React.useMemo(
-    () => payments.filter((p) => p.payment_status === 'verified'),
+    () =>
+      payments.filter((p) =>
+        ['verified', 'refund_requested', 'refunded'].includes(p.payment_status)
+      ),
     [payments]
   )
 
   const totalVerifiedPhp = React.useMemo(
-    () => verifiedPayments.reduce((sum, p) => sum + Number(p.amount_php), 0),
+    () =>
+      verifiedPayments.reduce(
+        (sum, p) =>
+          sum +
+          Number(p.amount_php) -
+          (p.payment_status === 'refunded' ? Number(p.refund_amount_php ?? 0) : 0),
+        0
+      ),
     [verifiedPayments]
   )
 
@@ -162,6 +176,8 @@ export function PaymentsPanel({
 
   const [filter, setFilter] = React.useState<PaymentFilter>('all')
   const [dialogOpen, setDialogOpen] = React.useState(Boolean(preselected))
+  const [refundTarget, setRefundTarget] = React.useState<RepairDetailView | null>(null)
+  const [refundReason, setRefundReason] = React.useState('')
   const [expandedReceiptId, setExpandedReceiptId] = React.useState<string | null>(null)
   const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
     initialNotice
@@ -227,6 +243,22 @@ export function PaymentsPanel({
     })
   }
 
+  function handleRefundSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!refundTarget) return
+    setFeedback(null)
+    startTransition(async () => {
+      const result = await customerRequestRefundAction(refundTarget.ticket_id, refundReason)
+      if (result.success) {
+        setRefundTarget(null)
+        setRefundReason('')
+        setFeedback({ type: 'success', message: result.message })
+      } else {
+        setFeedback({ type: 'error', message: result.error })
+      }
+    })
+  }
+
   return (
     <div className="space-y-5 md:flex md:h-[calc(100dvh-8.75rem)] md:min-h-[34rem] md:flex-col md:gap-4 md:space-y-0 md:overflow-hidden">
       {/* Header */}
@@ -236,7 +268,7 @@ export function PaymentsPanel({
             My Payments
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            See your balance due, pay online with PayMongo, and view receipts for each booking.
+            Pay remaining balances with PayMongo, request eligible cancellation refunds, and view receipts.
           </p>
         </div>
 
@@ -248,47 +280,19 @@ export function PaymentsPanel({
         )}
       </div>
 
-      {feedback && !dialogOpen && (
+      {feedback && !dialogOpen && !refundTarget && (
         <div className="shrink-0">
           <FormBanner type={feedback.type} message={feedback.message} />
         </div>
       )}
 
-      {/* Compact Overview Totals */}
+      {/* Compact Overview Total (Balance Due card moved to Home) */}
       {unifiedBills.length > 0 && (
-        <div className="grid shrink-0 gap-3 sm:grid-cols-2">
-          <Card
-            className={cn(
-              totalDuePhp > 0 ? 'border-amber-200 bg-amber-50/40' : 'border-border'
-            )}
-          >
-            <CardContent standalone className="flex items-center justify-between gap-3 px-4 py-3">
-              <div>
-                <p className="text-xs font-medium text-muted-foreground">Balance Due</p>
-                <p className="mt-0.5 font-heading text-xl font-bold tabular-nums text-foreground">
-                  {formatPHP(totalDuePhp)}
-                </p>
-                <p className="text-[11px] text-muted-foreground">
-                  {payableTickets.length > 0
-                    ? `${payableTickets.length} ${payableTickets.length === 1 ? 'booking' : 'bookings'} ready to pay`
-                    : 'All caught up'}
-                </p>
-              </div>
-              <div
-                className={cn(
-                  'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
-                  totalDuePhp > 0 ? 'bg-amber-100 text-amber-800' : 'bg-muted text-muted-foreground'
-                )}
-              >
-                <CreditCard className="h-4 w-4" aria-hidden="true" />
-              </div>
-            </CardContent>
-          </Card>
-
+        <div className="grid shrink-0 gap-3 sm:grid-cols-1 max-w-md">
           <Card>
             <CardContent standalone className="flex items-center justify-between gap-3 px-4 py-3">
               <div>
-                <p className="text-xs font-medium text-muted-foreground">Total Paid</p>
+                <p className="text-xs font-medium text-muted-foreground">Net Total Paid</p>
                 <p className="mt-0.5 font-heading text-xl font-bold tabular-nums text-emerald-700">
                   {formatPHP(totalVerifiedPhp)}
                 </p>
@@ -396,10 +400,10 @@ export function PaymentsPanel({
                             </div>
                             <div className="min-w-0">
                               <CardTitle className="text-sm font-bold leading-snug">
-                                {ticket.appliance_brand} {ticket.appliance_category}
+                                {getApplianceDisplayName(ticket)}
                               </CardTitle>
                               <CardDescription className="mt-0.5 text-xs">
-                                {serviceLabel} &middot; {formatManilaDate(ticket.scheduled_date)}
+                                {ticket.appliance_brand} {ticket.appliance_category} &middot; {serviceLabel} &middot; {formatManilaDate(ticket.scheduled_date)}
                               </CardDescription>
                             </div>
                           </div>
@@ -426,7 +430,7 @@ export function PaymentsPanel({
                         <div className="grid grid-cols-3 gap-2 rounded-lg border border-border/70 bg-muted/40 px-3 py-2 text-xs">
                           <div>
                             <p className="text-[11px] text-muted-foreground">
-                              {summary.hasFinalBill ? 'Total bill' : 'Booking fee'}
+                              {summary.hasFinalBill ? 'Total bill' : SERVICE_FEE_LABEL}
                             </p>
                             <p className="mt-0.5 font-semibold tabular-nums text-foreground">
                               {summary.targetTotal > 0 ? formatPHP(summary.targetTotal) : 'Pending'}
@@ -453,6 +457,10 @@ export function PaymentsPanel({
                           </div>
                         </div>
 
+                        <p className="text-[11px] text-muted-foreground">
+                          {SERVICE_FEE_LABEL}: <span className="font-semibold text-foreground">{formatPHP(summary.serviceFeePhp)}</span>
+                        </p>
+
                         {/* Status Guidance / Primary CTA */}
                         {summary.pendingPaid > 0 && (
                           <p className="flex items-center gap-1.5 text-xs font-medium text-amber-800">
@@ -462,6 +470,40 @@ export function PaymentsPanel({
                             </span>
                           </p>
                         )}
+
+                        {summary.refundedPhp > 0 ? (
+                          <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+                            <p className="font-semibold">
+                              Refunded {formatPHP(summary.refundedPhp)}
+                            </p>
+                            <p className="mt-0.5 text-[11px]">
+                              {formatPHP(summary.serviceFeePhp)} non-refundable service fee retained.
+                            </p>
+                          </div>
+                        ) : summary.hasRefundPending ? (
+                          <Badge variant="amber">
+                            Refund requested ({formatPHP(summary.refundRequestedPhp)})
+                          </Badge>
+                        ) : summary.canRequestRefund ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="w-full border-amber-300 text-amber-900 hover:bg-amber-50"
+                            onClick={() => {
+                              setFeedback(null)
+                              setRefundReason('')
+                              setRefundTarget(ticket)
+                            }}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Request Refund ({formatPHP(summary.refundableRemainingPhp)})</span>
+                          </Button>
+                        ) : isCancelled && summary.verifiedPaid > 0 ? (
+                          <p className="text-[11px] text-muted-foreground">
+                            Cancelled — {formatPHP(summary.serviceFeePhp)} service fee is non-refundable.
+                          </p>
+                        ) : null}
 
                         {summary.canAcceptOnlinePayment ? (
                           <Button
@@ -483,7 +525,7 @@ export function PaymentsPanel({
                           <Badge variant="amber">Payment confirmation in progress</Badge>
                         ) : !isCancelled && !summary.hasFinalBill && summary.verifiedPaid > 0 ? (
                           <p className="text-xs text-muted-foreground">
-                            Booking fee paid. Final balance unlocks after technician inspection.
+                            Service fee paid. Final balance unlocks after technician inspection.
                           </p>
                         ) : null}
 
@@ -620,7 +662,7 @@ export function PaymentsPanel({
                         const s = getTicketPaymentSummary(t)
                         return (
                           <SelectItem key={t.ticket_id} value={t.ticket_id}>
-                            {t.appliance_brand} {t.appliance_category} ({formatPHP(s.payableRemaining)} due)
+                            {getApplianceDisplayName(t)} ({formatPHP(s.payableRemaining)} due)
                           </SelectItem>
                         )
                       })}
@@ -680,6 +722,77 @@ export function PaymentsPanel({
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+      {/* Request Refund Modal */}
+      <Dialog
+        open={Boolean(refundTarget)}
+        onOpenChange={(open) => {
+          if (!open) setRefundTarget(null)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Request Cancellation Refund</DialogTitle>
+            <DialogDescription>
+              {refundTarget
+                ? `Refund eligible balance for ${getApplianceDisplayName(refundTarget)} (${refundTarget.ticket_id}).`
+                : 'Request refund for your cancelled booking.'}
+            </DialogDescription>
+          </DialogHeader>
+
+          {feedback && refundTarget && <FormBanner type={feedback.type} message={feedback.message} />}
+
+          {refundTarget && (() => {
+            const rs = getTicketPaymentSummary(refundTarget)
+            return (
+              <form onSubmit={handleRefundSubmit} className="space-y-4">
+                <div className="space-y-2 rounded-xl border border-border bg-muted/40 p-3.5 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Verified Paid</span>
+                    <span className="font-semibold tabular-nums">{formatPHP(rs.verifiedPaid)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">{SERVICE_FEE_LABEL}</span>
+                    <span className="font-semibold tabular-nums text-rose-700">
+                      - {formatPHP(rs.serviceFeePhp)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between border-t border-dashed border-border pt-2 text-sm font-bold">
+                    <span>Refundable Amount</span>
+                    <span className="tabular-nums text-primary">
+                      {formatPHP(rs.refundableRemainingPhp)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="refund-reason">Reason (optional)</Label>
+                  <Input
+                    id="refund-reason"
+                    value={refundReason}
+                    onChange={(e) => setRefundReason(e.target.value)}
+                    placeholder="e.g. Booking cancelled prior to technician dispatch"
+                  />
+                </div>
+
+                <DialogFooter>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={isPending}
+                    onClick={() => setRefundTarget(null)}
+                  >
+                    Close
+                  </Button>
+                  <Button type="submit" disabled={isPending}>
+                    {isPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                    <span>Submit Refund Request</span>
+                  </Button>
+                </DialogFooter>
+              </form>
+            )
+          })()}
         </DialogContent>
       </Dialog>
     </div>

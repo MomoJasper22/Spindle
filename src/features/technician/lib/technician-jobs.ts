@@ -1,4 +1,4 @@
-import { TIME_SLOTS, type TechAvailabilityStatus } from '@/lib/constants'
+import { TIME_SLOTS } from '@/lib/constants'
 import { getManilaTodayISO } from '@/lib/formatters'
 import { getTicketPaymentSummary, type TicketPaymentSummary } from '@/lib/payments'
 import { PRIORITY_WEIGHT } from '@/lib/priority'
@@ -7,13 +7,6 @@ import type {
   PaymentDetailView,
   RepairDetailView,
 } from '@/types/database'
-
-export const TECH_AVAILABILITY_DOT_CLASSES: Record<TechAvailabilityStatus, string> = {
-  available: 'bg-emerald-500',
-  busy: 'bg-amber-500',
-  lunch: 'bg-sky-500',
-  off_duty: 'bg-slate-400',
-}
 
 export interface TechnicianJobItem {
   ticket: RepairDetailView
@@ -59,6 +52,7 @@ export function buildTechnicianJobItems(
 
   const paymentsByTicket = new Map<string, PaymentDetailView[]>()
   for (const pay of payments) {
+    if (!pay.ticket_id) continue
     const existing = paymentsByTicket.get(pay.ticket_id)
     if (existing) {
       existing.push(pay)

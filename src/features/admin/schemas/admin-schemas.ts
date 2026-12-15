@@ -8,7 +8,6 @@ import {
   REPAIR_PRIORITIES,
   REPAIR_STATUSES,
   SERVICE_BRANCHES,
-  TECH_AVAILABILITY_STATUSES,
   TICKET_SOURCES,
   TIME_SLOTS,
 } from '@/lib/constants'
@@ -39,7 +38,6 @@ export const adminCreateUserSchema = z.object({
   address_zip_code: z.string().trim().regex(/^\d{4}$/, 'Enter a 4-digit PH postal code.'),
   specializations: z.array(z.string()).optional(),
   certification_no: z.string().trim().max(100).optional().or(z.literal('')),
-  max_daily_jobs: z.number().int().min(1).max(15).optional(),
   admin_permissions: z.array(adminFeatureEnum).nullable().optional(),
 })
 
@@ -72,8 +70,6 @@ export const adminTechProfileSchema = z.object({
   branch_location: z.enum(SERVICE_BRANCHES),
   specializations: z.array(z.string()).min(1, 'Select at least one specialization.'),
   certification_no: z.string().trim().min(2, 'Certification number required.').max(100),
-  availability_status: z.enum(TECH_AVAILABILITY_STATUSES),
-  max_daily_jobs: z.number().int().min(1).max(15),
 })
 
 export type AdminTechProfileInput = z.infer<typeof adminTechProfileSchema>
@@ -99,12 +95,14 @@ export type AdminUpdateAppointmentInput = z.infer<typeof adminUpdateAppointmentS
 
 export const adminApplianceSchema = z.object({
   customer_id: z.string().trim().min(1, 'Select a customer.'),
+  appliance_name: z.string().trim().max(120).optional().or(z.literal('')),
   brand: z.string().trim().min(2).max(50),
   category: z.enum(APPLIANCE_CATEGORIES),
   icon: z.enum(APPLIANCE_ICON_KEYS).optional(),
   model_number: z.string().trim().min(2).max(100),
   serial_number: z.string().trim().min(3).max(100),
   purchase_date: z.string().trim().optional().or(z.literal('')),
+  purchase_date_unknown: z.boolean().optional(),
   registration_status: z.enum(['pending_verification', 'verified', 'cancelled']),
   notes: z.string().trim().max(500).optional().or(z.literal('')),
 })
@@ -229,3 +227,22 @@ export const adminProfileSchema = z.object({
 })
 
 export type AdminProfileInput = z.infer<typeof adminProfileSchema>
+
+export const adminProcessRefundSchema = z
+  .object({
+    payment_id: z.string().trim().min(1),
+    use_paymongo: z.boolean().default(false),
+    refund_reference_no: z.string().trim().max(100).optional().or(z.literal('')),
+    remarks: z.string().trim().max(500).optional().or(z.literal('')),
+  })
+  .superRefine((data, ctx) => {
+    if (!data.use_paymongo && !data.refund_reference_no?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['refund_reference_no'],
+        message: 'Enter a refund reference number for manual refunds.',
+      })
+    }
+  })
+
+export type AdminProcessRefundInput = z.infer<typeof adminProcessRefundSchema>

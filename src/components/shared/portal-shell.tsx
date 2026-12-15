@@ -15,6 +15,7 @@ import {
   MoreHorizontal,
   Settings,
   ShieldCheck,
+  TrendingUp,
   UserCog,
   Users,
   Wrench,
@@ -47,6 +48,7 @@ export type NavIconKey =
   | 'appliances'
   | 'calendar'
   | 'payments'
+  | 'revenue'
   | 'shield'
 
 const NAV_ICONS: Record<NavIconKey, React.ComponentType<{ className?: string }>> = {
@@ -59,6 +61,7 @@ const NAV_ICONS: Record<NavIconKey, React.ComponentType<{ className?: string }>>
   appliances: ClipboardList,
   calendar: CalendarClock,
   payments: CreditCard,
+  revenue: TrendingUp,
   shield: ShieldCheck,
 }
 
@@ -73,6 +76,7 @@ interface PortalShellProps {
   role: UserRole
   userId: string
   initialNotifications?: NotificationRow[]
+  notificationsHref?: string
   roleBadgeLabel?: string
   userName: string
   mobileProfileName?: string
@@ -105,6 +109,7 @@ export function PortalShell({
   role,
   userId,
   initialNotifications = [],
+  notificationsHref,
   roleBadgeLabel,
   userName,
   mobileProfileName,
@@ -118,29 +123,14 @@ export function PortalShell({
 }: PortalShellProps) {
   const pathname = usePathname()
   const [mobileOpen, setMobileOpen] = React.useState(false)
-  const [pendingNav, setPendingNav] = React.useState<{
-    href: string
-    fromPathname: string
-  } | null>(null)
   const isTechnician = role === 'technician'
   const enableOptimisticNav = isTechnician || role === 'admin'
   const linkPrefetch = enableOptimisticNav ? true : undefined
   const roleLabel = roleBadgeLabel ?? ROLE_LABELS[role]
-
-  const activePendingHref = pendingNav?.fromPathname === pathname ? pendingNav.href : null
+  const resolvedNotificationsHref = notificationsHref ?? `/${role}/notifications`
 
   function isLinkActive(href: string) {
-    if (enableOptimisticNav && activePendingHref) {
-      return activePendingHref === href
-    }
     return pathname === href || pathname.startsWith(`${href}/`)
-  }
-
-  function handleNavClick(href: string, onNavigate?: () => void) {
-    if (enableOptimisticNav && pathname !== href) {
-      setPendingNav({ href, fromPathname: pathname })
-    }
-    onNavigate?.()
   }
 
   const profileActive = isLinkActive(profileHref)
@@ -169,7 +159,7 @@ export function PortalShell({
               key={item.href}
               href={item.href}
               prefetch={linkPrefetch}
-              onClick={() => handleNavClick(item.href, onNavigate)}
+              onClick={() => onNavigate?.()}
               aria-current={active ? 'page' : undefined}
               className={cn(
                 'flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors',
@@ -194,7 +184,7 @@ export function PortalShell({
         <Link
           href={profileHref}
           prefetch={linkPrefetch}
-          onClick={() => handleNavClick(profileHref, onNavigate)}
+          onClick={() => onNavigate?.()}
           aria-current={profileActive ? 'page' : undefined}
           aria-label="Open your profile and settings"
           className={cn(
@@ -239,9 +229,6 @@ export function PortalShell({
           <Link
             href={navItems[0]?.href ?? '/'}
             prefetch={linkPrefetch}
-            onClick={() => {
-              if (navItems[0]?.href) handleNavClick(navItems[0].href)
-            }}
             aria-label="Spindle workspace home"
           >
             <SpindleLogo variant="light" showTagline />
@@ -249,8 +236,8 @@ export function PortalShell({
           <NotificationBell
             userId={userId}
             initialNotifications={initialNotifications}
+            href={resolvedNotificationsHref}
             variant="dark"
-            align="left"
           />
         </div>
         {roleLabel && (
@@ -297,9 +284,6 @@ export function PortalShell({
           <Link
             href={navItems[0]?.href ?? '/'}
             prefetch={linkPrefetch}
-            onClick={() => {
-              if (navItems[0]?.href) handleNavClick(navItems[0].href)
-            }}
           >
             <SpindleLogo variant="dark" size="sm" />
           </Link>
@@ -309,13 +293,12 @@ export function PortalShell({
           <NotificationBell
             userId={userId}
             initialNotifications={initialNotifications}
+            href={resolvedNotificationsHref}
             variant="light"
-            align="right"
           />
           <Link
             href={profileHref}
             prefetch={linkPrefetch}
-            onClick={() => handleNavClick(profileHref)}
             aria-label="Open your profile and settings"
             className="inline-flex items-center gap-2 rounded-full border border-border bg-card py-1 pl-1 pr-2.5 text-xs font-semibold text-foreground hover:bg-muted"
           >
@@ -362,7 +345,6 @@ export function PortalShell({
                 key={item.href}
                 href={item.href}
                 prefetch={linkPrefetch}
-                onClick={() => handleNavClick(item.href)}
                 aria-current={active ? 'page' : undefined}
                 className={cn(
                   'relative flex min-h-[54px] flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px] font-semibold transition-colors',

@@ -15,7 +15,6 @@ import { signOutAction } from '@/features/auth/actions/auth-actions'
 import { ChangePasswordCard } from '@/features/auth/components/change-password-card'
 import type { AuthenticatedUserProfile } from '@/lib/auth/session'
 import { formatAddress, formatFullName, formatPHPhone } from '@/lib/formatters'
-import type { TechnicianProfileRow } from '@/types/database'
 import { updateTechnicianNicknameAction } from '../actions/technician-actions'
 import {
   technicianNicknameSchema,
@@ -24,10 +23,9 @@ import {
 
 interface TechnicianProfileFormsProps {
   profile: AuthenticatedUserProfile
-  techProfile: TechnicianProfileRow | null
 }
 
-export function TechnicianProfileForms({ profile, techProfile }: TechnicianProfileFormsProps) {
+export function TechnicianProfileForms({ profile }: TechnicianProfileFormsProps) {
   const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
     null
   )
@@ -65,8 +63,8 @@ export function TechnicianProfileForms({ profile, techProfile }: TechnicianProfi
     })
   }
 
-  const assignedSpecializations = techProfile?.specializations ?? []
-  const proposedSpecializations = techProfile?.proposed_specializations ?? []
+  const assignedSpecializations = profile.specializations ?? []
+  const proposedSpecializations = profile.proposed_specializations ?? []
   const fullAddress = formatAddress({
     street: profile.address_street,
     barangay: profile.address_barangay,
@@ -164,13 +162,7 @@ export function TechnicianProfileForms({ profile, techProfile }: TechnicianProfi
               <div>
                 <dt className="text-xs font-medium text-muted-foreground">TESDA / Certification No.</dt>
                 <dd className="mt-0.5 font-mono text-xs font-semibold text-foreground">
-                  {techProfile?.certification_no || 'Not on file'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs font-medium text-muted-foreground">Daily Job Limit</dt>
-                <dd className="mt-0.5 font-semibold tabular-nums text-foreground">
-                  {techProfile?.max_daily_jobs ?? 4} jobs / day
+                  {profile.certification_no || 'Not on file'}
                 </dd>
               </div>
               <div className="sm:col-span-2 lg:col-span-3">
@@ -221,7 +213,7 @@ export function TechnicianProfileForms({ profile, techProfile }: TechnicianProfi
 
         <div className="flex items-center justify-between rounded-lg border border-border/80 bg-card/70 px-4 py-3">
           <span className="text-xs text-muted-foreground">
-            Signing out automatically marks your shift as Off Duty.
+            Sign out of your field technician workspace when finished.
           </span>
           <form action={signOutAction}>
             <Button type="submit" variant="outline" size="sm">

@@ -6,7 +6,7 @@ import { revalidatePath, updateTag } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireRole } from '@/lib/auth/session'
-import { getTechAvailabilityLabel } from '@/lib/constants'
+import { getApplianceDisplayName } from '@/lib/constants'
 import { getManilaTodayISO } from '@/lib/formatters'
 import { formatAppError, logServerError } from '@/lib/errors'
 import { dispatchNotifications, notifyAdminsServer, revalidateNotificationTags } from '@/lib/notifications'
@@ -19,17 +19,17 @@ import { finalizePayMongoCheckoutSession } from '@/lib/paymongo-checkout'
 import type { RepairDetailView } from '@/types/database'
 import {
   technicianAppointmentActionSchema,
-  technicianAvailabilitySchema,
   technicianNicknameSchema,
   technicianPayMongoCheckoutSchema,
   technicianPaymentSchema,
   technicianRepairUpdateSchema,
+  technicianVerifyApplianceSchema,
   type TechnicianAppointmentActionInput,
-  type TechnicianAvailabilityInput,
   type TechnicianNicknameInput,
   type TechnicianPayMongoCheckoutInput,
   type TechnicianPaymentInput,
   type TechnicianRepairUpdateInput,
+  type TechnicianVerifyApplianceInput,
 } from '../schemas/technician-schemas'
 
 export type TechActionResult<T = void> =
@@ -50,7 +50,7 @@ async function getRequestOrigin(): Promise<string> {
 }
 
 function generateCheckoutSessionId(): string {
-  return `CHK-${crypto.randomBytes(4).toString('hex').toUpperCase()}`
+  return `PAY-${crypto.randomBytes(4).toString('hex').toUpperCase()}`
 }
 
 function revalidateTechPortals(options: {
@@ -74,6 +74,7 @@ function revalidateTechPortals(options: {
   if (includePayments) {
     tags.add(`technician-payments:${techId}`)
     tags.add('admin-payments')
+    tags.add('admin-revenue')
     tags.add(customerId ? `customer-payments:${customerId}` : 'customer-payments')
   }
 
@@ -90,7 +91,7 @@ function revalidateTechPortals(options: {
 async function syncPaidOpenCheckoutSessions(ticketId: string): Promise<{
   finalizedCount: number
   openSessions: Array<{
-    session_id: string
+    payment_id: string
     amount_php: number
     paymongo_checkout_id: string
     checkout_url: string
@@ -98,39 +99,40 @@ async function syncPaidOpenCheckoutSessions(ticketId: string): Promise<{
 }> {
   const admin = createAdminClient()
   const { data } = await admin
-    .from('payment_checkout_sessions')
-    .select('session_id, amount_php, paymongo_checkout_id, checkout_url')
+    .from('payments')
+    .select('payment_id, amount_php, paymongo_checkout_id, checkout_url')
     .eq('ticket_id', ticketId)
     .eq('session_kind', 'ticket_balance')
-    .eq('status', 'awaiting_payment')
+    .eq('payment_status', 'awaiting_payment')
     .order('created_at', { ascending: false })
 
   let finalizedCount = 0
   const stillOpen: Array<{
-    session_id: string
+    payment_id: string
     amount_php: number
     paymongo_checkout_id: string
     checkout_url: string
   }> = []
 
   for (const row of data ?? []) {
+    if (!row.paymongo_checkout_id) continue
     try {
       const pm = await retrievePayMongoCheckoutSession(row.paymongo_checkout_id)
       if (pm.paidPayment || pm.paymentIntentStatus === 'succeeded') {
-        const res = await finalizePayMongoCheckoutSession({ sessionId: row.session_id })
+        const res = await finalizePayMongoCheckoutSession({ sessionId: row.payment_id })
         if (res.finalized) {
           finalizedCount += 1
         }
       } else if (pm.status === 'active') {
-        stillOpen.push(row)
+        stillOpen.push(row as (typeof stillOpen)[number])
       } else {
         await admin
-          .from('payment_checkout_sessions')
-          .update({ status: 'expired' })
-          .eq('session_id', row.session_id)
+          .from('payments')
+          .update({ payment_status: 'expired' })
+          .eq('payment_id', row.payment_id)
       }
     } catch {
-      stillOpen.push(row)
+      stillOpen.push(row as (typeof stillOpen)[number])
     }
   }
 
@@ -379,11 +381,11 @@ export async function recordOnsitePaymentAction(
   if (roundCurrency(parsed.data.amount_php) >= summary.payableRemaining) {
     const admin = createAdminClient()
     await admin
-      .from('payment_checkout_sessions')
-      .update({ status: 'cancelled' })
+      .from('payments')
+      .update({ payment_status: 'cancelled' })
       .eq('ticket_id', parsed.data.ticket_id)
       .eq('session_kind', 'ticket_balance')
-      .eq('status', 'awaiting_payment')
+      .eq('payment_status', 'awaiting_payment')
   }
 
   revalidateTechPortals({
@@ -484,15 +486,15 @@ export async function createTechnicianPayMongoCheckoutAction(
         message: 'Resuming existing PayMongo checkout session.',
         data: {
           checkoutUrl: open.checkout_url,
-          sessionId: open.session_id,
+          sessionId: open.payment_id,
           amountPhp,
         },
       }
     }
     await admin
-      .from('payment_checkout_sessions')
-      .update({ status: 'cancelled' })
-      .eq('session_id', open.session_id)
+      .from('payments')
+      .update({ payment_status: 'cancelled' })
+      .eq('payment_id', open.payment_id)
   }
 
   const sessionId = generateCheckoutSessionId()
@@ -503,7 +505,7 @@ export async function createTechnicianPayMongoCheckoutAction(
   try {
     const pmSession = await createPayMongoCheckoutSession({
       amountPhp,
-      lineItemName: `${repair.appliance_brand} ${repair.appliance_category} (${repair.ticket_id})`,
+      lineItemName: `${getApplianceDisplayName(repair)} (${repair.ticket_id})`,
       description: `On-site PayMongo balance payment for ${repair.ticket_id}`,
       referenceNumber: `${repair.ticket_id}-${sessionId}`,
       successUrl,
@@ -512,6 +514,7 @@ export async function createTechnicianPayMongoCheckoutAction(
       customerEmail: repair.customer_email,
       customerPhone: repair.customer_phone ?? undefined,
       metadata: {
+        spindle_payment_id: sessionId,
         spindle_session_id: sessionId,
         spindle_kind: 'ticket_balance',
         ticket_id: repair.ticket_id,
@@ -520,18 +523,22 @@ export async function createTechnicianPayMongoCheckoutAction(
       },
     })
 
-    const { error: insertErr } = await admin.from('payment_checkout_sessions').insert({
-      session_id: sessionId,
+    const { error: insertErr } = await admin.from('payments').insert({
+      payment_id: sessionId,
       session_kind: 'ticket_balance',
+      payment_mode: 'installment',
       customer_id: repair.customer_id,
       ticket_id: repair.ticket_id,
+      payment_method: null,
       amount_php: amountPhp,
+      reference_no: null,
+      service_fee_php: summary.serviceFeePhp,
       remarks:
         parsed.data.remarks?.trim() ||
         `Field PayMongo payment initiated by ${profile.first_name} ${profile.last_name}`,
       paymongo_checkout_id: pmSession.id,
       checkout_url: pmSession.checkoutUrl,
-      status: 'awaiting_payment',
+      payment_status: 'awaiting_payment',
     })
 
     if (insertErr) {
@@ -784,56 +791,65 @@ export async function updateTechnicianNicknameAction(
   updateTag(profile.auth_user_id ? `user-profile:${profile.auth_user_id}` : 'user-profile')
   updateTag('admin-users')
   updateTag('admin-tech-profiles')
-  updateTag('admin-status-logs')
   revalidatePath('/technician', 'layout')
   return { success: true, message: 'Nickname saved.' }
 }
 
-export async function updateTechnicianAvailabilityAction(
-  input: TechnicianAvailabilityInput
+export async function technicianVerifyApplianceAction(
+  input: TechnicianVerifyApplianceInput
 ): Promise<TechActionResult> {
   const profile = await requireRole('technician')
-  const parsed = technicianAvailabilitySchema.safeParse(input)
+  const parsed = technicianVerifyApplianceSchema.safeParse(input)
 
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? 'Invalid availability status.',
+      error: parsed.error.issues[0]?.message ?? 'Please enter valid appliance verification details.',
     }
   }
 
+  const purchaseDateUnknown =
+    Boolean(parsed.data.purchase_date_unknown) || !parsed.data.purchase_date?.trim()
+
   const supabase = await createClient()
-  const previousStatus = profile.technician_profile?.availability_status ?? null
-  const nextStatus = parsed.data.availability_status
+  const { data: repairRow } = await supabase
+    .from('repair')
+    .select('customer_id')
+    .eq('ticket_id', parsed.data.ticket_id)
+    .maybeSingle()
 
-  const { error: techError } = await supabase
-    .from('technician_profiles')
-    .upsert(
-      {
-        technician_id: profile.user_id,
-        availability_status: nextStatus,
-      },
-      { onConflict: 'technician_id' }
-    )
+  const { error } = await supabase.rpc('rpc_technician_verify_appliance', {
+    p_ticket_id: parsed.data.ticket_id,
+    p_appliance_id: parsed.data.appliance_id,
+    p_model_number: parsed.data.model_number,
+    p_serial_number: parsed.data.serial_number.toUpperCase(),
+    p_purchase_date: purchaseDateUnknown ? null : parsed.data.purchase_date?.trim() || null,
+    p_purchase_date_unknown: purchaseDateUnknown,
+  })
 
-  if (techError) {
-    return { success: false, error: formatAppError(techError) }
-  }
-
-  if (previousStatus !== nextStatus) {
-    await supabase.from('technician_status_logs').insert({
-      technician_id: profile.user_id,
-      previous_status: previousStatus,
-      new_status: nextStatus,
-      changed_by: profile.user_id,
+  if (error) {
+    await logServerError({
+      source: 'technicianVerifyApplianceAction',
+      error,
+      userId: profile.user_id,
+      context: { ticketId: parsed.data.ticket_id, applianceId: parsed.data.appliance_id },
     })
+    return { success: false, error: formatAppError(error) }
   }
 
-  updateTag(profile.auth_user_id ? `user-profile:${profile.auth_user_id}` : 'user-profile')
-  updateTag('admin-tech-profiles')
-  updateTag('admin-status-logs')
+  revalidateTechPortals({
+    techId: profile.user_id,
+    customerId: repairRow?.customer_id,
+    extraTags: [
+      'admin-appliances',
+      repairRow?.customer_id
+        ? `customer-appliances:${repairRow.customer_id}`
+        : 'customer-appliances',
+    ],
+  })
+
   return {
     success: true,
-    message: `Status updated to ${getTechAvailabilityLabel(nextStatus)}.`,
+    message: 'Appliance model, serial number, and verification status updated.',
   }
 }

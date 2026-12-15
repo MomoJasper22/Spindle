@@ -9,12 +9,14 @@ import {
 import { validatePHPhone } from '@/lib/formatters'
 
 export const applianceSchema = z.object({
+  appliance_name: z.string().trim().min(2, 'Enter an appliance name or label.').max(120),
   brand: z.string().trim().min(2, 'Enter the appliance brand.').max(50),
   category: z.enum(APPLIANCE_CATEGORIES, { message: 'Pick an appliance type.' }),
   icon: z.enum(APPLIANCE_ICON_KEYS, { message: 'Select an appliance icon.' }).optional(),
   model_number: z.string().trim().min(2, 'Enter the model number.').max(100),
   serial_number: z.string().trim().min(3, 'Enter the serial number.').max(100),
   purchase_date: z.string().trim().optional().or(z.literal('')),
+  purchase_date_unknown: z.boolean().optional(),
   notes: z.string().trim().max(500).optional().or(z.literal('')),
 })
 
@@ -26,7 +28,7 @@ export const repairBookingSchema = z.object({
     message: 'Select a service type.',
   }),
   payment_mode: z.enum(CHECKOUT_PAYMENT_MODES, {
-    message: 'Choose Down Payment or Pay in Full.',
+    message: 'Choose Service Fee (Non-Refundable) or Pay in Full.',
   }),
   is_urgent_safety: z.boolean().default(false),
   issue_description: z

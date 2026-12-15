@@ -5,8 +5,6 @@ import {
   getAdminAppointments,
   getAdminPayments,
   getAdminRepairs,
-  getAdminStatusLogs,
-  getAdminTechProfiles,
   getAdminUsers,
 } from '@/lib/data/portal-data'
 import { TechniciansPanel } from '@/features/admin/components/technicians-panel'
@@ -22,13 +20,11 @@ export const metadata: Metadata = {
 async function AdminTechniciansContent() {
   const profile = await requireAdminFeature('technicians')
 
-  const [users, techProfiles, repairs, appointments, payments, statusLogs] = await Promise.all([
+  const [users, repairs, appointments, payments] = await Promise.all([
     getAdminUsers(),
-    getAdminTechProfiles(),
     getAdminRepairs(),
     getAdminAppointments(),
     getAdminPayments(),
-    getAdminStatusLogs(500),
   ])
 
   return (
@@ -38,7 +34,7 @@ async function AdminTechniciansContent() {
           Technician Roster
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Monitor field workload, click a technician to inspect productivity, and assign specializations or daily job limits.
+          Monitor field workload, click a technician to inspect productivity, and manage branch assignments or specializations.
         </p>
       </div>
 
@@ -46,21 +42,18 @@ async function AdminTechniciansContent() {
         adminId={profile.user_id}
         adminFirstName={profile.first_name}
         adminPermissions={profile.admin_permissions}
+        adminIsSystemAdmin={profile.is_system_admin}
         users={users}
-        techProfiles={techProfiles}
         repairs={repairs}
         appointments={appointments}
         payments={payments}
-        statusLogs={statusLogs}
       />
 
       <TechniciansPanel
         users={users}
-        techProfiles={techProfiles}
         repairs={repairs}
         appointments={appointments}
         payments={payments}
-        statusLogs={statusLogs}
       />
     </div>
   )
