@@ -28,6 +28,7 @@ export const repairBookingSchema = z.object({
   payment_mode: z.enum(CHECKOUT_PAYMENT_MODES, {
     message: 'Choose Down Payment or Pay in Full.',
   }),
+  is_urgent_safety: z.boolean().default(false),
   issue_description: z
     .string()
     .trim()

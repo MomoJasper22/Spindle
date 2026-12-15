@@ -2,10 +2,10 @@ import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { requireRole } from '@/lib/auth/session'
 import {
-  getTechnicianActivityLogs,
   getTechnicianAppointments,
   getTechnicianPayments,
   getTechnicianRepairs,
+  getUserNotifications,
 } from '@/lib/data/portal-data'
 import { TechnicianOverviewView } from '@/features/technician/components/technician-overview-view'
 import { TechnicianDashboardFallback } from '@/features/technician/components/technician-cached-fallbacks'
@@ -18,11 +18,11 @@ export const metadata: Metadata = {
 async function TechnicianDashboardContent() {
   const profile = await requireRole('technician')
 
-  const [repairs, appointments, payments, activityLogs] = await Promise.all([
+  const [repairs, appointments, payments, notifications] = await Promise.all([
     getTechnicianRepairs(profile.user_id),
     getTechnicianAppointments(profile.user_id),
     getTechnicianPayments(profile.user_id),
-    getTechnicianActivityLogs(8, profile.user_id),
+    getUserNotifications(profile.user_id, 20),
   ])
 
   return (
@@ -33,7 +33,7 @@ async function TechnicianDashboardContent() {
       repairs={repairs}
       appointments={appointments}
       payments={payments}
-      activityLogs={activityLogs}
+      notifications={notifications}
     />
   )
 }

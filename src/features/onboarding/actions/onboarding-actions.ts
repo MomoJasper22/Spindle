@@ -5,6 +5,8 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { getRoleHomePath, requireAuthenticatedUser } from '@/lib/auth/session'
 import { normalizePHPhone } from '@/lib/formatters'
+import { formatAppError, logServerError } from '@/lib/errors'
+import { notifyAdminsServer } from '@/lib/notifications'
 import { getOnboardingSchema, type OnboardingInput } from '../schemas/onboarding-schemas'
 
 export type OnboardingActionResult =
@@ -52,9 +54,14 @@ export async function completeOnboardingAction(
         })
 
     if (techError) {
+      await logServerError({
+        source: 'completeOnboardingAction.techProfile',
+        error: techError,
+        userId: profile.user_id,
+      })
       return {
         success: false,
-        error: techError.message || 'Failed to save technician credentials.',
+        error: formatAppError(techError, 'Failed to save technician credentials.'),
       }
     }
   }
@@ -75,19 +82,30 @@ export async function completeOnboardingAction(
     .eq('user_id', profile.user_id)
 
   if (updateUserError) {
+    await logServerError({
+      source: 'completeOnboardingAction.user',
+      error: updateUserError,
+      userId: profile.user_id,
+    })
     return {
       success: false,
-      error: updateUserError.message || 'Failed to save onboarding details.',
+      error: formatAppError(updateUserError, 'Failed to save onboarding details.'),
     }
   }
 
-  await supabase.from('activity_logs').insert({
-    actor_id: profile.user_id,
-    entity_type: 'user',
-    entity_id: profile.user_id,
-    action: 'user_onboarded',
-    description: `${profile.first_name} ${profile.last_name} completed workspace onboarding (${parsed.data.branch_location}).`,
-  })
+  if (profile.role === 'technician') {
+    await notifyAdminsServer({
+      actorId: profile.user_id,
+      requiredFeature: 'technicians',
+      type: 'technician_onboarded',
+      severity: 'info',
+      title: 'Technician Ready for Specialization Review',
+      message: `${profile.first_name} ${profile.last_name} completed onboarding (${parsed.data.branch_location}).`,
+      entity_type: 'technician',
+      entity_id: profile.user_id,
+      action_url: '/admin/technicians',
+    })
+  }
 
   updateTag(profile.auth_user_id ? `user-profile:${profile.auth_user_id}` : 'user-profile')
   updateTag('admin-users')

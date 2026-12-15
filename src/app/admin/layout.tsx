@@ -1,5 +1,6 @@
 import { Suspense } from 'react'
 import { hasAdminPermission, isFullAdmin, requireRole } from '@/lib/auth/session'
+import { getUserNotifications } from '@/lib/data/portal-data'
 import type { AdminFeatureKey } from '@/lib/constants'
 import { formatFullName } from '@/lib/formatters'
 import { PortalShell, type PortalNavItem } from '@/components/shared/portal-shell'
@@ -11,8 +12,7 @@ interface AdminNavItem extends PortalNavItem {
 
 const ADMIN_NAV: AdminNavItem[] = [
   { feature: 'dashboard', label: 'Executive Summary', mobileLabel: 'Summary', href: '/admin/dashboard', icon: 'dashboard' },
-  { feature: 'repairs', label: 'Repair Tickets', mobileLabel: 'Repairs', href: '/admin/repairs', icon: 'wrench' },
-  { feature: 'appointments', label: 'Dispatch Board', mobileLabel: 'Dispatch', href: '/admin/appointments', icon: 'calendar' },
+  { feature: 'repairs', label: 'Repairs & Dispatch', mobileLabel: 'Repairs', href: '/admin/repairs', icon: 'wrench' },
   { feature: 'payments', label: 'Payments Ledger', mobileLabel: 'Payments', href: '/admin/payments', icon: 'payments' },
   { feature: 'technicians', label: 'Technicians', href: '/admin/technicians', icon: 'userCog' },
   { feature: 'appliances', label: 'Appliances', href: '/admin/appliances', icon: 'appliances' },
@@ -21,6 +21,7 @@ const ADMIN_NAV: AdminNavItem[] = [
 
 async function AdminLayoutGuard({ children }: { children: React.ReactNode }) {
   const profile = await requireRole('admin')
+  const notifications = await getUserNotifications(profile.user_id, 20)
   const permittedNav: PortalNavItem[] = ADMIN_NAV.filter((item) =>
     hasAdminPermission(profile, item.feature)
   ).map(({ feature: _ignored, ...rest }) => {
@@ -31,6 +32,8 @@ async function AdminLayoutGuard({ children }: { children: React.ReactNode }) {
   return (
     <PortalShell
       role="admin"
+      userId={profile.user_id}
+      initialNotifications={notifications}
       roleBadgeLabel={isFullAdmin(profile) ? 'Operations Admin' : 'Scoped Admin'}
       userName={formatFullName(profile)}
       userEmail={profile.email}

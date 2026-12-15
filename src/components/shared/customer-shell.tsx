@@ -11,10 +11,15 @@ import {
 } from 'lucide-react'
 import { SpindleLogo } from '@/components/shared/spindle-logo'
 import { UserAvatar } from '@/components/shared/user-avatar'
+import { PortalRealtimeSync } from '@/components/shared/portal-realtime-sync'
+import { NotificationBell } from '@/features/notifications/components/notification-bell'
 import type { AvatarPosition } from '@/lib/avatar'
+import type { NotificationRow } from '@/types/database'
 import { cn } from '@/lib/utils'
 
 interface CustomerShellProps {
+  userId: string
+  initialNotifications?: NotificationRow[]
   firstName?: string
   userName: string
   avatarUrl?: string | null
@@ -41,6 +46,8 @@ function NavLinkPendingDot() {
 }
 
 export function CustomerShell({
+  userId,
+  initialNotifications = [],
   firstName,
   userName,
   avatarUrl,
@@ -73,6 +80,7 @@ export function CustomerShell({
 
   return (
     <div className="min-h-dvh flex flex-col bg-background text-foreground">
+      <PortalRealtimeSync role="customer" userId={userId} />
       {/* Desktop Top Navigation (No Sidebar) */}
       <header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur-xs">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
@@ -113,6 +121,12 @@ export function CustomerShell({
           </nav>
 
           <div className="flex items-center gap-2.5">
+            <NotificationBell
+              userId={userId}
+              initialNotifications={initialNotifications}
+              variant="light"
+              align="right"
+            />
             <Link
               href="/customer/profile"
               prefetch={true}

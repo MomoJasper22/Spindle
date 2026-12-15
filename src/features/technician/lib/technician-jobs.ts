@@ -1,6 +1,7 @@
 import { TIME_SLOTS, type TechAvailabilityStatus } from '@/lib/constants'
 import { getManilaTodayISO } from '@/lib/formatters'
 import { getTicketPaymentSummary, type TicketPaymentSummary } from '@/lib/payments'
+import { PRIORITY_WEIGHT } from '@/lib/priority'
 import type {
   AppointmentDetailView,
   PaymentDetailView,
@@ -103,6 +104,11 @@ export function buildTechnicianJobItems(
     .sort((a, b) => {
       if (a.isActive !== b.isActive) return a.isActive ? -1 : 1
       if (a.isToday !== b.isToday) return a.isToday ? -1 : 1
+      if (a.isActive) {
+        const prioDiff =
+          (PRIORITY_WEIGHT[b.ticket.priority] ?? 0) - (PRIORITY_WEIGHT[a.ticket.priority] ?? 0)
+        if (prioDiff !== 0) return prioDiff
+      }
       if (a.visitDate !== b.visitDate) {
         return a.isActive
           ? a.visitDate.localeCompare(b.visitDate)

@@ -32,7 +32,7 @@ export function CustomerCacheSeeder(props: CustomerPortalCacheData) {
     repairs,
     appointments,
     payments,
-    activityLogs,
+    notifications,
   } = props
 
   React.useEffect(() => {
@@ -44,7 +44,7 @@ export function CustomerCacheSeeder(props: CustomerPortalCacheData) {
       repairs,
       appointments,
       payments,
-      activityLogs,
+      notifications,
     })
   }, [
     customerId,
@@ -54,7 +54,7 @@ export function CustomerCacheSeeder(props: CustomerPortalCacheData) {
     repairs,
     appointments,
     payments,
-    activityLogs,
+    notifications,
   ])
 
   return null
@@ -68,7 +68,7 @@ export function CustomerHomeFallback() {
     !cached.repairs ||
     !cached.appointments ||
     !cached.payments ||
-    !cached.activityLogs
+    !cached.notifications
   ) {
     return <PortalContentSkeleton />
   }
@@ -80,7 +80,7 @@ export function CustomerHomeFallback() {
       repairs={cached.repairs}
       appointments={cached.appointments}
       payments={cached.payments}
-      activityLogs={cached.activityLogs}
+      notifications={cached.notifications}
     />
   )
 }

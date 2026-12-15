@@ -2,9 +2,10 @@ import 'server-only'
 import { cacheLife, cacheTag } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import type {
-  ActivityLogRow,
   AppointmentDetailView,
   CustomerApplianceRow,
+  ErrorLogRow,
+  NotificationRow,
   PaymentDetailView,
   RepairDetailView,
   TechnicianProfileRow,
@@ -81,22 +82,23 @@ export async function getCustomerPayments(customerId: string): Promise<PaymentDe
   return (data ?? []) as PaymentDetailView[]
 }
 
-export async function getCustomerActivityLogs(
-  customerId: string,
-  limit = 5
-): Promise<ActivityLogRow[]> {
+export async function getUserNotifications(
+  userId: string,
+  limit = 25
+): Promise<NotificationRow[]> {
   'use cache: private'
-  cacheTag('customer-activity', `customer-activity:${customerId}`)
+  cacheTag('notifications', `notifications:${userId}`)
   cacheLife(PORTAL_CACHE)
 
   const supabase = await createClient()
   const { data } = await supabase
-    .from('activity_logs')
+    .from('notifications')
     .select('*')
+    .eq('recipient_id', userId)
     .order('created_at', { ascending: false })
     .limit(limit)
 
-  return (data ?? []) as ActivityLogRow[]
+  return (data ?? []) as NotificationRow[]
 }
 
 export async function getCustomerBookingDetail(
@@ -197,22 +199,19 @@ export async function getTechnicianPayments(techId?: string): Promise<PaymentDet
   return (data ?? []) as PaymentDetailView[]
 }
 
-export async function getTechnicianActivityLogs(
-  limit = 10,
-  techId?: string
-): Promise<ActivityLogRow[]> {
+export async function getAdminErrorLogs(limit = 30): Promise<ErrorLogRow[]> {
   'use cache: private'
-  cacheTag('technician-activity', ...(techId ? [`technician-activity:${techId}`] : []))
+  cacheTag('admin-error-logs')
   cacheLife(PORTAL_CACHE)
 
   const supabase = await createClient()
   const { data } = await supabase
-    .from('activity_logs')
+    .from('error_logs')
     .select('*')
     .order('created_at', { ascending: false })
     .limit(limit)
 
-  return (data ?? []) as ActivityLogRow[]
+  return (data ?? []) as ErrorLogRow[]
 }
 
 // ---------------------------------------------------------------------------
@@ -316,19 +315,4 @@ export async function getAdminStatusLogs(limit = 500): Promise<TechnicianStatusL
     .limit(limit)
 
   return (data ?? []) as TechnicianStatusLogRow[]
-}
-
-export async function getAdminActivityLogs(limit = 20): Promise<ActivityLogRow[]> {
-  'use cache: private'
-  cacheTag('admin-activity')
-  cacheLife(PORTAL_CACHE)
-
-  const supabase = await createClient()
-  const { data } = await supabase
-    .from('activity_logs')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(limit)
-
-  return (data ?? []) as ActivityLogRow[]
 }

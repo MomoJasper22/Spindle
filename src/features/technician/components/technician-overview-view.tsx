@@ -18,12 +18,12 @@ import { EmptyState } from '@/components/shared/empty-state'
 import { FormBanner } from '@/components/shared/form-banner'
 import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge } from '@/components/shared/status-badge'
-import { ActivityFeed } from '@/features/customer/components/activity-feed'
+import { NotificationsFeed } from '@/features/notifications/components/notifications-feed'
 import type { TechAvailabilityStatus } from '@/lib/constants'
 import { formatManilaDate, formatPHPhone, formatPHP } from '@/lib/formatters'
 import type {
-  ActivityLogRow,
   AppointmentDetailView,
+  NotificationRow,
   PaymentDetailView,
   RepairDetailView,
 } from '@/types/database'
@@ -48,7 +48,7 @@ interface TechnicianOverviewViewProps {
   repairs: RepairDetailView[]
   appointments: AppointmentDetailView[]
   payments: PaymentDetailView[]
-  activityLogs: ActivityLogRow[]
+  notifications: NotificationRow[]
 }
 
 export function TechnicianOverviewView({
@@ -58,7 +58,7 @@ export function TechnicianOverviewView({
   repairs,
   appointments,
   payments,
-  activityLogs,
+  notifications,
 }: TechnicianOverviewViewProps) {
   React.useEffect(() => {
     if (techId) {
@@ -69,10 +69,10 @@ export function TechnicianOverviewView({
         repairs,
         appointments,
         payments,
-        activityLogs,
+        notifications,
       })
     }
-  }, [techId, techDisplayName, availabilityStatus, repairs, appointments, payments, activityLogs])
+  }, [techId, techDisplayName, availabilityStatus, repairs, appointments, payments, notifications])
   const [selectedTicketId, setSelectedTicketId] = React.useState<string | null>(null)
   const [feedback, setFeedback] = React.useState<{ type: 'error' | 'success'; message: string } | null>(
     null
@@ -226,6 +226,9 @@ export function TechnicianOverviewView({
                             {job.needsSlotConfirm && appointment && (
                               <StatusBadge status={appointment.appointment_status} />
                             )}
+                            {(ticket.priority === 'urgent' || ticket.priority === 'high') && (
+                              <StatusBadge status={ticket.priority} showIcon={false} />
+                            )}
                             <StatusBadge status={ticket.status} />
                           </div>
                         </div>
@@ -339,7 +342,12 @@ export function TechnicianOverviewView({
                           <span className="font-mono text-xs font-semibold text-primary">
                             {ticket.ticket_id}
                           </span>
-                          <StatusBadge status={ticket.status} />
+                          <div className="flex items-center gap-1.5">
+                            {(ticket.priority === 'urgent' || ticket.priority === 'high') && (
+                              <StatusBadge status={ticket.priority} showIcon={false} />
+                            )}
+                            <StatusBadge status={ticket.status} />
+                          </div>
                         </div>
                         <p className="mt-1 text-sm font-semibold text-foreground">
                           {ticket.customer_first_name} {ticket.customer_last_name} &mdash;{' '}
@@ -366,11 +374,11 @@ export function TechnicianOverviewView({
         </Card>
       </div>
 
-      <ActivityFeed
-        logs={activityLogs.slice(0, 8)}
+      <NotificationsFeed
+        notifications={notifications.slice(0, 8)}
         audience="staff"
-        title="Recent Field Activity"
-        description="Ticket updates, appointment status changes, and on-site collection logs."
+        title="Job & Dispatch Alerts"
+        description="New assignments, schedule updates, and customer payment notifications."
       />
 
       <JobWorkbenchDrawer

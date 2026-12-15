@@ -12,13 +12,13 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { ApplianceIcon } from '@/components/shared/appliance-icons'
 import { StatusBadge } from '@/components/shared/status-badge'
-import { ActivityFeed } from '@/features/customer/components/activity-feed'
+import { NotificationsFeed } from '@/features/notifications/components/notifications-feed'
 import { formatManilaDate, formatPHP } from '@/lib/formatters'
 import { getTicketPaymentSummary } from '@/lib/payments'
 import type {
-  ActivityLogRow,
   AppointmentDetailView,
   CustomerApplianceRow,
+  NotificationRow,
   PaymentDetailView,
   RepairDetailView,
 } from '@/types/database'
@@ -29,7 +29,7 @@ interface CustomerHomeViewProps {
   repairs: RepairDetailView[]
   appointments: AppointmentDetailView[]
   payments: PaymentDetailView[]
-  activityLogs: ActivityLogRow[]
+  notifications: NotificationRow[]
 }
 
 export function CustomerHomeView({
@@ -38,7 +38,7 @@ export function CustomerHomeView({
   repairs,
   appointments,
   payments,
-  activityLogs,
+  notifications,
 }: CustomerHomeViewProps) {
   const activeAppliances = appliances.filter((a) => a.registration_status !== 'cancelled')
   const activeBookings = repairs
@@ -75,7 +75,12 @@ export function CustomerHomeView({
         <div className="overflow-hidden rounded-2xl border-2 border-[#141B29] bg-card shadow-[0_14px_30px_-12px_rgba(20,27,41,0.16),0_4px_10px_rgba(20,27,41,0.05)]">
           <div className="flex flex-wrap items-center justify-between gap-2 bg-[#141B29] px-5 py-3.5 text-[#F8F7F4]">
             <span className="font-heading text-sm font-semibold">Next Scheduled Visit</span>
-            <StatusBadge status={nextBooking.status} audience="customer" />
+            <div className="flex items-center gap-1.5">
+              {(nextBooking.priority === 'urgent' || nextBooking.priority === 'high') && (
+                <StatusBadge status={nextBooking.priority} audience="customer" showIcon={false} />
+              )}
+              <StatusBadge status={nextBooking.status} audience="customer" />
+            </div>
           </div>
 
           <div className="grid gap-4 p-5 sm:grid-cols-3 sm:items-center">
@@ -217,9 +222,9 @@ export function CustomerHomeView({
         </Link>
       </div>
 
-      {/* Concise Recent Updates (Top 4 Only, Zero Overload) */}
-      <ActivityFeed
-        logs={activityLogs.slice(0, 4)}
+      {/* Concise Recent Notifications */}
+      <NotificationsFeed
+        notifications={notifications.slice(0, 5)}
         title="Recent Updates"
         description="Your latest appliance, booking, and payment updates."
         audience="customer"

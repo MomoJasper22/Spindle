@@ -38,7 +38,7 @@ import {
 } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import { FormBanner } from '@/components/shared/form-banner'
-import { StatusBadge } from '@/components/shared/status-badge'
+import { StatusBadge, TicketSourceBadge } from '@/components/shared/status-badge'
 import { PAYMENT_METHODS, TIME_SLOTS } from '@/lib/constants'
 import {
   formatAddress,
@@ -453,9 +453,8 @@ export function JobWorkbenchDrawer({
           <div className="flex flex-wrap items-center gap-2 pr-6">
             <span className="font-mono text-xs font-semibold text-primary">{ticket.ticket_id}</span>
             <StatusBadge status={ticket.status} />
-            {(ticket.priority === 'high' || ticket.priority === 'urgent') && (
-              <StatusBadge status={ticket.priority} showIcon={false} />
-            )}
+            <StatusBadge status={ticket.priority} showIcon={false} />
+            <TicketSourceBadge source={ticket.ticket_source} />
           </div>
           <SheetTitle className="text-xl">
             {ticket.customer_first_name} {ticket.customer_last_name}

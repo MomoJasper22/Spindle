@@ -21,6 +21,9 @@ import {
 } from 'lucide-react'
 import { SpindleLogo } from '@/components/shared/spindle-logo'
 import { UserAvatar } from '@/components/shared/user-avatar'
+import { PortalRealtimeSync } from '@/components/shared/portal-realtime-sync'
+import { NotificationBell } from '@/features/notifications/components/notification-bell'
+import type { NotificationRow } from '@/types/database'
 import { Button } from '@/components/ui/button'
 import {
   Sheet,
@@ -68,6 +71,8 @@ export interface PortalNavItem {
 
 interface PortalShellProps {
   role: UserRole
+  userId: string
+  initialNotifications?: NotificationRow[]
   roleBadgeLabel?: string
   userName: string
   mobileProfileName?: string
@@ -98,6 +103,8 @@ function PortalNavPendingDot({ enabled }: { enabled: boolean }) {
 
 export function PortalShell({
   role,
+  userId,
+  initialNotifications = [],
   roleBadgeLabel,
   userName,
   mobileProfileName,
@@ -227,7 +234,8 @@ export function PortalShell({
     <div className="min-h-dvh flex flex-col lg:flex-row bg-background">
       {/* Desktop Sidebar (Deep Ink-Navy #141B29) */}
       <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:sticky lg:top-0 lg:h-dvh bg-sidebar text-sidebar-foreground border-r border-slate-800">
-        <div className="flex items-center justify-between px-5 py-5 border-b border-slate-800">
+        <PortalRealtimeSync role={role} userId={userId} />
+        <div className="flex items-center justify-between gap-2 px-5 py-5 border-b border-slate-800">
           <Link
             href={navItems[0]?.href ?? '/'}
             prefetch={linkPrefetch}
@@ -238,6 +246,12 @@ export function PortalShell({
           >
             <SpindleLogo variant="light" showTagline />
           </Link>
+          <NotificationBell
+            userId={userId}
+            initialNotifications={initialNotifications}
+            variant="dark"
+            align="left"
+          />
         </div>
         {roleLabel && (
           <div className="px-4 pt-4">
@@ -291,32 +305,40 @@ export function PortalShell({
           </Link>
         </div>
 
-        <Link
-          href={profileHref}
-          prefetch={linkPrefetch}
-          onClick={() => handleNavClick(profileHref)}
-          aria-label="Open your profile and settings"
-          className="inline-flex items-center gap-2 rounded-full border border-border bg-card py-1 pl-1 pr-2.5 text-xs font-semibold text-foreground hover:bg-muted"
-        >
-          <UserAvatar
-            avatarUrl={avatarUrl}
-            avatarPosition={avatarPosition}
-            name={userName}
-            size="sm"
+        <div className="flex items-center gap-2">
+          <NotificationBell
+            userId={userId}
+            initialNotifications={initialNotifications}
+            variant="light"
+            align="right"
           />
-          {isTechnician ? (
-            <span className="max-w-[140px] truncate">{mobileProfileName || userName}</span>
-          ) : (
-            <>
-              <span className="hidden sm:inline max-w-[140px] truncate">{userName}</span>
-              {roleLabel && (
-                <span className="rounded-full bg-primary-tint px-2 py-0.5 text-[10px] font-semibold uppercase text-primary">
-                  {role}
-                </span>
-              )}
-            </>
-          )}
-        </Link>
+          <Link
+            href={profileHref}
+            prefetch={linkPrefetch}
+            onClick={() => handleNavClick(profileHref)}
+            aria-label="Open your profile and settings"
+            className="inline-flex items-center gap-2 rounded-full border border-border bg-card py-1 pl-1 pr-2.5 text-xs font-semibold text-foreground hover:bg-muted"
+          >
+            <UserAvatar
+              avatarUrl={avatarUrl}
+              avatarPosition={avatarPosition}
+              name={userName}
+              size="sm"
+            />
+            {isTechnician ? (
+              <span className="max-w-[140px] truncate">{mobileProfileName || userName}</span>
+            ) : (
+              <>
+                <span className="hidden sm:inline max-w-[140px] truncate">{userName}</span>
+                {roleLabel && (
+                  <span className="rounded-full bg-primary-tint px-2 py-0.5 text-[10px] font-semibold uppercase text-primary">
+                    {role}
+                  </span>
+                )}
+              </>
+            )}
+          </Link>
+        </div>
       </header>
 
       {/* Main Content */}

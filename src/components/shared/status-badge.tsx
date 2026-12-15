@@ -5,13 +5,17 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  Phone,
   ShieldCheck,
+  Smartphone,
+  Store,
   UserCheck,
   UtensilsCrossed,
   Wrench,
   XCircle,
 } from 'lucide-react'
 import { Badge, type BadgeProps } from '@/components/ui/badge'
+import type { TicketSource } from '@/lib/constants'
 
 type StatusConfig = {
   label: string
@@ -47,6 +51,10 @@ const STATUS_MAP: Record<string, StatusConfig> = {
   low: { label: 'Low', variant: 'slate', icon: Clock },
   normal: { label: 'Normal', variant: 'sky', icon: Clock },
   off_duty: { label: 'Off Duty', variant: 'slate', icon: XCircle },
+
+  walk_in: { label: 'Walk-in', variant: 'secondary', icon: Store },
+  phone: { label: 'On the Phone', variant: 'amber', icon: Phone },
+  app: { label: 'On the App', variant: 'indigo', icon: Smartphone },
 }
 
 const CUSTOMER_LABELS: Record<string, string> = {
@@ -100,4 +108,15 @@ export function StatusBadge({
       <span>{displayLabel}</span>
     </Badge>
   )
+}
+
+export function TicketSourceBadge({
+  source,
+  className,
+}: {
+  source?: TicketSource | string | null
+  className?: string
+}) {
+  const key = source && source in STATUS_MAP ? source : 'walk_in'
+  return <StatusBadge status={key} className={className} />
 }

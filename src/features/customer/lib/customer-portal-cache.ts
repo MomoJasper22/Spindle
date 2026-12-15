@@ -1,9 +1,9 @@
 'use client'
 
 import type {
-  ActivityLogRow,
   AppointmentDetailView,
   CustomerApplianceRow,
+  NotificationRow,
   PaymentDetailView,
   RepairDetailView,
 } from '@/types/database'
@@ -16,7 +16,7 @@ export interface CustomerPortalCacheData {
   repairs?: RepairDetailView[]
   appointments?: AppointmentDetailView[]
   payments?: PaymentDetailView[]
-  activityLogs?: ActivityLogRow[]
+  notifications?: NotificationRow[]
 }
 
 let store: CustomerPortalCacheData | null = null
@@ -58,7 +58,7 @@ export function seedCustomerCache(patch: CustomerPortalCacheData): void {
   if (patch.repairs !== undefined) next.repairs = patch.repairs
   if (patch.appointments !== undefined) next.appointments = patch.appointments
   if (patch.payments !== undefined) next.payments = patch.payments
-  if (patch.activityLogs !== undefined) next.activityLogs = patch.activityLogs
+  if (patch.notifications !== undefined) next.notifications = patch.notifications
 
   store = next
   emitChange()

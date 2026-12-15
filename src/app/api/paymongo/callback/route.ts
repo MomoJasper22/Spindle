@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCurrentUserProfile } from '@/lib/auth/session'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { logServerError } from '@/lib/errors'
 import { finalizePayMongoCheckoutSession } from '@/lib/paymongo-checkout'
 
 export async function GET(request: NextRequest) {
@@ -83,7 +84,12 @@ export async function GET(request: NextRequest) {
     fallbackUrl.searchParams.set('payment_pending', '1')
     return NextResponse.redirect(fallbackUrl)
   } catch (err) {
-    console.error('[paymongo/callback] verification error:', err)
+    await logServerError({
+      source: 'paymongo/callback',
+      error: err,
+      userId: profile.user_id,
+      context: { sessionId },
+    })
     const errUrl = new URL(
       profile.role === 'technician' ? '/technician/jobs' : '/customer/bookings',
       request.url

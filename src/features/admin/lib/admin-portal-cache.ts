@@ -2,9 +2,9 @@
 
 import type { AdminFeatureKey } from '@/lib/constants'
 import type {
-  ActivityLogRow,
   AppointmentDetailView,
   CustomerApplianceRow,
+  NotificationRow,
   PaymentDetailView,
   RepairDetailView,
   TechnicianProfileRow,
@@ -23,7 +23,7 @@ export interface AdminPortalCacheData {
   appointments?: AppointmentDetailView[]
   payments?: PaymentDetailView[]
   statusLogs?: TechnicianStatusLogRow[]
-  activityLogs?: ActivityLogRow[]
+  notifications?: NotificationRow[]
 }
 
 let store: AdminPortalCacheData | null = null
@@ -66,7 +66,7 @@ export function seedAdminCache(patch: AdminPortalCacheData): void {
   if (patch.appointments !== undefined) next.appointments = patch.appointments
   if (patch.payments !== undefined) next.payments = patch.payments
   if (patch.statusLogs !== undefined) next.statusLogs = patch.statusLogs
-  if (patch.activityLogs !== undefined) next.activityLogs = patch.activityLogs
+  if (patch.notifications !== undefined) next.notifications = patch.notifications
 
   store = next
   emitChange()

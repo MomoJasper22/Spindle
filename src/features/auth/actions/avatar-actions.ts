@@ -132,14 +132,6 @@ export async function uploadAvatarAction(formData: FormData): Promise<AvatarActi
     DEFAULT_AVATAR_POSITION
   )
 
-  await supabase.from('activity_logs').insert({
-    actor_id: profile.user_id,
-    entity_type: 'user',
-    entity_id: profile.user_id,
-    action: 'avatar_updated',
-    description: `${profile.first_name} ${profile.last_name} updated their profile photo.`,
-  })
-
   revalidateAvatarPortals(profile.role, profile.auth_user_id)
   return {
     success: true,
@@ -206,14 +198,6 @@ export async function removeAvatarAction(): Promise<AvatarActionResult> {
       DEFAULT_AVATAR_POSITION
     )
   }
-
-  await supabase.from('activity_logs').insert({
-    actor_id: profile.user_id,
-    entity_type: 'user',
-    entity_id: profile.user_id,
-    action: 'avatar_removed',
-    description: `${profile.first_name} ${profile.last_name} removed their profile photo.`,
-  })
 
   revalidateAvatarPortals(profile.role, profile.auth_user_id)
   return {

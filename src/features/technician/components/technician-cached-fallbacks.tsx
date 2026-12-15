@@ -27,7 +27,7 @@ export function TechnicianDashboardFallback() {
     !cached.repairs ||
     !cached.appointments ||
     !cached.payments ||
-    !cached.activityLogs
+    !cached.notifications
   ) {
     return <PortalContentSkeleton />
   }
@@ -39,7 +39,7 @@ export function TechnicianDashboardFallback() {
       repairs={cached.repairs}
       appointments={cached.appointments}
       payments={cached.payments}
-      activityLogs={cached.activityLogs}
+      notifications={cached.notifications}
     />
   )
 }

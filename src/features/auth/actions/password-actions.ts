@@ -63,14 +63,6 @@ export async function changePasswordAction(
       .eq('user_id', profile.user_id)
   }
 
-  await supabase.from('activity_logs').insert({
-    actor_id: profile.user_id,
-    entity_type: 'user',
-    entity_id: profile.user_id,
-    action: 'password_changed',
-    description: `${profile.first_name} ${profile.last_name} updated account password.`,
-  })
-
   return {
     success: true,
     message: 'Your password has been updated.',

@@ -2,12 +2,12 @@ import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { requireAdminFeature } from '@/lib/auth/session'
 import {
-  getAdminActivityLogs,
   getAdminAppliances,
   getAdminPayments,
   getAdminRepairs,
   getAdminTechProfiles,
   getAdminUsers,
+  getUserNotifications,
 } from '@/lib/data/portal-data'
 import { ExecutiveSummaryPanel } from '@/features/admin/components/executive-summary-panel'
 import {
@@ -22,13 +22,13 @@ export const metadata: Metadata = {
 async function AdminDashboardContent() {
   const profile = await requireAdminFeature('dashboard')
 
-  const [users, techProfiles, appliances, repairs, payments, activityLogs] = await Promise.all([
+  const [users, techProfiles, appliances, repairs, payments, notifications] = await Promise.all([
     getAdminUsers(),
     getAdminTechProfiles(),
     getAdminAppliances(),
     getAdminRepairs(),
     getAdminPayments(),
-    getAdminActivityLogs(20),
+    getUserNotifications(profile.user_id, 20),
   ])
 
   return (
@@ -38,7 +38,7 @@ async function AdminDashboardContent() {
           Operations Overview, {profile.first_name}
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Revenue, active dispatch volume, pending verifications, and recent audit activity.
+          Revenue, active dispatch volume, pending verifications, and live operational alerts.
         </p>
       </div>
 
@@ -51,7 +51,7 @@ async function AdminDashboardContent() {
         appliances={appliances}
         repairs={repairs}
         payments={payments}
-        activityLogs={activityLogs}
+        notifications={notifications}
       />
 
       <ExecutiveSummaryPanel
@@ -60,7 +60,7 @@ async function AdminDashboardContent() {
         appliances={appliances}
         repairs={repairs}
         payments={payments}
-        activityLogs={activityLogs}
+        notifications={notifications}
       />
     </div>
   )

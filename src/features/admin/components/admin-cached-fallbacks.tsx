@@ -11,7 +11,6 @@ import {
   type AdminPortalCacheData,
 } from '../lib/admin-portal-cache'
 import { AdminAppliancesPanel } from './appliances-panel'
-import { AdminAppointmentsPanel } from './appointments-panel'
 import { ExecutiveSummaryPanel } from './executive-summary-panel'
 import { AdminPaymentsPanel } from './payments-panel'
 import { AdminRepairsPanel } from './repairs-panel'
@@ -38,7 +37,7 @@ export function AdminCacheSeeder(props: AdminPortalCacheData) {
     appointments,
     payments,
     statusLogs,
-    activityLogs,
+    notifications,
   } = props
 
   React.useEffect(() => {
@@ -53,7 +52,7 @@ export function AdminCacheSeeder(props: AdminPortalCacheData) {
       appointments,
       payments,
       statusLogs,
-      activityLogs,
+      notifications,
     })
   }, [
     adminId,
@@ -66,7 +65,7 @@ export function AdminCacheSeeder(props: AdminPortalCacheData) {
     appointments,
     payments,
     statusLogs,
-    activityLogs,
+    notifications,
   ])
 
   return null
@@ -81,7 +80,7 @@ export function AdminDashboardFallback() {
     !cached.appliances ||
     !cached.repairs ||
     !cached.payments ||
-    !cached.activityLogs
+    !cached.notifications
   ) {
     return <PortalContentSkeleton />
   }
@@ -93,7 +92,7 @@ export function AdminDashboardFallback() {
           Operations Overview, {cached.adminFirstName}
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Revenue, active dispatch volume, pending verifications, and recent audit activity.
+          Revenue, active dispatch volume, pending verifications, and live operational alerts.
         </p>
       </div>
 
@@ -103,7 +102,7 @@ export function AdminDashboardFallback() {
         appliances={cached.appliances}
         repairs={cached.repairs}
         payments={cached.payments}
-        activityLogs={cached.activityLogs}
+        notifications={cached.notifications}
       />
     </div>
   )
@@ -119,40 +118,21 @@ export function AdminRepairsFallback() {
     <div className="space-y-6">
       <div>
         <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-          Repair Tickets
+          Repairs &amp; Dispatch
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Create walk-in tickets, assign technicians, update costs, and track repair progress.
+          Create tickets, prioritize urgent repairs, dispatch technicians without double-booking, and track billing.
         </p>
       </div>
 
       <AdminRepairsPanel
         repairs={cached.repairs}
+        appointments={cached.appointments}
+        payments={cached.payments}
+        techProfiles={cached.techProfiles}
         users={cached.users}
         appliances={cached.appliances}
       />
-    </div>
-  )
-}
-
-export function AdminAppointmentsFallback() {
-  const cached = useAdminPortalCache()
-  if (!cached?.appointments || !cached.users) {
-    return <PortalContentSkeleton />
-  }
-
-  return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-          Dispatch &amp; Appointments
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Assign technicians to service slots, adjust schedules, and confirm field visits.
-        </p>
-      </div>
-
-      <AdminAppointmentsPanel appointments={cached.appointments} users={cached.users} />
     </div>
   )
 }
@@ -271,9 +251,6 @@ export function AdminRouteFallback() {
   }
   if (pathname === '/admin/repairs') {
     return <AdminRepairsFallback />
-  }
-  if (pathname === '/admin/appointments') {
-    return <AdminAppointmentsFallback />
   }
   if (pathname === '/admin/payments') {
     return <AdminPaymentsFallback />

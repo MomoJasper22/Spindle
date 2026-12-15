@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useForm, Controller, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
+  AlertTriangle,
   ArrowRight,
   CalendarClock,
   CreditCard,
@@ -17,6 +18,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -39,7 +41,7 @@ import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
 import { EmptyState } from '@/components/shared/empty-state'
 import { FormBanner } from '@/components/shared/form-banner'
 import { ScrollableList } from '@/components/shared/scrollable-list'
-import { StatusBadge, getCustomerStatusLabel } from '@/components/shared/status-badge'
+import { StatusBadge, TicketSourceBadge, getCustomerStatusLabel } from '@/components/shared/status-badge'
 import {
   REPAIR_STATUSES,
   SERVICE_TYPES,
@@ -54,6 +56,7 @@ import {
 } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import { getTicketPaymentSummary } from '@/lib/payments'
+import { computeRecommendedPriority } from '@/lib/priority'
 import type {
   AppointmentDetailView,
   CustomerApplianceRow,
@@ -125,12 +128,13 @@ export function RepairsPanel({
   const [isPending, startTransition] = React.useTransition()
 
   const bookForm = useForm<RepairBookingInput>({
-    resolver: zodResolver(repairBookingSchema),
+    resolver: zodResolver(repairBookingSchema) as never,
     mode: 'onBlur',
     defaultValues: {
       appliance_id: resolvedDefaultApplianceId,
       service_type: 'repair',
       payment_mode: 'down_payment',
+      is_urgent_safety: false,
       issue_description: '',
       scheduled_date: todayISO,
       time_slot: TIME_SLOTS[0],
@@ -150,8 +154,21 @@ export function RepairsPanel({
     },
   })
 
+  const watchedApplianceId = useWatch({ control: bookForm.control, name: 'appliance_id' })
   const watchedServiceType = useWatch({ control: bookForm.control, name: 'service_type' })
   const watchedPaymentMode = useWatch({ control: bookForm.control, name: 'payment_mode' })
+  const watchedScheduledDate = useWatch({ control: bookForm.control, name: 'scheduled_date' })
+  const watchedIssue = useWatch({ control: bookForm.control, name: 'issue_description' })
+  const watchedUrgentSafety = useWatch({ control: bookForm.control, name: 'is_urgent_safety' })
+  const selectedBookAppliance = activeAppliances.find((a) => a.appliance_id === watchedApplianceId)
+  const priorityPreview = computeRecommendedPriority({
+    applianceCategory: selectedBookAppliance?.category,
+    serviceType: watchedServiceType,
+    scheduledDate: watchedScheduledDate || todayISO,
+    issueDescription: watchedIssue,
+    isUrgentSafety: watchedUrgentSafety,
+    todayISO,
+  })
   const downPaymentPhp = getServiceBookingFeePhp(watchedServiceType)
   const fullPricePhp = getServiceFullPricePhp(watchedServiceType)
   const selectedCheckoutAmount = watchedPaymentMode === 'full_payment' ? fullPricePhp : downPaymentPhp
@@ -161,6 +178,7 @@ export function RepairsPanel({
       appliance_id: resolvedDefaultApplianceId,
       service_type: 'repair',
       payment_mode: 'down_payment',
+      is_urgent_safety: false,
       issue_description: '',
       scheduled_date: todayISO,
       time_slot: TIME_SLOTS[0],
@@ -358,12 +376,20 @@ export function RepairsPanel({
                 <div>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
-                      <p className="text-xs font-medium text-muted-foreground">{serviceLabel}</p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="text-xs font-medium text-muted-foreground">{serviceLabel}</p>
+                        <TicketSourceBadge source={repair.ticket_source} />
+                      </div>
                       <h2 className="mt-0.5 font-heading text-lg font-bold text-foreground">
                         {repair.appliance_brand} {repair.appliance_category}
                       </h2>
                     </div>
-                    <StatusBadge status={repair.status} audience="customer" />
+                    <div className="flex flex-col items-end gap-1">
+                      <StatusBadge status={repair.status} audience="customer" />
+                      {(repair.priority === 'urgent' || repair.priority === 'high') && (
+                        <StatusBadge status={repair.priority} audience="customer" showIcon={false} />
+                      )}
+                    </div>
                   </div>
 
                   <p className="mt-2 line-clamp-2 text-sm text-muted-foreground">
@@ -591,6 +617,36 @@ export function RepairsPanel({
                   {bookForm.formState.errors.issue_description.message}
                 </p>
               )}
+            </div>
+
+            <div className="rounded-xl border border-border bg-muted/30 p-3 space-y-2 text-xs">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <Controller
+                  name="is_urgent_safety"
+                  control={bookForm.control}
+                  render={({ field }) => (
+                    <Checkbox
+                      checked={Boolean(field.value)}
+                      onCheckedChange={(v) => field.onChange(v === true)}
+                      className="mt-0.5"
+                    />
+                  )}
+                />
+                <span className="space-y-0.5">
+                  <span className="inline-flex items-center gap-1 font-semibold text-foreground">
+                    <AlertTriangle className="h-3.5 w-3.5 text-rose-600" aria-hidden="true" />
+                    <span>Urgent safety issue or critical breakdown?</span>
+                  </span>
+                  <span className="block text-muted-foreground">
+                    Check if you notice sparks, burning smell, smoke, gas/water leak, or a commercial chiller failure.
+                  </span>
+                </span>
+              </label>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-border pt-2">
+                <span className="text-muted-foreground">{priorityPreview.reason}</span>
+                <StatusBadge status={priorityPreview.priority} audience="customer" showIcon={false} />
+              </div>
             </div>
 
             <div className="space-y-1.5">

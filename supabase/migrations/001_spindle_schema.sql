@@ -149,7 +149,6 @@ CREATE TABLE public.users (
       AND admin_permissions <@ ARRAY[
         'dashboard',
         'repairs',
-        'appointments',
         'payments',
         'technicians',
         'appliances',
@@ -246,6 +245,10 @@ CREATE TABLE public.repair (
   appliance_id VARCHAR(20) NOT NULL REFERENCES public.customer_appliances(appliance_id) ON DELETE RESTRICT,
   service_type VARCHAR(30) NOT NULL
     CHECK (service_type IN ('diagnostic', 'repair', 'maintenance_cleaning', 'installation')),
+  ticket_source VARCHAR(20) NOT NULL DEFAULT 'walk_in'
+    CONSTRAINT chk_repair_ticket_source
+    CHECK (ticket_source IN ('walk_in', 'phone', 'app')),
+  is_urgent_safety BOOLEAN NOT NULL DEFAULT FALSE,
   issue_description TEXT NOT NULL,
   diagnostic_notes TEXT,
   status VARCHAR(30) NOT NULL DEFAULT 'pending'
@@ -315,6 +318,10 @@ CREATE TABLE public.payment_checkout_sessions (
   appliance_id VARCHAR(20) NULL REFERENCES public.customer_appliances(appliance_id) ON DELETE RESTRICT,
   service_type VARCHAR(30) NULL
     CHECK (service_type IS NULL OR service_type IN ('diagnostic', 'repair', 'maintenance_cleaning', 'installation')),
+  ticket_source VARCHAR(20) NOT NULL DEFAULT 'app'
+    CONSTRAINT chk_payment_checkout_sessions_ticket_source
+    CHECK (ticket_source IN ('walk_in', 'phone', 'app')),
+  is_urgent_safety BOOLEAN NOT NULL DEFAULT FALSE,
   priority VARCHAR(20) NULL
     CHECK (priority IS NULL OR priority IN ('low', 'normal', 'high', 'urgent')),
   payment_mode VARCHAR(30) NOT NULL DEFAULT 'down_payment'
@@ -343,15 +350,36 @@ CREATE TRIGGER trg_payment_checkout_sessions_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION public.set_updated_at();
 
--- 3.10 activity_logs
-CREATE TABLE public.activity_logs (
-  log_id VARCHAR(20) PRIMARY KEY DEFAULT public.generate_alphanumeric_id('LOG'),
+-- 3.10 error_logs
+CREATE TABLE public.error_logs (
+  error_id VARCHAR(20) PRIMARY KEY DEFAULT public.generate_alphanumeric_id('ERR'),
+  source VARCHAR(100) NOT NULL,
+  severity VARCHAR(20) NOT NULL DEFAULT 'error'
+    CHECK (severity IN ('warning', 'error', 'critical')),
+  error_code VARCHAR(50) NULL,
+  message TEXT NOT NULL,
+  context JSONB NOT NULL DEFAULT '{}'::jsonb,
+  user_id VARCHAR(20) NULL REFERENCES public.users(user_id) ON DELETE SET NULL,
+  resolved BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 3.11 notifications
+CREATE TABLE public.notifications (
+  notification_id VARCHAR(20) PRIMARY KEY DEFAULT public.generate_alphanumeric_id('NTF'),
+  recipient_id VARCHAR(20) NOT NULL REFERENCES public.users(user_id) ON DELETE CASCADE,
   actor_id VARCHAR(20) NULL REFERENCES public.users(user_id) ON DELETE SET NULL,
-  entity_type VARCHAR(30) NOT NULL
-    CHECK (entity_type IN ('user', 'appliance', 'repair', 'appointment', 'payment', 'technician')),
-  entity_id VARCHAR(20) NOT NULL,
-  action VARCHAR(60) NOT NULL,
-  description TEXT NOT NULL,
+  type VARCHAR(50) NOT NULL,
+  severity VARCHAR(20) NOT NULL DEFAULT 'info'
+    CHECK (severity IN ('info', 'success', 'warning', 'error')),
+  title VARCHAR(160) NOT NULL,
+  message TEXT NOT NULL,
+  entity_type VARCHAR(30) NULL
+    CHECK (entity_type IS NULL OR entity_type IN ('user', 'appliance', 'repair', 'appointment', 'payment', 'technician', 'system')),
+  entity_id VARCHAR(20) NULL,
+  action_url TEXT NULL,
+  is_read BOOLEAN NOT NULL DEFAULT FALSE,
+  read_at TIMESTAMPTZ NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -378,6 +406,8 @@ CREATE INDEX idx_repair_customer_id ON public.repair (customer_id, created_at DE
 CREATE INDEX idx_repair_technician_status ON public.repair (technician_id, status);
 CREATE INDEX idx_repair_appliance_id ON public.repair (appliance_id);
 CREATE INDEX idx_repair_status_scheduled ON public.repair (status, scheduled_date);
+CREATE INDEX idx_repair_scheduled_priority ON public.repair (scheduled_date, priority, status);
+CREATE INDEX idx_repair_ticket_source ON public.repair (ticket_source);
 
 -- appointments
 CREATE INDEX idx_appointments_ticket_id ON public.appointments (ticket_id);
@@ -412,10 +442,13 @@ CREATE INDEX idx_payment_checkout_sessions_ticket_status
   ON public.payment_checkout_sessions (ticket_id, status)
   WHERE ticket_id IS NOT NULL;
 
--- activity_logs
-CREATE INDEX idx_activity_logs_actor_created ON public.activity_logs (actor_id, created_at DESC);
-CREATE INDEX idx_activity_logs_entity ON public.activity_logs (entity_type, entity_id, created_at DESC);
-CREATE INDEX idx_activity_logs_created_at ON public.activity_logs (created_at DESC);
+-- error_logs
+CREATE INDEX idx_error_logs_created ON public.error_logs (created_at DESC);
+CREATE INDEX idx_error_logs_unresolved ON public.error_logs (resolved, created_at DESC) WHERE resolved = FALSE;
+
+-- notifications
+CREATE INDEX idx_notifications_recipient_unread ON public.notifications (recipient_id, is_read, created_at DESC);
+CREATE INDEX idx_notifications_recipient_created ON public.notifications (recipient_id, created_at DESC);
 
 -- ----------------------------------------------------------------------------
 -- 5. Relational Views (security_invoker = true so caller RLS applies)
@@ -461,7 +494,14 @@ SELECT
   COALESCE(pay_agg.verified_paid_php, 0.00) AS verified_paid_php,
   COALESCE(pay_agg.pending_paid_php, 0.00) AS pending_paid_php,
   COALESCE(pay_agg.payment_count, 0) AS payment_count,
-  a.icon AS appliance_icon
+  a.icon AS appliance_icon,
+  r.ticket_source,
+  r.is_urgent_safety,
+  apt.appointment_id,
+  apt.time_slot,
+  apt.service_address,
+  apt.appointment_status,
+  apt.remarks AS appointment_remarks
 FROM public.repair r
 JOIN public.users c ON c.user_id = r.customer_id
 LEFT JOIN public.users t ON t.user_id = r.technician_id
@@ -473,7 +513,19 @@ LEFT JOIN LATERAL (
     COUNT(p.payment_id)::INT AS payment_count
   FROM public.payments p
   WHERE p.ticket_id = r.ticket_id AND p.payment_status <> 'cancelled'
-) pay_agg ON TRUE;
+) pay_agg ON TRUE
+LEFT JOIN LATERAL (
+  SELECT
+    ap.appointment_id,
+    ap.time_slot,
+    ap.service_address,
+    ap.appointment_status,
+    ap.remarks
+  FROM public.appointments ap
+  WHERE ap.ticket_id = r.ticket_id
+  ORDER BY (ap.appointment_status = 'cancelled') ASC, ap.created_at DESC
+  LIMIT 1
+) apt ON TRUE;
 
 CREATE OR REPLACE VIEW public.v_appointment_details
 WITH (security_invoker = true) AS
@@ -502,7 +554,11 @@ SELECT
   a.brand AS appliance_brand,
   a.category AS appliance_category,
   a.model_number AS appliance_model_number,
-  a.serial_number AS appliance_serial_number
+  a.serial_number AS appliance_serial_number,
+  r.ticket_source,
+  r.is_urgent_safety,
+  r.estimated_cost_php,
+  r.final_cost_php
 FROM public.appointments ap
 JOIN public.repair r ON r.ticket_id = ap.ticket_id
 JOIN public.users c ON c.user_id = ap.customer_id
@@ -536,7 +592,10 @@ SELECT
   a.category AS appliance_category,
   a.model_number AS appliance_model_number,
   p.paymongo_checkout_id,
-  p.paymongo_payment_id
+  p.paymongo_payment_id,
+  r.ticket_source,
+  r.priority AS repair_priority,
+  r.service_type
 FROM public.payments p
 JOIN public.repair r ON r.ticket_id = p.ticket_id
 JOIN public.users c ON c.user_id = r.customer_id
@@ -633,46 +692,213 @@ AS $$
   END;
 $$;
 
-CREATE OR REPLACE FUNCTION private.can_view_activity_log(
-  p_entity_type VARCHAR,
-  p_entity_id VARCHAR,
-  p_actor_id VARCHAR
+CREATE OR REPLACE FUNCTION public.resolve_repair_priority(
+  p_appliance_category TEXT,
+  p_service_type TEXT,
+  p_scheduled_date DATE,
+  p_issue_description TEXT,
+  p_is_urgent_safety BOOLEAN DEFAULT FALSE
 )
-RETURNS BOOLEAN
-LANGUAGE sql
+RETURNS VARCHAR(20)
+LANGUAGE plpgsql
 STABLE
-SECURITY DEFINER
 SET search_path = ''
 AS $$
-  SELECT CASE
-    WHEN private.current_user_id() IS NULL THEN FALSE
-    WHEN private.is_admin() THEN TRUE
-    WHEN p_actor_id = private.current_user_id() THEN TRUE
-    WHEN p_entity_type = 'appliance' THEN EXISTS (
-      SELECT 1 FROM public.customer_appliances a
-      WHERE a.appliance_id = p_entity_id
-        AND a.customer_id = private.current_user_id()
-    )
-    WHEN p_entity_type = 'repair' THEN EXISTS (
-      SELECT 1 FROM public.repair r
-      WHERE r.ticket_id = p_entity_id
-        AND (r.customer_id = private.current_user_id() OR r.technician_id = private.current_user_id())
-    )
-    WHEN p_entity_type = 'appointment' THEN EXISTS (
-      SELECT 1 FROM public.appointments ap
-      WHERE ap.appointment_id = p_entity_id
-        AND (ap.customer_id = private.current_user_id() OR ap.technician_id = private.current_user_id())
-    )
-    WHEN p_entity_type = 'payment' THEN EXISTS (
-      SELECT 1
-      FROM public.payments p
-      JOIN public.repair r ON r.ticket_id = p.ticket_id
-      WHERE p.payment_id = p_entity_id
-        AND (r.customer_id = private.current_user_id() OR r.technician_id = private.current_user_id() OR p.received_by = private.current_user_id())
-    )
-    WHEN p_entity_type = 'technician' THEN p_entity_id = private.current_user_id()
-    ELSE FALSE
-  END;
+DECLARE
+  v_today DATE := (NOW() AT TIME ZONE 'Asia/Manila')::DATE;
+  v_cat TEXT := COALESCE(TRIM(p_appliance_category), '');
+  v_type TEXT := COALESCE(TRIM(p_service_type), '');
+  v_issue TEXT := LOWER(COALESCE(p_issue_description, ''));
+BEGIN
+  IF COALESCE(p_is_urgent_safety, FALSE) THEN
+    RETURN 'urgent';
+  END IF;
+
+  IF v_issue ~ '(spark|burn|smoke|shock|fire|gas leak|short circuit|flood|major leak|electrical smell)' THEN
+    RETURN 'urgent';
+  END IF;
+
+  IF v_cat = 'Commercial Chiller / Freezer' AND v_type IN ('repair', 'diagnostic') THEN
+    RETURN 'urgent';
+  END IF;
+
+  IF v_type = 'repair'
+     AND p_scheduled_date <= v_today
+     AND v_cat IN (
+       'Inverter Refrigerator',
+       'Commercial Chiller / Freezer',
+       'Split-Type Aircon',
+       'Window-Type Aircon',
+       'Water Heater'
+     ) THEN
+    RETURN 'urgent';
+  END IF;
+
+  IF v_type IN ('repair', 'diagnostic')
+     AND v_cat IN (
+       'Inverter Refrigerator',
+       'Split-Type Aircon',
+       'Window-Type Aircon',
+       'Front-Load Washing Machine',
+       'Top-Load Washing Machine',
+       'Gas / Induction Range',
+       'Water Heater',
+       'Commercial Chiller / Freezer'
+     )
+     AND p_scheduled_date <= (v_today + INTERVAL '2 days')::DATE THEN
+    RETURN 'high';
+  END IF;
+
+  IF v_type = 'maintenance_cleaning'
+     OR (v_type = 'diagnostic' AND p_scheduled_date >= (v_today + INTERVAL '4 days')::DATE) THEN
+    RETURN 'low';
+  END IF;
+
+  RETURN 'normal';
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.resolve_repair_priority(TEXT, TEXT, DATE, TEXT, BOOLEAN) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.resolve_repair_priority(TEXT, TEXT, DATE, TEXT, BOOLEAN) TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION private.log_db_error(
+  p_source TEXT,
+  p_error_code TEXT,
+  p_message TEXT,
+  p_context JSONB DEFAULT '{}'::jsonb,
+  p_user_id VARCHAR DEFAULT NULL
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+BEGIN
+  INSERT INTO public.error_logs (
+    source,
+    severity,
+    error_code,
+    message,
+    context,
+    user_id
+  ) VALUES (
+    LEFT(COALESCE(p_source, 'unknown'), 100),
+    'error',
+    LEFT(p_error_code, 50),
+    COALESCE(p_message, 'Unknown database error'),
+    COALESCE(p_context, '{}'::jsonb),
+    p_user_id
+  );
+EXCEPTION WHEN OTHERS THEN
+  NULL;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION private.create_notification(
+  p_recipient_id VARCHAR,
+  p_actor_id VARCHAR,
+  p_type VARCHAR,
+  p_severity VARCHAR,
+  p_title VARCHAR,
+  p_message TEXT,
+  p_entity_type VARCHAR DEFAULT NULL,
+  p_entity_id VARCHAR DEFAULT NULL,
+  p_action_url TEXT DEFAULT NULL
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+BEGIN
+  IF p_recipient_id IS NULL OR TRIM(p_recipient_id) = '' THEN
+    RETURN;
+  END IF;
+
+  INSERT INTO public.notifications (
+    recipient_id,
+    actor_id,
+    type,
+    severity,
+    title,
+    message,
+    entity_type,
+    entity_id,
+    action_url
+  ) VALUES (
+    p_recipient_id,
+    p_actor_id,
+    COALESCE(p_type, 'system_alert'),
+    CASE WHEN p_severity IN ('info', 'success', 'warning', 'error') THEN p_severity ELSE 'info' END,
+    LEFT(COALESCE(p_title, 'Notification'), 160),
+    COALESCE(p_message, ''),
+    p_entity_type,
+    p_entity_id,
+    p_action_url
+  );
+EXCEPTION WHEN OTHERS THEN
+  PERFORM private.log_db_error(
+    'private.create_notification',
+    SQLSTATE,
+    SQLERRM,
+    jsonb_build_object('recipient_id', p_recipient_id, 'type', p_type, 'entity_id', p_entity_id),
+    p_actor_id
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION private.notify_admins(
+  p_actor_id VARCHAR,
+  p_required_feature TEXT,
+  p_type VARCHAR,
+  p_severity VARCHAR,
+  p_title VARCHAR,
+  p_message TEXT,
+  p_entity_type VARCHAR DEFAULT NULL,
+  p_entity_id VARCHAR DEFAULT NULL,
+  p_action_url TEXT DEFAULT NULL
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_admin RECORD;
+BEGIN
+  FOR v_admin IN
+    SELECT u.user_id
+    FROM public.users u
+    WHERE u.user_type_id = 'UTP-ADMIN'
+      AND u.is_active = TRUE
+      AND u.user_id <> COALESCE(p_actor_id, '')
+      AND (
+        u.admin_permissions IS NULL
+        OR p_required_feature IS NULL
+        OR p_required_feature = ANY(u.admin_permissions)
+      )
+  LOOP
+    PERFORM private.create_notification(
+      v_admin.user_id,
+      p_actor_id,
+      p_type,
+      p_severity,
+      p_title,
+      p_message,
+      p_entity_type,
+      p_entity_id,
+      p_action_url
+    );
+  END LOOP;
+EXCEPTION WHEN OTHERS THEN
+  PERFORM private.log_db_error(
+    'private.notify_admins',
+    SQLSTATE,
+    SQLERRM,
+    jsonb_build_object('feature', p_required_feature, 'type', p_type, 'entity_id', p_entity_id),
+    p_actor_id
+  );
+END;
 $$;
 
 REVOKE EXECUTE ON FUNCTION private.current_user_id() FROM PUBLIC, anon;
@@ -680,14 +906,18 @@ REVOKE EXECUTE ON FUNCTION private.current_user_role() FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION private.current_user_type_id() FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION private.is_admin() FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION private.can_view_user(VARCHAR) FROM PUBLIC, anon;
-REVOKE EXECUTE ON FUNCTION private.can_view_activity_log(VARCHAR, VARCHAR, VARCHAR) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION private.log_db_error(TEXT, TEXT, TEXT, JSONB, VARCHAR) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION private.create_notification(VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, TEXT, VARCHAR, VARCHAR, TEXT) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION private.notify_admins(VARCHAR, TEXT, VARCHAR, VARCHAR, VARCHAR, TEXT, VARCHAR, VARCHAR, TEXT) FROM PUBLIC, anon, authenticated;
 
 GRANT EXECUTE ON FUNCTION private.current_user_id() TO authenticated;
 GRANT EXECUTE ON FUNCTION private.current_user_role() TO authenticated;
 GRANT EXECUTE ON FUNCTION private.current_user_type_id() TO authenticated;
 GRANT EXECUTE ON FUNCTION private.is_admin() TO authenticated;
 GRANT EXECUTE ON FUNCTION private.can_view_user(VARCHAR) TO authenticated;
-GRANT EXECUTE ON FUNCTION private.can_view_activity_log(VARCHAR, VARCHAR, VARCHAR) TO authenticated;
+GRANT EXECUTE ON FUNCTION private.log_db_error(TEXT, TEXT, TEXT, JSONB, VARCHAR) TO service_role;
+GRANT EXECUTE ON FUNCTION private.create_notification(VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, TEXT, VARCHAR, VARCHAR, TEXT) TO service_role;
+GRANT EXECUTE ON FUNCTION private.notify_admins(VARCHAR, TEXT, VARCHAR, VARCHAR, VARCHAR, TEXT, VARCHAR, VARCHAR, TEXT) TO service_role;
 
 -- ----------------------------------------------------------------------------
 -- 7. Field-Lock Guardrail Triggers
@@ -824,6 +1054,53 @@ CREATE TRIGGER trg_technician_profiles_locks
   FOR EACH ROW
   EXECUTE FUNCTION public.enforce_technician_profile_locks();
 
+CREATE OR REPLACE FUNCTION public.sync_repair_and_appointment()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+BEGIN
+  IF pg_trigger_depth() > 1 THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.status = 'cancelled' AND OLD.status IS DISTINCT FROM 'cancelled' THEN
+    UPDATE public.appointments
+    SET appointment_status = 'cancelled'
+    WHERE ticket_id = NEW.ticket_id
+      AND appointment_status <> 'cancelled';
+  ELSIF NEW.status = 'completed' AND OLD.status IS DISTINCT FROM 'completed' THEN
+    UPDATE public.appointments
+    SET appointment_status = 'completed'
+    WHERE ticket_id = NEW.ticket_id
+      AND appointment_status IN ('requested', 'confirmed', 'rescheduled');
+  ELSIF NEW.status IN ('confirmed', 'assigned', 'in_progress', 'awaiting_payment') THEN
+    IF NEW.technician_id IS NOT NULL
+       OR NEW.scheduled_date IS DISTINCT FROM OLD.scheduled_date
+       OR NEW.status IS DISTINCT FROM OLD.status THEN
+      UPDATE public.appointments
+      SET technician_id = COALESCE(NEW.technician_id, technician_id),
+          scheduled_date = NEW.scheduled_date,
+          appointment_status = CASE
+            WHEN NEW.technician_id IS NOT NULL AND appointment_status = 'requested' THEN 'confirmed'
+            WHEN NEW.status = 'confirmed' AND appointment_status = 'requested' THEN 'confirmed'
+            ELSE appointment_status
+          END
+      WHERE ticket_id = NEW.ticket_id
+        AND appointment_status NOT IN ('cancelled', 'completed');
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_repair_sync_appointment
+  AFTER UPDATE OF status, scheduled_date, technician_id ON public.repair
+  FOR EACH ROW
+  EXECUTE FUNCTION public.sync_repair_and_appointment();
+
 -- ----------------------------------------------------------------------------
 -- 8. Row-Level Security (RLS)
 -- ----------------------------------------------------------------------------
@@ -837,7 +1114,8 @@ ALTER TABLE public.repair ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.appointments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.payments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.payment_checkout_sessions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.activity_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.error_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
 
 -- user_types
 CREATE POLICY user_types_select_authenticated
@@ -1182,33 +1460,39 @@ CREATE POLICY checkout_sessions_select_authorized
     OR customer_id = (select private.current_user_id())
   );
 
--- activity_logs
-CREATE POLICY activity_logs_select_authorized
-  ON public.activity_logs
+-- error_logs
+CREATE POLICY error_logs_select_admin
+  ON public.error_logs
   FOR SELECT
   TO authenticated
-  USING ((select private.can_view_activity_log(entity_type, entity_id, actor_id)));
+  USING ((select private.is_admin()));
 
-CREATE POLICY activity_logs_insert_authenticated
-  ON public.activity_logs
-  FOR INSERT
-  TO authenticated
-  WITH CHECK (
-    (select private.is_admin())
-    OR actor_id = (select private.current_user_id())
-  );
-
-CREATE POLICY activity_logs_update_admin
-  ON public.activity_logs
+CREATE POLICY error_logs_update_admin
+  ON public.error_logs
   FOR UPDATE
   TO authenticated
-  USING ((select private.is_admin()));
+  USING ((select private.is_admin()))
+  WITH CHECK ((select private.is_admin()));
 
-CREATE POLICY activity_logs_delete_admin
-  ON public.activity_logs
+-- notifications
+CREATE POLICY notifications_select_own
+  ON public.notifications
+  FOR SELECT
+  TO authenticated
+  USING (recipient_id = (select private.current_user_id()));
+
+CREATE POLICY notifications_update_own
+  ON public.notifications
+  FOR UPDATE
+  TO authenticated
+  USING (recipient_id = (select private.current_user_id()))
+  WITH CHECK (recipient_id = (select private.current_user_id()));
+
+CREATE POLICY notifications_delete_own
+  ON public.notifications
   FOR DELETE
   TO authenticated
-  USING ((select private.is_admin()));
+  USING (recipient_id = (select private.current_user_id()));
 
 -- ----------------------------------------------------------------------------
 -- 9. Atomic Transactional RPCs (with Row-Level Locking)
@@ -1219,16 +1503,27 @@ CREATE OR REPLACE FUNCTION public.rpc_create_repair_with_appointment(
   p_customer_id VARCHAR(20),
   p_appliance_id VARCHAR(20),
   p_service_type VARCHAR(30),
-  p_priority VARCHAR(20),
-  p_issue_description TEXT,
-  p_scheduled_date DATE,
-  p_time_slot VARCHAR(30),
-  p_service_address TEXT,
-  p_remarks TEXT DEFAULT NULL
+  p_priority VARCHAR(20) DEFAULT NULL,
+  p_issue_description TEXT DEFAULT '',
+  p_scheduled_date DATE DEFAULT CURRENT_DATE,
+  p_time_slot VARCHAR(30) DEFAULT '08:00 AM - 10:00 AM',
+  p_service_address TEXT DEFAULT '',
+  p_remarks TEXT DEFAULT NULL,
+  p_ticket_source VARCHAR(20) DEFAULT 'walk_in',
+  p_is_urgent_safety BOOLEAN DEFAULT FALSE,
+  p_estimated_cost_php NUMERIC(10,2) DEFAULT NULL,
+  p_final_cost_php NUMERIC(10,2) DEFAULT NULL,
+  p_technician_id VARCHAR(20) DEFAULT NULL,
+  p_initial_payment_amount NUMERIC(10,2) DEFAULT NULL,
+  p_initial_payment_method VARCHAR(60) DEFAULT NULL,
+  p_initial_payment_reference_no VARCHAR(100) DEFAULT NULL,
+  p_initial_payment_remarks TEXT DEFAULT NULL,
+  p_verify_initial_payment BOOLEAN DEFAULT FALSE
 )
 RETURNS TABLE (
   ticket_id VARCHAR(20),
-  appointment_id VARCHAR(20)
+  appointment_id VARCHAR(20),
+  payment_id VARCHAR(20)
 )
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -1239,8 +1534,21 @@ DECLARE
   v_caller_role VARCHAR(30);
   v_appliance RECORD;
   v_customer RECORD;
+  v_tech_user RECORD;
+  v_tech_profile RECORD;
   v_ticket_id VARCHAR(20);
   v_appointment_id VARCHAR(20);
+  v_payment_id VARCHAR(20) := NULL;
+  v_ticket_source VARCHAR(20);
+  v_priority VARCHAR(20);
+  v_estimated_cost NUMERIC(10,2);
+  v_final_cost NUMERIC(10,2);
+  v_repair_status VARCHAR(30) := 'pending';
+  v_apt_status VARCHAR(30) := 'requested';
+  v_slot_conflict_count INT;
+  v_daily_job_count INT;
+  v_clean_ref VARCHAR(100);
+  v_bill_cap NUMERIC(10,2);
 BEGIN
   v_caller_id := private.current_user_id();
   v_caller_role := private.current_user_role();
@@ -1253,11 +1561,28 @@ BEGIN
     RAISE EXCEPTION 'Forbidden: customers can only create repair requests for their own account.';
   END IF;
 
+  IF v_caller_role <> 'admin' AND (
+    p_technician_id IS NOT NULL
+    OR (p_initial_payment_amount IS NOT NULL AND p_initial_payment_amount > 0)
+    OR p_final_cost_php IS NOT NULL
+  ) THEN
+    RAISE EXCEPTION 'Forbidden: only administrators can assign technicians or set upfront billing on creation.';
+  END IF;
+
+  v_ticket_source := COALESCE(
+    NULLIF(TRIM(COALESCE(p_ticket_source, '')), ''),
+    CASE WHEN v_caller_role = 'customer' THEN 'app' ELSE 'walk_in' END
+  );
+  IF v_ticket_source NOT IN ('walk_in', 'phone', 'app') THEN
+    RAISE EXCEPTION 'Validation error: invalid ticket source (%).', v_ticket_source;
+  END IF;
+
   IF p_scheduled_date < (NOW() AT TIME ZONE 'Asia/Manila')::DATE THEN
     RAISE EXCEPTION 'Validation error: scheduled date cannot be in the past.';
   END IF;
 
-  SELECT user_id, is_active INTO v_customer
+  SELECT user_id, first_name, last_name, is_active
+  INTO v_customer
   FROM public.users
   WHERE user_id = p_customer_id
   FOR UPDATE;
@@ -1266,7 +1591,7 @@ BEGIN
     RAISE EXCEPTION 'Customer account is not active or does not exist.';
   END IF;
 
-  SELECT appliance_id, customer_id, registration_status, brand, model_number
+  SELECT appliance_id, customer_id, registration_status, brand, category, model_number
   INTO v_appliance
   FROM public.customer_appliances
   WHERE appliance_id = p_appliance_id
@@ -1284,23 +1609,119 @@ BEGIN
     RAISE EXCEPTION 'Cannot book repair for a cancelled appliance registration.';
   END IF;
 
+  v_priority := COALESCE(
+    NULLIF(TRIM(COALESCE(p_priority, '')), ''),
+    public.resolve_repair_priority(
+      v_appliance.category,
+      p_service_type,
+      p_scheduled_date,
+      p_issue_description,
+      COALESCE(p_is_urgent_safety, FALSE)
+    )
+  );
+
+  IF v_priority NOT IN ('low', 'normal', 'high', 'urgent') THEN
+    RAISE EXCEPTION 'Validation error: invalid priority (%).', v_priority;
+  END IF;
+
+  v_estimated_cost := CASE
+    WHEN p_estimated_cost_php IS NOT NULL AND p_estimated_cost_php >= 0 THEN p_estimated_cost_php
+    WHEN p_service_type = 'diagnostic' THEN 350.00
+    WHEN p_service_type = 'maintenance_cleaning' THEN 1200.00
+    WHEN p_service_type = 'installation' THEN 2000.00
+    ELSE 1500.00
+  END;
+
+  v_final_cost := p_final_cost_php;
+
+  IF p_technician_id IS NOT NULL AND TRIM(p_technician_id) <> '' THEN
+    SELECT u.user_id, u.first_name, u.last_name, u.is_active, ut.type_name
+    INTO v_tech_user
+    FROM public.users u
+    JOIN public.user_types ut ON ut.user_type_id = u.user_type_id
+    WHERE u.user_id = p_technician_id
+    FOR UPDATE OF u;
+
+    IF NOT FOUND OR v_tech_user.is_active = FALSE OR v_tech_user.type_name <> 'technician' THEN
+      RAISE EXCEPTION 'Selected user % is not an active technician.', p_technician_id;
+    END IF;
+
+    SELECT tp.tech_profile_id, tp.availability_status, tp.max_daily_jobs
+    INTO v_tech_profile
+    FROM public.technician_profiles tp
+    WHERE tp.technician_id = p_technician_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Technician profile for % not found.', p_technician_id;
+    END IF;
+
+    IF v_tech_profile.availability_status = 'off_duty' THEN
+      RAISE EXCEPTION 'Technician % % is currently off duty.', v_tech_user.first_name, v_tech_user.last_name;
+    END IF;
+
+    PERFORM 1
+    FROM public.appointments ap
+    WHERE ap.technician_id = p_technician_id
+      AND ap.scheduled_date = p_scheduled_date
+      AND ap.appointment_status NOT IN ('cancelled', 'completed')
+    ORDER BY ap.appointment_id
+    FOR UPDATE;
+
+    SELECT COUNT(*)::INT
+    INTO v_slot_conflict_count
+    FROM public.appointments ap
+    WHERE ap.technician_id = p_technician_id
+      AND ap.scheduled_date = p_scheduled_date
+      AND ap.time_slot = p_time_slot
+      AND ap.appointment_status NOT IN ('cancelled', 'completed');
+
+    IF v_slot_conflict_count > 0 THEN
+      RAISE EXCEPTION 'Double-booking conflict: technician already has an appointment on % (%).',
+        TO_CHAR(p_scheduled_date, 'Mon DD, YYYY'), p_time_slot;
+    END IF;
+
+    SELECT COUNT(*)::INT
+    INTO v_daily_job_count
+    FROM public.appointments ap
+    WHERE ap.technician_id = p_technician_id
+      AND ap.scheduled_date = p_scheduled_date
+      AND ap.appointment_status <> 'cancelled';
+
+    IF v_daily_job_count >= v_tech_profile.max_daily_jobs THEN
+      RAISE EXCEPTION 'Capacity reached: technician already has % of % daily jobs on %.',
+        v_daily_job_count, v_tech_profile.max_daily_jobs, TO_CHAR(p_scheduled_date, 'Mon DD, YYYY');
+    END IF;
+
+    v_repair_status := 'assigned';
+    v_apt_status := 'confirmed';
+  END IF;
+
   INSERT INTO public.repair (
     customer_id,
+    technician_id,
     appliance_id,
     service_type,
+    ticket_source,
+    is_urgent_safety,
     issue_description,
     status,
     priority,
     estimated_cost_php,
+    final_cost_php,
     scheduled_date
   ) VALUES (
     p_customer_id,
+    NULLIF(TRIM(COALESCE(p_technician_id, '')), ''),
     p_appliance_id,
     p_service_type,
+    v_ticket_source,
+    COALESCE(p_is_urgent_safety, FALSE),
     TRIM(p_issue_description),
-    'pending',
-    COALESCE(p_priority, 'normal'),
-    0.00,
+    v_repair_status,
+    v_priority,
+    v_estimated_cost,
+    v_final_cost,
     p_scheduled_date
   )
   RETURNING public.repair.ticket_id INTO v_ticket_id;
@@ -1308,6 +1729,7 @@ BEGIN
   INSERT INTO public.appointments (
     ticket_id,
     customer_id,
+    technician_id,
     scheduled_date,
     time_slot,
     service_address,
@@ -1316,37 +1738,122 @@ BEGIN
   ) VALUES (
     v_ticket_id,
     p_customer_id,
+    NULLIF(TRIM(COALESCE(p_technician_id, '')), ''),
     p_scheduled_date,
     p_time_slot,
     TRIM(p_service_address),
-    'requested',
+    v_apt_status,
     NULLIF(TRIM(COALESCE(p_remarks, '')), '')
   )
   RETURNING public.appointments.appointment_id INTO v_appointment_id;
 
-  INSERT INTO public.activity_logs (
-    actor_id,
-    entity_type,
-    entity_id,
-    action,
-    description
-  ) VALUES (
+  IF p_initial_payment_amount IS NOT NULL AND p_initial_payment_amount > 0 THEN
+    IF p_initial_payment_method IS NULL OR TRIM(p_initial_payment_method) = '' THEN
+      RAISE EXCEPTION 'Validation error: payment method is required when recording an initial payment.';
+    END IF;
+
+    v_clean_ref := NULLIF(TRIM(COALESCE(p_initial_payment_reference_no, '')), '');
+    IF p_initial_payment_method <> 'Cash' AND v_clean_ref IS NULL THEN
+      RAISE EXCEPTION 'Validation error: reference number is required for non-cash initial payments.';
+    END IF;
+
+    v_bill_cap := COALESCE(v_final_cost, v_estimated_cost);
+    IF v_bill_cap > 0 AND p_initial_payment_amount > v_bill_cap THEN
+      RAISE EXCEPTION 'Overpayment blocked: initial payment exceeds ticket amount of PHP %.',
+        TO_CHAR(v_bill_cap, 'FM999,999,990.00');
+    END IF;
+
+    INSERT INTO public.payments (
+      ticket_id,
+      received_by,
+      payment_method,
+      amount_php,
+      installment_no,
+      reference_no,
+      payment_status,
+      remarks
+    ) VALUES (
+      v_ticket_id,
+      v_caller_id,
+      p_initial_payment_method,
+      p_initial_payment_amount,
+      1,
+      v_clean_ref,
+      CASE WHEN COALESCE(p_verify_initial_payment, FALSE) THEN 'verified' ELSE 'pending_verification' END,
+      COALESCE(NULLIF(TRIM(COALESCE(p_initial_payment_remarks, '')), ''), 'Initial payment collected on ticket creation')
+    )
+    RETURNING public.payments.payment_id INTO v_payment_id;
+  END IF;
+
+  PERFORM private.create_notification(
+    p_customer_id,
     v_caller_id,
-    'repair',
-    v_ticket_id,
-    'repair_requested',
+    'ticket_created',
+    CASE WHEN v_priority = 'urgent' THEN 'warning' ELSE 'info' END,
+    CASE
+      WHEN p_technician_id IS NOT NULL AND TRIM(p_technician_id) <> ''
+        THEN FORMAT('Booking Confirmed & Assigned (%s)', v_ticket_id)
+      ELSE FORMAT('Service Ticket Created (%s)', v_ticket_id)
+    END,
     FORMAT(
-      'Booked %s for %s %s (%s) on %s (%s).',
+      'Your %s for %s %s is scheduled on %s (%s).',
       REPLACE(p_service_type, '_', ' '),
       v_appliance.brand,
       v_appliance.model_number,
-      v_ticket_id,
       TO_CHAR(p_scheduled_date, 'Mon DD, YYYY'),
       p_time_slot
-    )
+    ),
+    'repair',
+    v_ticket_id,
+    '/customer/bookings/' || v_ticket_id
   );
 
-  RETURN QUERY SELECT v_ticket_id, v_appointment_id;
+  IF p_technician_id IS NOT NULL AND TRIM(p_technician_id) <> '' THEN
+    PERFORM private.create_notification(
+      p_technician_id,
+      v_caller_id,
+      'technician_assigned',
+      CASE WHEN v_priority IN ('urgent', 'high') THEN 'warning' ELSE 'info' END,
+      FORMAT('New %s Job Assigned (%s)', UPPER(v_priority), v_ticket_id),
+      FORMAT(
+        '%s %s — %s %s on %s (%s).',
+        v_customer.first_name,
+        v_customer.last_name,
+        v_appliance.brand,
+        v_appliance.model_number,
+        TO_CHAR(p_scheduled_date, 'Mon DD, YYYY'),
+        p_time_slot
+      ),
+      'repair',
+      v_ticket_id,
+      '/technician/jobs?ticket=' || v_ticket_id
+    );
+  END IF;
+
+  IF v_caller_role <> 'admin' THEN
+    PERFORM private.notify_admins(
+      v_caller_id,
+      'repairs',
+      'ticket_created',
+      CASE WHEN v_priority = 'urgent' THEN 'warning' ELSE 'info' END,
+      FORMAT('New %s Ticket (%s)', UPPER(v_priority), v_ticket_id),
+      FORMAT(
+        '%s %s booked %s for %s %s on %s (%s).',
+        v_customer.first_name,
+        v_customer.last_name,
+        REPLACE(p_service_type, '_', ' '),
+        v_appliance.brand,
+        v_appliance.model_number,
+        TO_CHAR(p_scheduled_date, 'Mon DD, YYYY'),
+        p_time_slot
+      ),
+      'repair',
+      v_ticket_id,
+      '/admin/repairs?ticket=' || v_ticket_id
+    );
+  END IF;
+
+  RETURN QUERY SELECT v_ticket_id, v_appointment_id, v_payment_id;
 END;
 $$;
 
@@ -1379,6 +1886,7 @@ DECLARE
   v_target_slot VARCHAR(30);
   v_slot_conflict_count INT;
   v_daily_job_count INT;
+  v_prev_tech_id VARCHAR(20);
 BEGIN
   v_caller_id := private.current_user_id();
   v_caller_role := private.current_user_role();
@@ -1387,7 +1895,7 @@ BEGIN
     RAISE EXCEPTION 'Forbidden: only active administrators can assign technicians.';
   END IF;
 
-  SELECT r.ticket_id, r.status, r.scheduled_date
+  SELECT r.ticket_id, r.customer_id, r.technician_id, r.status, r.priority, r.scheduled_date
   INTO v_repair
   FROM public.repair r
   WHERE r.ticket_id = p_ticket_id
@@ -1400,6 +1908,8 @@ BEGIN
   IF v_repair.status IN ('completed', 'cancelled') THEN
     RAISE EXCEPTION 'Cannot assign technician to a % repair ticket.', v_repair.status;
   END IF;
+
+  v_prev_tech_id := v_repair.technician_id;
 
   SELECT u.user_id, u.first_name, u.last_name, u.is_active, ut.type_name
   INTO v_tech_user
@@ -1469,7 +1979,7 @@ BEGIN
   FROM public.appointments ap
   WHERE ap.technician_id = p_technician_id
     AND ap.scheduled_date = v_target_date
-    AND ap.appointment_status NOT IN ('cancelled')
+    AND ap.appointment_status <> 'cancelled'
     AND ap.appointment_id <> v_appointment.appointment_id;
 
   IF v_daily_job_count >= v_tech_profile.max_daily_jobs THEN
@@ -1496,26 +2006,53 @@ BEGIN
       END
   WHERE public.appointments.appointment_id = v_appointment.appointment_id;
 
-  INSERT INTO public.activity_logs (
-    actor_id,
-    entity_type,
-    entity_id,
-    action,
-    description
-  ) VALUES (
+  PERFORM private.create_notification(
+    v_repair.customer_id,
     v_caller_id,
-    'repair',
-    p_ticket_id,
     'technician_assigned',
+    'info',
+    FORMAT('Technician Assigned (%s)', p_ticket_id),
     FORMAT(
-      'Assigned %s %s to %s for %s (%s).',
+      '%s %s has been assigned to your visit on %s (%s).',
       v_tech_user.first_name,
       v_tech_user.last_name,
-      p_ticket_id,
       TO_CHAR(v_target_date, 'Mon DD, YYYY'),
       v_target_slot
-    )
+    ),
+    'repair',
+    p_ticket_id,
+    '/customer/bookings/' || p_ticket_id
   );
+
+  PERFORM private.create_notification(
+    p_technician_id,
+    v_caller_id,
+    'technician_assigned',
+    CASE WHEN v_repair.priority IN ('urgent', 'high') THEN 'warning' ELSE 'info' END,
+    FORMAT('Job Dispatched: %s (%s)', p_ticket_id, UPPER(v_repair.priority)),
+    FORMAT(
+      'You are scheduled for %s (%s). Review appliance details and confirm.',
+      TO_CHAR(v_target_date, 'Mon DD, YYYY'),
+      v_target_slot
+    ),
+    'repair',
+    p_ticket_id,
+    '/technician/jobs?ticket=' || p_ticket_id
+  );
+
+  IF v_prev_tech_id IS NOT NULL AND v_prev_tech_id <> p_technician_id THEN
+    PERFORM private.create_notification(
+      v_prev_tech_id,
+      v_caller_id,
+      'technician_reassigned',
+      'info',
+      FORMAT('Job Reassigned (%s)', p_ticket_id),
+      FORMAT('Ticket %s has been reassigned to another technician.', p_ticket_id),
+      'repair',
+      p_ticket_id,
+      '/technician/jobs'
+    );
+  END IF;
 
   RETURN QUERY SELECT
     p_ticket_id,
@@ -1559,6 +2096,7 @@ DECLARE
   v_pending_total NUMERIC(10,2);
   v_new_repair_status VARCHAR(30);
   v_clean_ref VARCHAR(100);
+  v_tx_amount NUMERIC(10,2);
 BEGIN
   v_caller_id := private.current_user_id();
   v_caller_role := private.current_user_role();
@@ -1612,6 +2150,7 @@ BEGIN
 
     v_result_payment_id := p_payment_id;
     v_result_payment_status := 'verified';
+    v_tx_amount := v_payment.amount_php;
 
   -- Mode B: Insert a new payment (Customer, assigned Technician, or Admin)
   ELSE
@@ -1679,6 +2218,8 @@ BEGIN
       v_result_payment_status := 'pending_verification';
     END IF;
 
+    v_tx_amount := p_amount_php;
+
     INSERT INTO public.payments (
       ticket_id,
       received_by,
@@ -1726,25 +2267,79 @@ BEGIN
     v_new_repair_status := 'completed';
   END IF;
 
-  INSERT INTO public.activity_logs (
-    actor_id,
-    entity_type,
-    entity_id,
-    action,
-    description
-  ) VALUES (
-    v_caller_id,
-    'payment',
-    v_result_payment_id,
-    CASE WHEN v_result_payment_status = 'verified' THEN 'payment_verified' ELSE 'payment_recorded' END,
-    FORMAT(
-      'Payment %s for ticket %s marked %s (Verified total: PHP %s).',
+  IF v_result_payment_status = 'verified' THEN
+    PERFORM private.create_notification(
+      v_repair.customer_id,
+      v_caller_id,
+      'payment_verified',
+      'success',
+      CASE
+        WHEN v_new_repair_status = 'completed' THEN FORMAT('Ticket %s Completed & Paid', p_ticket_id)
+        ELSE FORMAT('Payment Verified (%s)', v_result_payment_id)
+      END,
+      FORMAT(
+        'Your PHP %s payment for ticket %s has been verified.',
+        TO_CHAR(v_tx_amount, 'FM999,999,990.00'),
+        p_ticket_id
+      ),
+      'payment',
       v_result_payment_id,
-      p_ticket_id,
-      v_result_payment_status,
-      TO_CHAR(v_verified_total, 'FM999,999,990.00')
-    )
-  );
+      '/customer/bookings/' || p_ticket_id
+    );
+
+    IF v_repair.technician_id IS NOT NULL THEN
+      PERFORM private.create_notification(
+        v_repair.technician_id,
+        v_caller_id,
+        'payment_verified',
+        'success',
+        FORMAT('Payment Verified (%s)', p_ticket_id),
+        FORMAT(
+          'Payment %s (PHP %s) for %s was verified.',
+          v_result_payment_id,
+          TO_CHAR(v_tx_amount, 'FM999,999,990.00'),
+          p_ticket_id
+        ),
+        'payment',
+        v_result_payment_id,
+        '/technician/jobs?ticket=' || p_ticket_id
+      );
+    END IF;
+  ELSE
+    PERFORM private.notify_admins(
+      v_caller_id,
+      'payments',
+      'payment_submitted',
+      'warning',
+      FORMAT('Payment Needs Verification (%s)', p_ticket_id),
+      FORMAT(
+        'PHP %s (%s) recorded for ticket %s is awaiting verification.',
+        TO_CHAR(v_tx_amount, 'FM999,999,990.00'),
+        COALESCE(p_payment_method, 'Payment'),
+        p_ticket_id
+      ),
+      'payment',
+      v_result_payment_id,
+      '/admin/payments'
+    );
+
+    IF v_caller_role = 'technician' THEN
+      PERFORM private.create_notification(
+        v_repair.customer_id,
+        v_caller_id,
+        'payment_submitted',
+        'info',
+        FORMAT('Payment Recorded (%s)', p_ticket_id),
+        FORMAT(
+          'Your on-site payment of PHP %s has been logged and is being verified.',
+          TO_CHAR(v_tx_amount, 'FM999,999,990.00')
+        ),
+        'payment',
+        v_result_payment_id,
+        '/customer/payments'
+      );
+    END IF;
+  END IF;
 
   RETURN QUERY SELECT
     v_result_payment_id,
@@ -1784,6 +2379,8 @@ DECLARE
   v_estimated_cost NUMERIC(10,2);
   v_final_cost NUMERIC(10,2);
   v_payment_remarks TEXT;
+  v_resolved_priority VARCHAR(20);
+  v_ticket_source VARCHAR(20);
 BEGIN
   SELECT *
   INTO v_session
@@ -1799,7 +2396,6 @@ BEGIN
     RAISE EXCEPTION 'Checkout session % is not a booking deposit session.', p_session_id;
   END IF;
 
-  -- Idempotency: already finalized (webhook + callback race or reload)
   IF v_session.status = 'completed' AND v_session.ticket_id IS NOT NULL THEN
     SELECT ap.appointment_id INTO v_existing_appointment_id
     FROM public.appointments ap
@@ -1852,7 +2448,7 @@ BEGIN
     RAISE EXCEPTION 'Checkout session % is % and cannot be finalized.', p_session_id, v_session.status;
   END IF;
 
-  SELECT appliance_id, customer_id, registration_status, brand, model_number
+  SELECT appliance_id, customer_id, registration_status, brand, category, model_number
   INTO v_appliance
   FROM public.customer_appliances
   WHERE appliance_id = v_session.appliance_id
@@ -1874,10 +2470,24 @@ BEGIN
     ELSE 'Down payment via PayMongo (remaining balance due in full after repair)'
   END;
 
+  v_ticket_source := COALESCE(NULLIF(TRIM(COALESCE(v_session.ticket_source, '')), ''), 'app');
+  v_resolved_priority := COALESCE(
+    NULLIF(TRIM(COALESCE(v_session.priority, '')), ''),
+    public.resolve_repair_priority(
+      v_appliance.category,
+      v_session.service_type,
+      v_session.scheduled_date,
+      v_session.issue_description,
+      COALESCE(v_session.is_urgent_safety, FALSE)
+    )
+  );
+
   INSERT INTO public.repair (
     customer_id,
     appliance_id,
     service_type,
+    ticket_source,
+    is_urgent_safety,
     issue_description,
     status,
     priority,
@@ -1888,9 +2498,11 @@ BEGIN
     v_session.customer_id,
     v_session.appliance_id,
     v_session.service_type,
+    v_ticket_source,
+    COALESCE(v_session.is_urgent_safety, FALSE),
     TRIM(v_session.issue_description),
     'pending',
-    COALESCE(v_session.priority, 'normal'),
+    v_resolved_priority,
     v_estimated_cost,
     v_final_cost,
     v_session.scheduled_date
@@ -1947,27 +2559,42 @@ BEGIN
       paymongo_payment_id = p_paymongo_payment_id
   WHERE session_id = p_session_id;
 
-  INSERT INTO public.activity_logs (
-    actor_id,
-    entity_type,
-    entity_id,
-    action,
-    description
-  ) VALUES (
+  PERFORM private.create_notification(
     v_session.customer_id,
-    'repair',
-    v_ticket_id,
-    'repair_booked_and_paid',
+    v_session.customer_id,
+    'ticket_created',
+    'success',
+    FORMAT('Booking Placed (%s)', v_ticket_id),
     FORMAT(
-      'Paid PHP %s (%s) via PayMongo and booked %s for %s %s on %s (%s).',
+      'Payment of PHP %s confirmed. Your %s %s visit is set for %s (%s).',
       TO_CHAR(v_session.amount_php, 'FM999,999,990.00'),
-      CASE WHEN v_is_full_payment THEN 'full payment' ELSE 'down payment' END,
-      REPLACE(v_session.service_type, '_', ' '),
       v_appliance.brand,
       v_appliance.model_number,
       TO_CHAR(v_session.scheduled_date, 'Mon DD, YYYY'),
       v_session.time_slot
-    )
+    ),
+    'repair',
+    v_ticket_id,
+    '/customer/bookings/' || v_ticket_id
+  );
+
+  PERFORM private.notify_admins(
+    v_session.customer_id,
+    'repairs',
+    'ticket_created',
+    CASE WHEN v_resolved_priority = 'urgent' THEN 'warning' ELSE 'info' END,
+    FORMAT('New App Booking (%s · %s)', v_ticket_id, UPPER(v_resolved_priority)),
+    FORMAT(
+      'Paid PHP %s via PayMongo for %s %s on %s (%s). Ready for dispatch.',
+      TO_CHAR(v_session.amount_php, 'FM999,999,990.00'),
+      v_appliance.brand,
+      v_appliance.model_number,
+      TO_CHAR(v_session.scheduled_date, 'Mon DD, YYYY'),
+      v_session.time_slot
+    ),
+    'repair',
+    v_ticket_id,
+    '/admin/repairs?ticket=' || v_ticket_id
   );
 
   RETURN QUERY SELECT v_ticket_id, v_appointment_id, v_payment_id, FALSE;
@@ -2016,7 +2643,7 @@ BEGIN
     RAISE EXCEPTION 'Checkout session % is not a ticket balance payment session.', p_session_id;
   END IF;
 
-  SELECT r.ticket_id, r.status, r.final_cost_php
+  SELECT r.ticket_id, r.customer_id, r.technician_id, r.status, r.final_cost_php
   INTO v_repair
   FROM public.repair r
   WHERE r.ticket_id = v_session.ticket_id
@@ -2129,42 +2756,127 @@ BEGIN
     v_new_status := 'completed';
   END IF;
 
-  INSERT INTO public.activity_logs (
-    actor_id,
-    entity_type,
-    entity_id,
-    action,
-    description
-  ) VALUES (
+  PERFORM private.create_notification(
     v_session.customer_id,
+    v_session.customer_id,
+    'payment_verified',
+    'success',
+    CASE
+      WHEN v_new_status = 'completed' THEN FORMAT('Ticket %s Paid & Completed', v_session.ticket_id)
+      ELSE FORMAT('PayMongo Payment Verified (%s)', v_session.ticket_id)
+    END,
+    FORMAT('Your PayMongo payment of PHP %s was confirmed.', TO_CHAR(v_amount, 'FM999,999,990.00')),
     'payment',
     v_payment_id,
-    'payment_verified',
-    FORMAT(
-      'Verified PayMongo payment %s (PHP %s) for ticket %s.',
+    '/customer/bookings/' || v_session.ticket_id
+  );
+
+  IF v_repair.technician_id IS NOT NULL THEN
+    PERFORM private.create_notification(
+      v_repair.technician_id,
+      v_session.customer_id,
+      'payment_verified',
+      'success',
+      FORMAT('Customer Paid via PayMongo (%s)', v_session.ticket_id),
+      FORMAT('PHP %s settled online for ticket %s.', TO_CHAR(v_amount, 'FM999,999,990.00'), v_session.ticket_id),
+      'payment',
       v_payment_id,
-      TO_CHAR(v_amount, 'FM999,999,990.00'),
-      v_session.ticket_id
-    )
+      '/technician/jobs?ticket=' || v_session.ticket_id
+    );
+  END IF;
+
+  PERFORM private.notify_admins(
+    v_session.customer_id,
+    'payments',
+    'payment_verified',
+    'success',
+    FORMAT('PayMongo Payment Settled (%s)', v_session.ticket_id),
+    FORMAT('PHP %s verified automatically via PayMongo (%s).', TO_CHAR(v_amount, 'FM999,999,990.00'), v_payment_id),
+    'payment',
+    v_payment_id,
+    '/admin/payments'
   );
 
   RETURN QUERY SELECT v_payment_id, v_session.ticket_id, v_verified_total, v_new_status, FALSE;
 END;
 $$;
 
-REVOKE EXECUTE ON FUNCTION public.rpc_create_repair_with_appointment(VARCHAR, VARCHAR, VARCHAR, VARCHAR, TEXT, DATE, VARCHAR, TEXT, TEXT) FROM PUBLIC, anon;
+-- 9.6 rpc_mark_notifications_read
+CREATE OR REPLACE FUNCTION public.rpc_mark_notifications_read(
+  p_notification_id VARCHAR(20) DEFAULT NULL
+)
+RETURNS INT
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_caller_id VARCHAR(20);
+  v_updated INT := 0;
+BEGIN
+  v_caller_id := private.current_user_id();
+  IF v_caller_id IS NULL THEN
+    RAISE EXCEPTION 'Unauthorized: inactive or unauthenticated user.';
+  END IF;
+
+  UPDATE public.notifications
+  SET is_read = TRUE,
+      read_at = COALESCE(read_at, NOW())
+  WHERE recipient_id = v_caller_id
+    AND is_read = FALSE
+    AND (p_notification_id IS NULL OR notification_id = p_notification_id);
+
+  GET DIAGNOSTICS v_updated = ROW_COUNT;
+  RETURN v_updated;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.rpc_create_repair_with_appointment(
+  VARCHAR, VARCHAR, VARCHAR, VARCHAR, TEXT, DATE, VARCHAR, TEXT, TEXT,
+  VARCHAR, BOOLEAN, NUMERIC, NUMERIC, VARCHAR, NUMERIC, VARCHAR, VARCHAR, TEXT, BOOLEAN
+) FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.rpc_assign_technician_and_confirm_slot(VARCHAR, VARCHAR, DATE, VARCHAR) FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.rpc_record_and_verify_payment(VARCHAR, VARCHAR, VARCHAR, NUMERIC, INT, VARCHAR, TEXT, BOOLEAN) FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.rpc_mark_notifications_read(VARCHAR) FROM PUBLIC, anon;
 
-GRANT EXECUTE ON FUNCTION public.rpc_create_repair_with_appointment(VARCHAR, VARCHAR, VARCHAR, VARCHAR, TEXT, DATE, VARCHAR, TEXT, TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.rpc_create_repair_with_appointment(
+  VARCHAR, VARCHAR, VARCHAR, VARCHAR, TEXT, DATE, VARCHAR, TEXT, TEXT,
+  VARCHAR, BOOLEAN, NUMERIC, NUMERIC, VARCHAR, NUMERIC, VARCHAR, VARCHAR, TEXT, BOOLEAN
+) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.rpc_assign_technician_and_confirm_slot(VARCHAR, VARCHAR, DATE, VARCHAR) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.rpc_record_and_verify_payment(VARCHAR, VARCHAR, VARCHAR, NUMERIC, INT, VARCHAR, TEXT, BOOLEAN) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.rpc_mark_notifications_read(VARCHAR) TO authenticated;
 
 REVOKE ALL ON FUNCTION public.rpc_finalize_paid_booking_checkout(VARCHAR, VARCHAR, VARCHAR) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.rpc_finalize_ticket_payment_checkout(VARCHAR, VARCHAR, VARCHAR, NUMERIC) FROM PUBLIC, anon, authenticated;
 
 GRANT EXECUTE ON FUNCTION public.rpc_finalize_paid_booking_checkout(VARCHAR, VARCHAR, VARCHAR) TO service_role;
 GRANT EXECUTE ON FUNCTION public.rpc_finalize_ticket_payment_checkout(VARCHAR, VARCHAR, VARCHAR, NUMERIC) TO service_role;
+
+-- ----------------------------------------------------------------------------
+-- 10. Realtime Publication
+-- ----------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+    BEGIN
+      ALTER PUBLICATION supabase_realtime ADD TABLE public.notifications;
+    EXCEPTION WHEN duplicate_object THEN NULL;
+    END;
+    BEGIN
+      ALTER PUBLICATION supabase_realtime ADD TABLE public.repair;
+    EXCEPTION WHEN duplicate_object THEN NULL;
+    END;
+    BEGIN
+      ALTER PUBLICATION supabase_realtime ADD TABLE public.appointments;
+    EXCEPTION WHEN duplicate_object THEN NULL;
+    END;
+    BEGIN
+      ALTER PUBLICATION supabase_realtime ADD TABLE public.payments;
+    EXCEPTION WHEN duplicate_object THEN NULL;
+    END;
+  END IF;
+END $$;
 
 -- ----------------------------------------------------------------------------
 -- 10. Storage Bucket & Policies (Avatars)

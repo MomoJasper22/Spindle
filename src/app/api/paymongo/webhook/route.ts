@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { verifyPayMongoWebhookSignature } from '@/lib/paymongo'
+import { logServerError } from '@/lib/errors'
 import { finalizePayMongoCheckoutSession } from '@/lib/paymongo-checkout'
 
 export async function POST(request: NextRequest) {
@@ -46,7 +47,12 @@ export async function POST(request: NextRequest) {
         sessionId,
         paymongoCheckoutId,
       })
-    } catch {
+    } catch (err) {
+      await logServerError({
+        source: 'paymongo/webhook',
+        error: err,
+        context: { eventType, sessionId, paymongoCheckoutId },
+      })
       return NextResponse.json({ received: true, finalized: false }, { status: 200 })
     }
   }

@@ -8,6 +8,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { requireRole } from '@/lib/auth/session'
 import { getTechAvailabilityLabel } from '@/lib/constants'
 import { getManilaTodayISO } from '@/lib/formatters'
+import { formatAppError, logServerError } from '@/lib/errors'
+import { dispatchNotifications, notifyAdminsServer, revalidateNotificationTags } from '@/lib/notifications'
 import { getTicketPaymentSummary } from '@/lib/payments'
 import {
   createPayMongoCheckoutSession,
@@ -62,13 +64,10 @@ function revalidateTechPortals(options: {
   const tags = new Set<string>([
     `technician-repairs:${techId}`,
     `technician-appointments:${techId}`,
-    `technician-activity:${techId}`,
     'admin-repairs',
     'admin-appointments',
-    'admin-activity',
     customerId ? `customer-repairs:${customerId}` : 'customer-repairs',
     customerId ? `customer-appointments:${customerId}` : 'customer-appointments',
-    customerId ? `customer-activity:${customerId}` : 'customer-activity',
     ...extraTags,
   ])
 
@@ -81,6 +80,7 @@ function revalidateTechPortals(options: {
   for (const tag of tags) {
     updateTag(tag)
   }
+  revalidateNotificationTags([techId, customerId])
   if (revalidateTechLayout) {
     revalidatePath('/technician', 'layout')
   }
@@ -202,7 +202,13 @@ export async function updateTechnicianRepairAction(
     .eq('technician_id', profile.user_id)
 
   if (error) {
-    return { success: false, error: error.message }
+    await logServerError({
+      source: 'updateTechnicianRepairAction',
+      error,
+      userId: profile.user_id,
+      context: { ticketId: parsed.data.ticket_id },
+    })
+    return { success: false, error: formatAppError(error) }
   }
 
   if (resolvedStatus === 'completed') {
@@ -221,13 +227,50 @@ export async function updateTechnicianRepairAction(
       .in('appointment_status', ['requested', 'rescheduled'])
   }
 
-  await supabase.from('activity_logs').insert({
-    actor_id: profile.user_id,
-    entity_type: 'repair',
-    entity_id: parsed.data.ticket_id,
-    action: 'repair_updated_by_tech',
-    description: `Technician ${profile.first_name} ${profile.last_name} updated ${parsed.data.ticket_id} to ${resolvedStatus.replace('_', ' ')}.`,
-  })
+  const techName = `${profile.first_name} ${profile.last_name}`.trim()
+  await dispatchNotifications([
+    {
+      recipient_id: existingRepair.customer_id,
+      actor_id: profile.user_id,
+      type: 'ticket_updated',
+      severity:
+        resolvedStatus === 'completed'
+          ? 'success'
+          : resolvedStatus === 'awaiting_payment'
+            ? 'warning'
+            : 'info',
+      title:
+        resolvedStatus === 'awaiting_payment' && finalCostPhp !== null
+          ? `Final Bill Posted (${parsed.data.ticket_id})`
+          : resolvedStatus === 'completed'
+            ? `Repair Completed (${parsed.data.ticket_id})`
+            : `Repair Progress Update (${parsed.data.ticket_id})`,
+      message:
+        resolvedStatus === 'awaiting_payment' && finalCostPhp !== null
+          ? `${techName} posted your final price of PHP ${finalCostPhp.toLocaleString('en-PH', { minimumFractionDigits: 2 })}.`
+          : `${techName} updated your ticket to ${resolvedStatus.replace('_', ' ')}.`,
+      entity_type: 'repair',
+      entity_id: parsed.data.ticket_id,
+      action_url:
+        resolvedStatus === 'awaiting_payment'
+          ? `/customer/payments?ticket=${parsed.data.ticket_id}`
+          : `/customer/bookings/${parsed.data.ticket_id}`,
+    },
+  ])
+
+  if (resolvedStatus === 'completed' || resolvedStatus === 'awaiting_payment') {
+    await notifyAdminsServer({
+      actorId: profile.user_id,
+      requiredFeature: 'repairs',
+      type: 'ticket_updated',
+      severity: resolvedStatus === 'completed' ? 'success' : 'info',
+      title: `Ticket ${parsed.data.ticket_id} → ${resolvedStatus.replace('_', ' ')}`,
+      message: `${techName} marked ${parsed.data.ticket_id} as ${resolvedStatus.replace('_', ' ')}.`,
+      entity_type: 'repair',
+      entity_id: parsed.data.ticket_id,
+      action_url: `/admin/repairs?ticket=${parsed.data.ticket_id}`,
+    })
+  }
 
   revalidateTechPortals({
     techId: profile.user_id,
@@ -323,7 +366,13 @@ export async function recordOnsitePaymentAction(
   })
 
   if (error) {
-    return { success: false, error: error.message }
+    await logServerError({
+      source: 'recordOnsitePaymentAction',
+      error,
+      userId: profile.user_id,
+      context: { ticketId: parsed.data.ticket_id },
+    })
+    return { success: false, error: formatAppError(error) }
   }
 
   // Retire unpaid PayMongo checkout sessions once full remaining balance is collected on-site
@@ -486,7 +535,12 @@ export async function createTechnicianPayMongoCheckoutAction(
     })
 
     if (insertErr) {
-      return { success: false, error: insertErr.message }
+      await logServerError({
+        source: 'createTechnicianPayMongoCheckoutAction.insertSession',
+        error: insertErr,
+        userId: profile.user_id,
+      })
+      return { success: false, error: formatAppError(insertErr) }
     }
 
     return {
@@ -499,9 +553,14 @@ export async function createTechnicianPayMongoCheckoutAction(
       },
     }
   } catch (err) {
+    await logServerError({
+      source: 'createTechnicianPayMongoCheckoutAction',
+      error: err,
+      userId: profile.user_id,
+    })
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Unable to start PayMongo checkout.',
+      error: formatAppError(err, 'Unable to start PayMongo checkout.'),
     }
   }
 }
@@ -613,7 +672,13 @@ export async function updateTechnicianAppointmentAction(
     .eq('technician_id', profile.user_id)
 
   if (error) {
-    return { success: false, error: error.message }
+    await logServerError({
+      source: 'updateTechnicianAppointmentAction',
+      error,
+      userId: profile.user_id,
+      context: { appointmentId: apt.appointment_id },
+    })
+    return { success: false, error: formatAppError(error) }
   }
 
   if (parsed.data.appointment_status === 'rescheduled') {
@@ -655,12 +720,30 @@ export async function updateTechnicianAppointmentAction(
     }
   }
 
-  await supabase.from('activity_logs').insert({
-    actor_id: profile.user_id,
+  await dispatchNotifications([
+    {
+      recipient_id: apt.customer_id,
+      actor_id: profile.user_id,
+      type: 'appointment_updated',
+      severity: parsed.data.appointment_status === 'rescheduled' ? 'warning' : 'info',
+      title: `Visit ${parsed.data.appointment_status === 'confirmed' ? 'Confirmed' : 'Updated'} (${apt.ticket_id})`,
+      message: `${profile.first_name} ${profile.last_name} marked your visit ${parsed.data.appointment_status} for ${parsed.data.scheduled_date} (${parsed.data.time_slot}).`,
+      entity_type: 'appointment',
+      entity_id: apt.appointment_id,
+      action_url: `/customer/bookings/${apt.ticket_id}`,
+    },
+  ])
+
+  await notifyAdminsServer({
+    actorId: profile.user_id,
+    requiredFeature: 'repairs',
+    type: 'appointment_updated',
+    severity: 'info',
+    title: `Visit ${parsed.data.appointment_status} (${apt.ticket_id})`,
+    message: `Technician updated ${apt.appointment_id} to ${parsed.data.appointment_status} (${parsed.data.scheduled_date} · ${parsed.data.time_slot}).`,
     entity_type: 'appointment',
     entity_id: apt.appointment_id,
-    action: `appointment_${parsed.data.appointment_status}`,
-    description: `Technician updated appointment ${apt.appointment_id} to ${parsed.data.appointment_status} (${parsed.data.scheduled_date} · ${parsed.data.time_slot}).`,
+    action_url: `/admin/repairs?ticket=${apt.ticket_id}`,
   })
 
   revalidateTechPortals({
@@ -695,21 +778,10 @@ export async function updateTechnicianNicknameAction(
     .eq('user_id', profile.user_id)
 
   if (error) {
-    return { success: false, error: error.message }
+    return { success: false, error: formatAppError(error) }
   }
 
-  await supabase.from('activity_logs').insert({
-    actor_id: profile.user_id,
-    entity_type: 'technician',
-    entity_id: profile.user_id,
-    action: 'technician_nickname_updated',
-    description: cleanNickname
-      ? `Technician set display nickname to "${cleanNickname}".`
-      : 'Technician cleared their display nickname.',
-  })
-
   updateTag(profile.auth_user_id ? `user-profile:${profile.auth_user_id}` : 'user-profile')
-  updateTag(`technician-activity:${profile.user_id}`)
   updateTag('admin-users')
   updateTag('admin-tech-profiles')
   updateTag('admin-status-logs')
@@ -745,7 +817,7 @@ export async function updateTechnicianAvailabilityAction(
     )
 
   if (techError) {
-    return { success: false, error: techError.message }
+    return { success: false, error: formatAppError(techError) }
   }
 
   if (previousStatus !== nextStatus) {
@@ -755,18 +827,9 @@ export async function updateTechnicianAvailabilityAction(
       new_status: nextStatus,
       changed_by: profile.user_id,
     })
-
-    await supabase.from('activity_logs').insert({
-      actor_id: profile.user_id,
-      entity_type: 'technician',
-      entity_id: profile.user_id,
-      action: 'availability_changed',
-      description: `Technician changed availability status from ${previousStatus ?? 'unset'} to ${nextStatus}.`,
-    })
   }
 
   updateTag(profile.auth_user_id ? `user-profile:${profile.auth_user_id}` : 'user-profile')
-  updateTag(`technician-activity:${profile.user_id}`)
   updateTag('admin-tech-profiles')
   updateTag('admin-status-logs')
   return {

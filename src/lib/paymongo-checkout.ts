@@ -2,6 +2,7 @@ import 'server-only'
 import { revalidatePath, revalidateTag, updateTag } from 'next/cache'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { retrievePayMongoCheckoutSession } from '@/lib/paymongo'
+import { formatAppError, logServerError } from '@/lib/errors'
 
 export type CheckoutSessionKind = 'booking_deposit' | 'ticket_balance'
 
@@ -50,15 +51,17 @@ export function revalidatePaymentPortalTags(
   expireTag(customerId ? `customer-repairs:${customerId}` : 'customer-repairs')
   expireTag(customerId ? `customer-appointments:${customerId}` : 'customer-appointments')
   expireTag(customerId ? `customer-payments:${customerId}` : 'customer-payments')
-  expireTag(customerId ? `customer-activity:${customerId}` : 'customer-activity')
+  expireTag(customerId ? `notifications:${customerId}` : 'notifications')
   expireTag(technicianId ? `technician-repairs:${technicianId}` : 'technician-repairs')
   expireTag(technicianId ? `technician-appointments:${technicianId}` : 'technician-appointments')
   expireTag(technicianId ? `technician-payments:${technicianId}` : 'technician-payments')
-  expireTag(technicianId ? `technician-activity:${technicianId}` : 'technician-activity')
+  if (technicianId) {
+    expireTag(`notifications:${technicianId}`)
+  }
   expireTag('admin-repairs')
   expireTag('admin-appointments')
   expireTag('admin-payments')
-  expireTag('admin-activity')
+  expireTag('notifications')
   try {
     revalidatePath('/admin', 'layout')
   } catch {
@@ -140,7 +143,13 @@ export async function finalizePayMongoCheckoutSession(options: {
     })
 
     if (error) {
-      return { finalized: false, kind: session.session_kind, reason: error.message }
+      await logServerError({
+        source: 'finalizePayMongoCheckoutSession.booking_deposit',
+        error,
+        userId: session.customer_id,
+        context: { sessionId: session.session_id },
+      })
+      return { finalized: false, kind: session.session_kind, reason: formatAppError(error) }
     }
 
     const row = Array.isArray(data) ? data[0] : data
@@ -163,7 +172,13 @@ export async function finalizePayMongoCheckoutSession(options: {
   })
 
   if (error) {
-    return { finalized: false, kind: session.session_kind, reason: error.message }
+    await logServerError({
+      source: 'finalizePayMongoCheckoutSession.ticket_balance',
+      error,
+      userId: session.customer_id,
+      context: { sessionId: session.session_id, ticketId: session.ticket_id },
+    })
+    return { finalized: false, kind: session.session_kind, reason: formatAppError(error) }
   }
 
   const row = Array.isArray(data) ? data[0] : data

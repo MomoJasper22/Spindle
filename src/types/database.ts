@@ -3,6 +3,7 @@ import type {
   AdminFeatureKey,
   ApplianceIconKey,
   AppointmentStatus,
+  NotificationSeverity,
   PaymentMethod,
   PaymentStatus,
   RegistrationStatus,
@@ -10,6 +11,7 @@ import type {
   RepairStatus,
   ServiceType,
   TechAvailabilityStatus,
+  TicketSource,
   TimeSlot,
   UserRole,
 } from '@/lib/constants'
@@ -82,13 +84,31 @@ export interface CustomerApplianceRow {
   updated_at: string
 }
 
-export interface ActivityLogRow {
-  log_id: string
+export interface NotificationRow {
+  notification_id: string
+  recipient_id: string
   actor_id: string | null
-  entity_type: 'user' | 'appliance' | 'repair' | 'appointment' | 'payment' | 'technician'
-  entity_id: string
-  action: string
-  description: string
+  type: string
+  severity: NotificationSeverity
+  title: string
+  message: string
+  entity_type: 'user' | 'appliance' | 'repair' | 'appointment' | 'payment' | 'technician' | 'system' | null
+  entity_id: string | null
+  action_url: string | null
+  is_read: boolean
+  read_at: string | null
+  created_at: string
+}
+
+export interface ErrorLogRow {
+  error_id: string
+  source: string
+  severity: 'warning' | 'error' | 'critical'
+  error_code: string | null
+  message: string
+  context: Record<string, unknown>
+  user_id: string | null
+  resolved: boolean
   created_at: string
 }
 
@@ -131,6 +151,13 @@ export interface RepairDetailView {
   pending_paid_php: number
   payment_count: number
   appliance_icon?: ApplianceIconKey | null
+  ticket_source: TicketSource
+  is_urgent_safety: boolean
+  appointment_id?: string | null
+  time_slot?: TimeSlot | null
+  service_address?: string | null
+  appointment_status?: AppointmentStatus | null
+  appointment_remarks?: string | null
 }
 
 export interface AppointmentDetailView {
@@ -159,6 +186,10 @@ export interface AppointmentDetailView {
   appliance_category: string
   appliance_model_number: string
   appliance_serial_number: string
+  ticket_source?: TicketSource
+  is_urgent_safety?: boolean
+  estimated_cost_php?: number
+  final_cost_php?: number | null
 }
 
 export interface PaymentDetailView {
@@ -187,4 +218,7 @@ export interface PaymentDetailView {
   appliance_model_number: string
   paymongo_checkout_id?: string | null
   paymongo_payment_id?: string | null
+  ticket_source?: TicketSource
+  repair_priority?: RepairPriority
+  service_type?: ServiceType
 }

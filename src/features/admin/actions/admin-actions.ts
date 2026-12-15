@@ -16,6 +16,8 @@ import {
   type RegistrationStatus,
 } from '@/lib/constants'
 import { normalizePHPhone } from '@/lib/formatters'
+import { formatAppError, logServerError } from '@/lib/errors'
+import { dispatchNotifications, revalidateNotificationTags } from '@/lib/notifications'
 import {
   adminApplianceSchema,
   adminAssignTechSchema,
@@ -55,10 +57,11 @@ function revalidateTags(tags: Iterable<string>, options?: { revalidateAdminLayou
 function revalidateApplianceTags(customerId?: string | null) {
   revalidateTags([
     'admin-appliances',
-    'admin-activity',
     customerId ? `customer-appliances:${customerId}` : 'customer-appliances',
-    customerId ? `customer-activity:${customerId}` : 'customer-activity',
   ])
+  if (customerId) {
+    revalidateNotificationTags([customerId])
+  }
 }
 
 function revalidateTicketCrossPortalTags(options: {
@@ -66,18 +69,16 @@ function revalidateTicketCrossPortalTags(options: {
   technicianIds?: Array<string | null | undefined>
   includePayments?: boolean
 }) {
-  const tags = new Set<string>(['admin-repairs', 'admin-appointments', 'admin-activity'])
+  const tags = new Set<string>(['admin-repairs', 'admin-appointments'])
   tags.add(options.customerId ? `customer-repairs:${options.customerId}` : 'customer-repairs')
   tags.add(
     options.customerId ? `customer-appointments:${options.customerId}` : 'customer-appointments'
   )
-  tags.add(options.customerId ? `customer-activity:${options.customerId}` : 'customer-activity')
 
   const techIds = options.technicianIds?.filter((id): id is string => Boolean(id)) ?? []
   for (const techId of techIds) {
     tags.add(`technician-repairs:${techId}`)
     tags.add(`technician-appointments:${techId}`)
-    tags.add(`technician-activity:${techId}`)
   }
 
   if (options.includePayments) {
@@ -89,6 +90,7 @@ function revalidateTicketCrossPortalTags(options: {
   }
 
   revalidateTags(tags)
+  revalidateNotificationTags([options.customerId, ...techIds])
 }
 
 function validateAdminPermissionsInput(
@@ -214,7 +216,15 @@ export async function adminCreateUserAction(
 
   if (insertErr || !insertedUser) {
     await admin.auth.admin.deleteUser(authData.user.id)
-    return { success: false, error: insertErr?.message ?? 'Failed to save user record.' }
+    await logServerError({
+      source: 'adminCreateUserAction',
+      error: insertErr ?? new Error('Failed to save user'),
+      userId: adminProfile.user_id,
+    })
+    return {
+      success: false,
+      error: formatAppError(insertErr, 'Failed to save user record.'),
+    }
   }
 
   if (parsed.data.role === 'technician') {
@@ -227,17 +237,8 @@ export async function adminCreateUserAction(
     })
   }
 
-  await admin.from('activity_logs').insert({
-    actor_id: adminProfile.user_id,
-    entity_type: 'user',
-    entity_id: insertedUser.user_id,
-    action: 'user_created_by_admin',
-    description: `Admin created ${parsed.data.role} account for ${parsed.data.first_name} ${parsed.data.last_name} (${insertedUser.user_id}).`,
-  })
-
   revalidateTags([
     'admin-users',
-    'admin-activity',
     ...(parsed.data.role === 'technician' ? ['admin-tech-profiles'] : []),
   ])
   return {
@@ -300,7 +301,13 @@ export async function adminUpdateUserAction(
     .maybeSingle()
 
   if (error) {
-    return { success: false, error: error.message }
+    await logServerError({
+      source: 'adminUpdateUserAction',
+      error,
+      userId: adminProfile.user_id,
+      context: { targetUserId: parsed.data.user_id },
+    })
+    return { success: false, error: formatAppError(error) }
   }
 
   if (parsed.data.role === 'technician') {
@@ -312,20 +319,11 @@ export async function adminUpdateUserAction(
     )
   }
 
-  await supabase.from('activity_logs').insert({
-    actor_id: adminProfile.user_id,
-    entity_type: 'user',
-    entity_id: parsed.data.user_id,
-    action: 'user_updated_by_admin',
-    description: `Admin updated account ${parsed.data.user_id} (role: ${parsed.data.role}, active: ${parsed.data.is_active}).`,
-  })
-
   revalidateTags(
     [
       updatedUser?.auth_user_id ? `user-profile:${updatedUser.auth_user_id}` : 'user-profile',
       'admin-users',
       'admin-tech-profiles',
-      'admin-activity',
     ],
     { revalidateAdminLayout: isSelf }
   )
@@ -356,20 +354,14 @@ export async function adminToggleUserActiveAction(
     .select('auth_user_id, user_type_id')
     .maybeSingle()
 
-  if (error) return { success: false, error: error.message }
-
-  await supabase.from('activity_logs').insert({
-    actor_id: adminProfile.user_id,
-    entity_type: 'user',
-    entity_id: userId,
-    action: nextActive ? 'user_activated' : 'user_deactivated',
-    description: `Admin ${nextActive ? 'activated' : 'deactivated'} user ${userId}.`,
-  })
+  if (error) {
+    await logServerError({ source: 'adminToggleUserActiveAction', error, userId: adminProfile.user_id })
+    return { success: false, error: formatAppError(error) }
+  }
 
   revalidateTags([
     updatedUser?.auth_user_id ? `user-profile:${updatedUser.auth_user_id}` : 'user-profile',
     'admin-users',
-    'admin-activity',
     ...(updatedUser?.user_type_id === USER_TYPE_IDS.technician ? ['admin-tech-profiles'] : []),
   ])
   return {
@@ -406,19 +398,10 @@ export async function adminDeleteUserAction(userId: string): Promise<AdminAction
     await admin.auth.admin.deleteUser(target.auth_user_id)
   }
 
-  await admin.from('activity_logs').insert({
-    actor_id: adminProfile.user_id,
-    entity_type: 'user',
-    entity_id: userId,
-    action: 'user_deleted',
-    description: `Admin deleted user ${target.first_name} ${target.last_name} (${userId}).`,
-  })
-
   revalidateTags([
     target.auth_user_id ? `user-profile:${target.auth_user_id}` : 'user-profile',
     'admin-users',
     'admin-tech-profiles',
-    'admin-activity',
   ])
   return { success: true, message: `User ${userId} removed.` }
 }
@@ -472,21 +455,25 @@ export async function adminUpdateTechProfileAction(
     })
   }
 
-  await supabase.from('activity_logs').insert({
-    actor_id: adminProfile.user_id,
-    entity_type: 'technician',
-    entity_id: parsed.data.technician_id,
-    action: 'technician_updated_by_admin',
-    description: `Admin updated technician ${parsed.data.technician_id} (${parsed.data.branch_location}, ${parsed.data.availability_status}, max ${parsed.data.max_daily_jobs}/day).`,
-  })
+  await dispatchNotifications([
+    {
+      recipient_id: parsed.data.technician_id,
+      actor_id: adminProfile.user_id,
+      type: 'technician_profile_updated',
+      severity: 'info',
+      title: 'Technician Profile Updated',
+      message: `Specializations, branch (${parsed.data.branch_location}), or daily job limit (${parsed.data.max_daily_jobs}/day) updated by admin.`,
+      entity_type: 'technician',
+      entity_id: parsed.data.technician_id,
+      action_url: '/technician/profile',
+    },
+  ])
 
   revalidateTags([
     updatedUser?.auth_user_id ? `user-profile:${updatedUser.auth_user_id}` : 'user-profile',
     'admin-users',
     'admin-tech-profiles',
     'admin-status-logs',
-    'admin-activity',
-    `technician-activity:${parsed.data.technician_id}`,
   ])
   return { success: true, message: 'Technician profile updated.' }
 }
@@ -497,7 +484,7 @@ export async function adminAssignTechnicianAction(
   const profile = await requireRole('admin')
   if (
     !hasAdminPermission(profile, 'technicians') &&
-    !hasAdminPermission(profile, 'appointments')
+    !hasAdminPermission(profile, 'repairs')
   ) {
     return { success: false, error: 'You do not have permission to assign technicians.' }
   }
@@ -522,7 +509,13 @@ export async function adminAssignTechnicianAction(
   })
 
   if (error) {
-    return { success: false, error: error.message }
+    await logServerError({
+      source: 'adminAssignTechnicianAction',
+      error,
+      userId: profile.user_id,
+      context: { ticketId: parsed.data.ticket_id, technicianId: parsed.data.technician_id },
+    })
+    return { success: false, error: formatAppError(error) }
   }
 
   revalidateTicketCrossPortalTags({
@@ -575,16 +568,23 @@ export async function adminUpsertApplianceAction(
       if (error.code === '23505') {
         return { success: false, error: 'An appliance with this serial number already exists.' }
       }
-      return { success: false, error: error.message }
+      await logServerError({ source: 'adminUpsertApplianceAction.update', error, userId: adminProfile.user_id })
+      return { success: false, error: formatAppError(error) }
     }
 
-    await supabase.from('activity_logs').insert({
-      actor_id: adminProfile.user_id,
-      entity_type: 'appliance',
-      entity_id: applianceId,
-      action: 'appliance_updated_by_admin',
-      description: `Admin updated appliance ${applianceId} (${parsed.data.registration_status}).`,
-    })
+    await dispatchNotifications([
+      {
+        recipient_id: parsed.data.customer_id,
+        actor_id: adminProfile.user_id,
+        type: 'appliance_updated',
+        severity: parsed.data.registration_status === 'verified' ? 'success' : 'info',
+        title: `Appliance Updated (${parsed.data.brand})`,
+        message: `${parsed.data.brand} ${parsed.data.model_number} status is now ${parsed.data.registration_status.replace('_', ' ')}.`,
+        entity_type: 'appliance',
+        entity_id: applianceId,
+        action_url: '/customer/appliances',
+      },
+    ])
 
     revalidateApplianceTags(parsed.data.customer_id)
     return { success: true, message: `Appliance ${applianceId} updated.` }
@@ -608,16 +608,23 @@ export async function adminUpsertApplianceAction(
     if (error?.code === '23505') {
       return { success: false, error: 'An appliance with this serial number already exists.' }
     }
-    return { success: false, error: error?.message ?? 'Failed to register appliance.' }
+    await logServerError({ source: 'adminUpsertApplianceAction.insert', error, userId: adminProfile.user_id })
+    return { success: false, error: formatAppError(error, 'Failed to register appliance.') }
   }
 
-  await supabase.from('activity_logs').insert({
-    actor_id: adminProfile.user_id,
-    entity_type: 'appliance',
-    entity_id: created.appliance_id,
-    action: 'appliance_created_by_admin',
-    description: `Admin registered appliance ${created.appliance_id} for customer ${parsed.data.customer_id}.`,
-  })
+  await dispatchNotifications([
+    {
+      recipient_id: parsed.data.customer_id,
+      actor_id: adminProfile.user_id,
+      type: 'appliance_registered',
+      severity: 'info',
+      title: `Appliance Registered (${parsed.data.brand})`,
+      message: `${parsed.data.brand} ${parsed.data.model_number} was added to your account.`,
+      entity_type: 'appliance',
+      entity_id: created.appliance_id,
+      action_url: '/customer/appliances',
+    },
+  ])
 
   revalidateApplianceTags(parsed.data.customer_id)
   return { success: true, message: `Registered appliance ${created.appliance_id}.` }
@@ -634,25 +641,36 @@ export async function adminSetApplianceStatusAction(
     .from('customer_appliances')
     .update({ registration_status: status })
     .eq('appliance_id', applianceId)
-    .select('customer_id')
+    .select('customer_id, brand, model_number')
     .maybeSingle()
 
-  if (error) return { success: false, error: error.message }
+  if (error) {
+    await logServerError({ source: 'adminSetApplianceStatusAction', error, userId: adminProfile.user_id })
+    return { success: false, error: formatAppError(error) }
+  }
 
-  await supabase.from('activity_logs').insert({
-    actor_id: adminProfile.user_id,
-    entity_type: 'appliance',
-    entity_id: applianceId,
-    action: `appliance_${status}`,
-    description: `Admin marked appliance registration ${applianceId} as ${status.replace('_', ' ')}.`,
-  })
+  if (updatedAppliance?.customer_id) {
+    await dispatchNotifications([
+      {
+        recipient_id: updatedAppliance.customer_id,
+        actor_id: adminProfile.user_id,
+        type: 'appliance_verified',
+        severity: status === 'verified' ? 'success' : status === 'cancelled' ? 'warning' : 'info',
+        title: `Appliance ${status === 'verified' ? 'Verified' : 'Status Updated'}`,
+        message: `${updatedAppliance.brand} ${updatedAppliance.model_number} is now marked ${status.replace('_', ' ')}.`,
+        entity_type: 'appliance',
+        entity_id: applianceId,
+        action_url: '/customer/appliances',
+      },
+    ])
+  }
 
   revalidateApplianceTags(updatedAppliance?.customer_id)
   return { success: true, message: `Appliance ${applianceId} marked ${status.replace('_', ' ')}.` }
 }
 
 export async function adminDeleteApplianceAction(applianceId: string): Promise<AdminActionResult> {
-  const adminProfile = await requireAdminFeature('appliances')
+  await requireAdminFeature('appliances')
   const supabase = await createClient()
 
   const { data: deletedAppliance, error } = await supabase
@@ -669,14 +687,6 @@ export async function adminDeleteApplianceAction(applianceId: string): Promise<A
     }
   }
 
-  await supabase.from('activity_logs').insert({
-    actor_id: adminProfile.user_id,
-    entity_type: 'appliance',
-    entity_id: applianceId,
-    action: 'appliance_deleted_by_admin',
-    description: `Admin deleted appliance ${applianceId}.`,
-  })
-
   revalidateApplianceTags(deletedAppliance?.customer_id)
   return { success: true, message: `Appliance ${applianceId} deleted.` }
 }
@@ -684,11 +694,15 @@ export async function adminDeleteApplianceAction(applianceId: string): Promise<A
 export async function adminCreateRepairAction(
   input: AdminCreateRepairInput
 ): Promise<AdminActionResult> {
-  await requireAdminFeature('repairs')
+  const adminProfile = await requireAdminFeature('repairs')
   const parsed = adminCreateRepairSchema.safeParse(input)
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? 'Invalid repair ticket fields.' }
   }
+
+  const hasInitialPayment =
+    parsed.data.initial_payment_mode !== 'none' &&
+    Number(parsed.data.initial_payment_amount ?? 0) > 0
 
   const supabase = await createClient()
   const { data, error } = await supabase.rpc('rpc_create_repair_with_appointment', {
@@ -700,16 +714,42 @@ export async function adminCreateRepairAction(
     p_scheduled_date: parsed.data.scheduled_date,
     p_time_slot: parsed.data.time_slot,
     p_service_address: parsed.data.service_address,
-    p_remarks: parsed.data.remarks || 'Walk-in / phone-in ticket logged by Admin',
+    p_remarks: parsed.data.remarks || null,
+    p_ticket_source: parsed.data.ticket_source,
+    p_is_urgent_safety: parsed.data.is_urgent_safety,
+    p_estimated_cost_php: parsed.data.estimated_cost_php,
+    p_final_cost_php: parsed.data.final_cost_php ?? null,
+    p_technician_id: parsed.data.technician_id || null,
+    p_initial_payment_amount: hasInitialPayment ? Number(parsed.data.initial_payment_amount) : null,
+    p_initial_payment_method: hasInitialPayment ? parsed.data.initial_payment_method : null,
+    p_initial_payment_reference_no: hasInitialPayment
+      ? parsed.data.initial_payment_reference_no || null
+      : null,
+    p_initial_payment_remarks: hasInitialPayment
+      ? parsed.data.initial_payment_remarks || null
+      : null,
+    p_verify_initial_payment: hasInitialPayment ? Boolean(parsed.data.verify_initial_payment) : false,
   })
 
-  if (error) return { success: false, error: error.message }
+  if (error) {
+    await logServerError({
+      source: 'adminCreateRepairAction',
+      error,
+      userId: adminProfile.user_id,
+      context: { customerId: parsed.data.customer_id, source: parsed.data.ticket_source },
+    })
+    return { success: false, error: formatAppError(error) }
+  }
 
   const row = Array.isArray(data) ? data[0] : data
-  revalidateTicketCrossPortalTags({ customerId: parsed.data.customer_id })
+  revalidateTicketCrossPortalTags({
+    customerId: parsed.data.customer_id,
+    technicianIds: [parsed.data.technician_id || null],
+    includePayments: hasInitialPayment,
+  })
   return {
     success: true,
-    message: `Created walk-in ticket ${row?.ticket_id ?? ''} and appointment ${row?.appointment_id ?? ''}.`,
+    message: `Created ticket ${row?.ticket_id ?? ''} (appointment ${row?.appointment_id ?? ''}${row?.payment_id ? `, payment ${row.payment_id}` : ''}).`,
   }
 }
 
@@ -725,7 +765,7 @@ export async function adminUpdateRepairAction(
   const supabase = await createClient()
   const { data: existingRepair } = await supabase
     .from('v_repair_details')
-    .select('customer_id, technician_id, completed_at, verified_paid_php')
+    .select('customer_id, technician_id, status, completed_at, verified_paid_php')
     .eq('ticket_id', parsed.data.ticket_id)
     .maybeSingle()
 
@@ -744,6 +784,10 @@ export async function adminUpdateRepairAction(
     .update({
       status: resolvedStatus,
       priority: parsed.data.priority,
+      ...(parsed.data.ticket_source ? { ticket_source: parsed.data.ticket_source } : {}),
+      ...(parsed.data.is_urgent_safety !== undefined
+        ? { is_urgent_safety: parsed.data.is_urgent_safety }
+        : {}),
       diagnostic_notes: parsed.data.diagnostic_notes || null,
       estimated_cost_php: parsed.data.estimated_cost_php,
       final_cost_php: finalCostPhp,
@@ -754,28 +798,49 @@ export async function adminUpdateRepairAction(
     })
     .eq('ticket_id', parsed.data.ticket_id)
 
-  if (error) return { success: false, error: error.message }
-
-  if (resolvedStatus === 'cancelled') {
-    await supabase
-      .from('appointments')
-      .update({ appointment_status: 'cancelled' })
-      .eq('ticket_id', parsed.data.ticket_id)
-  } else if (resolvedStatus === 'completed') {
-    await supabase
-      .from('appointments')
-      .update({ appointment_status: 'completed' })
-      .eq('ticket_id', parsed.data.ticket_id)
-      .in('appointment_status', ['requested', 'confirmed', 'rescheduled'])
+  if (error) {
+    await logServerError({
+      source: 'adminUpdateRepairAction',
+      error,
+      userId: adminProfile.user_id,
+      context: { ticketId: parsed.data.ticket_id },
+    })
+    return { success: false, error: formatAppError(error) }
   }
 
-  await supabase.from('activity_logs').insert({
-    actor_id: adminProfile.user_id,
-    entity_type: 'repair',
-    entity_id: parsed.data.ticket_id,
-    action: 'repair_updated_by_admin',
-    description: `Admin updated repair ${parsed.data.ticket_id} (status: ${resolvedStatus}, priority: ${parsed.data.priority}).`,
-  })
+  const notificationsToSend = []
+  if (existingRepair?.customer_id) {
+    notificationsToSend.push({
+      recipient_id: existingRepair.customer_id,
+      actor_id: adminProfile.user_id,
+      type: 'ticket_updated',
+      severity:
+        resolvedStatus === 'completed'
+          ? ('success' as const)
+          : resolvedStatus === 'cancelled'
+            ? ('warning' as const)
+            : ('info' as const),
+      title: `Ticket ${parsed.data.ticket_id} Updated`,
+      message: `Status is now ${resolvedStatus.replace('_', ' ')}${finalCostPhp !== null ? ` · Final bill PHP ${finalCostPhp.toLocaleString('en-PH', { minimumFractionDigits: 2 })}` : ''}.`,
+      entity_type: 'repair' as const,
+      entity_id: parsed.data.ticket_id,
+      action_url: `/customer/bookings/${parsed.data.ticket_id}`,
+    })
+  }
+  if (existingRepair?.technician_id) {
+    notificationsToSend.push({
+      recipient_id: existingRepair.technician_id,
+      actor_id: adminProfile.user_id,
+      type: 'ticket_updated',
+      severity: parsed.data.priority === 'urgent' ? ('warning' as const) : ('info' as const),
+      title: `Ticket ${parsed.data.ticket_id} Updated`,
+      message: `Admin updated ticket to ${resolvedStatus.replace('_', ' ')} (${parsed.data.priority} priority).`,
+      entity_type: 'repair' as const,
+      entity_id: parsed.data.ticket_id,
+      action_url: `/technician/jobs?ticket=${parsed.data.ticket_id}`,
+    })
+  }
+  await dispatchNotifications(notificationsToSend)
 
   revalidateTicketCrossPortalTags({
     customerId: existingRepair?.customer_id,
@@ -792,7 +857,7 @@ export async function adminUpdateRepairAction(
 export async function adminUpdateAppointmentAction(
   input: AdminUpdateAppointmentInput
 ): Promise<AdminActionResult> {
-  const adminProfile = await requireAdminFeature('appointments')
+  const adminProfile = await requireAdminFeature('repairs')
   const parsed = adminUpdateAppointmentSchema.safeParse(input)
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? 'Invalid appointment update.' }
@@ -840,20 +905,48 @@ export async function adminUpdateAppointmentAction(
     })
     .eq('appointment_id', parsed.data.appointment_id)
 
-  if (error) return { success: false, error: error.message }
+  if (error) {
+    await logServerError({
+      source: 'adminUpdateAppointmentAction',
+      error,
+      userId: adminProfile.user_id,
+      context: { appointmentId: parsed.data.appointment_id },
+    })
+    return { success: false, error: formatAppError(error) }
+  }
 
   await supabase
     .from('repair')
     .update({ scheduled_date: parsed.data.scheduled_date })
     .eq('ticket_id', apt.ticket_id)
 
-  await supabase.from('activity_logs').insert({
-    actor_id: adminProfile.user_id,
-    entity_type: 'appointment',
-    entity_id: parsed.data.appointment_id,
-    action: `appointment_${parsed.data.appointment_status}_by_admin`,
-    description: `Admin updated appointment ${parsed.data.appointment_id} to ${parsed.data.appointment_status} (${parsed.data.scheduled_date} · ${parsed.data.time_slot}).`,
-  })
+  const notificationsToSend = [
+    {
+      recipient_id: apt.customer_id,
+      actor_id: adminProfile.user_id,
+      type: 'appointment_updated',
+      severity: parsed.data.appointment_status === 'cancelled' ? ('warning' as const) : ('info' as const),
+      title: `Visit Schedule Updated (${apt.ticket_id})`,
+      message: `Your visit is ${parsed.data.appointment_status} for ${parsed.data.scheduled_date} (${parsed.data.time_slot}).`,
+      entity_type: 'appointment' as const,
+      entity_id: parsed.data.appointment_id,
+      action_url: `/customer/bookings/${apt.ticket_id}`,
+    },
+  ]
+  if (apt.technician_id) {
+    notificationsToSend.push({
+      recipient_id: apt.technician_id,
+      actor_id: adminProfile.user_id,
+      type: 'appointment_updated',
+      severity: parsed.data.appointment_status === 'cancelled' ? ('warning' as const) : ('info' as const),
+      title: `Schedule Updated (${apt.ticket_id})`,
+      message: `Appointment ${apt.appointment_id} is ${parsed.data.appointment_status} (${parsed.data.scheduled_date} · ${parsed.data.time_slot}).`,
+      entity_type: 'appointment' as const,
+      entity_id: parsed.data.appointment_id,
+      action_url: `/technician/jobs?ticket=${apt.ticket_id}`,
+    })
+  }
+  await dispatchNotifications(notificationsToSend)
 
   revalidateTicketCrossPortalTags({
     customerId: apt.customer_id,
@@ -881,7 +974,14 @@ export async function adminVerifyPaymentAction(
     p_verify_immediately: true,
   })
 
-  if (error) return { success: false, error: error.message }
+  if (error) {
+    await logServerError({
+      source: 'adminVerifyPaymentAction',
+      error,
+      context: { ticketId, paymentId },
+    })
+    return { success: false, error: formatAppError(error) }
+  }
 
   const row = Array.isArray(data) ? data[0] : data
   const { data: repairInfo } = await supabase
@@ -925,7 +1025,14 @@ export async function adminRecordPaymentAction(
     p_verify_immediately: parsed.data.verify_immediately,
   })
 
-  if (error) return { success: false, error: error.message }
+  if (error) {
+    await logServerError({
+      source: 'adminRecordPaymentAction',
+      error,
+      context: { ticketId: parsed.data.ticket_id },
+    })
+    return { success: false, error: formatAppError(error) }
+  }
 
   const { data: repairInfo } = await supabase
     .from('repair')
@@ -971,7 +1078,10 @@ export async function adminCancelPaymentAction(
     .eq('payment_id', paymentId)
     .neq('payment_status', 'cancelled')
 
-  if (error) return { success: false, error: error.message }
+  if (error) {
+    await logServerError({ source: 'adminCancelPaymentAction', error, userId: adminProfile.user_id })
+    return { success: false, error: formatAppError(error) }
+  }
 
   // If a verified payment was cancelled on a completed ticket, reopen it to awaiting_payment if balance is no longer settled
   if (existingPayment.payment_status === 'verified') {
@@ -995,19 +1105,27 @@ export async function adminCancelPaymentAction(
     }
   }
 
-  await supabase.from('activity_logs').insert({
-    actor_id: adminProfile.user_id,
-    entity_type: 'payment',
-    entity_id: paymentId,
-    action: 'payment_cancelled',
-    description: `Admin cancelled payment ${paymentId}.`,
-  })
-
   const { data: repairInfo } = await supabase
     .from('repair')
     .select('customer_id, technician_id')
     .eq('ticket_id', existingPayment.ticket_id)
     .maybeSingle()
+
+  if (repairInfo?.customer_id) {
+    await dispatchNotifications([
+      {
+        recipient_id: repairInfo.customer_id,
+        actor_id: adminProfile.user_id,
+        type: 'payment_cancelled',
+        severity: 'warning',
+        title: `Payment Cancelled (${existingPayment.ticket_id})`,
+        message: `Payment ${paymentId} was cancelled${remarks ? `: ${remarks}` : '.'}`,
+        entity_type: 'payment',
+        entity_id: paymentId,
+        action_url: `/customer/bookings/${existingPayment.ticket_id}`,
+      },
+    ])
+  }
 
   revalidateTicketCrossPortalTags({
     customerId: repairInfo?.customer_id,
@@ -1051,21 +1169,12 @@ export async function updateAdminProfileAction(
     })
     .eq('user_id', profile.user_id)
 
-  if (error) return { success: false, error: error.message }
-
-  await supabase.from('activity_logs').insert({
-    actor_id: profile.user_id,
-    entity_type: 'user',
-    entity_id: profile.user_id,
-    action: 'admin_profile_updated',
-    description: `Administrator updated profile and primary managed branch (${parsed.data.branch_location}).`,
-  })
+  if (error) return { success: false, error: formatAppError(error) }
 
   revalidateTags(
     [
       profile.auth_user_id ? `user-profile:${profile.auth_user_id}` : 'user-profile',
       'admin-users',
-      'admin-activity',
     ],
     { revalidateAdminLayout: true }
   )

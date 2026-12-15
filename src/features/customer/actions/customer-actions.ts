@@ -13,6 +13,9 @@ import {
   getServiceBookingFeePhp,
   getServiceFullPricePhp,
 } from '@/lib/constants'
+import { formatAppError, logServerError } from '@/lib/errors'
+import { dispatchNotifications, notifyAdminsServer, revalidateNotificationTags } from '@/lib/notifications'
+import { computeRecommendedPriority } from '@/lib/priority'
 import { getTicketPaymentSummary } from '@/lib/payments'
 import {
   createPayMongoCheckoutSession,
@@ -52,23 +55,20 @@ export type ActionResult<T = void> =
 
 function revalidateCustomerApplianceTags(customerId: string) {
   updateTag(`customer-appliances:${customerId}`)
-  updateTag(`customer-activity:${customerId}`)
   updateTag('admin-appliances')
-  updateTag('admin-activity')
+  revalidateNotificationTags([customerId])
 }
 
 function revalidateCustomerBookingTags(customerId: string, technicianId?: string | null) {
   updateTag(`customer-repairs:${customerId}`)
   updateTag(`customer-appointments:${customerId}`)
-  updateTag(`customer-activity:${customerId}`)
   if (technicianId) {
     updateTag(`technician-repairs:${technicianId}`)
     updateTag(`technician-appointments:${technicianId}`)
-    updateTag(`technician-activity:${technicianId}`)
   }
   updateTag('admin-repairs')
   updateTag('admin-appointments')
-  updateTag('admin-activity')
+  revalidateNotificationTags([customerId, technicianId])
 }
 
 export async function createApplianceAction(input: ApplianceInput): Promise<ActionResult> {
@@ -113,15 +113,20 @@ export async function createApplianceAction(input: ApplianceInput): Promise<Acti
         error: 'An appliance with this serial number is already saved on your account.',
       }
     }
-    return { success: false, error: error?.message ?? 'Could not save appliance.' }
+    await logServerError({ source: 'createApplianceAction', error, userId: profile.user_id })
+    return { success: false, error: formatAppError(error, 'Could not save appliance.') }
   }
 
-  await supabase.from('activity_logs').insert({
-    actor_id: profile.user_id,
+  await notifyAdminsServer({
+    actorId: profile.user_id,
+    requiredFeature: 'appliances',
+    type: 'appliance_registered',
+    severity: 'info',
+    title: 'New Appliance Pending Verification',
+    message: `${profile.first_name} ${profile.last_name} registered ${parsed.data.brand} ${parsed.data.category} (${parsed.data.model_number}).`,
     entity_type: 'appliance',
     entity_id: inserted.appliance_id,
-    action: 'appliance_registered',
-    description: `Added ${parsed.data.brand} ${parsed.data.category} (${parsed.data.model_number}).`,
+    action_url: '/admin/appliances',
   })
 
   revalidateCustomerApplianceTags(profile.user_id)
@@ -167,16 +172,9 @@ export async function updateApplianceAction(
     if (error.code === '23505') {
       return { success: false, error: 'That serial number is already used on another saved appliance.' }
     }
-    return { success: false, error: error.message }
+    await logServerError({ source: 'updateApplianceAction', error, userId: profile.user_id })
+    return { success: false, error: formatAppError(error) }
   }
-
-  await supabase.from('activity_logs').insert({
-    actor_id: profile.user_id,
-    entity_type: 'appliance',
-    entity_id: applianceId,
-    action: 'appliance_updated',
-    description: `Updated ${parsed.data.brand} ${parsed.data.model_number}.`,
-  })
 
   revalidateCustomerApplianceTags(profile.user_id)
   return { success: true, message: 'Appliance details updated.' }
@@ -209,16 +207,9 @@ export async function deleteOrCancelApplianceAction(
       .eq('customer_id', profile.user_id)
 
     if (error) {
-      return { success: false, error: error.message }
+      await logServerError({ source: 'deleteOrCancelApplianceAction.delete', error, userId: profile.user_id })
+      return { success: false, error: formatAppError(error) }
     }
-
-    await supabase.from('activity_logs').insert({
-      actor_id: profile.user_id,
-      entity_type: 'appliance',
-      entity_id: applianceId,
-      action: 'appliance_deleted',
-      description: `Removed a saved appliance.`,
-    })
 
     revalidateCustomerApplianceTags(profile.user_id)
     return { success: true, message: 'Appliance removed.' }
@@ -231,16 +222,9 @@ export async function deleteOrCancelApplianceAction(
     .eq('customer_id', profile.user_id)
 
   if (error) {
-    return { success: false, error: error.message }
+    await logServerError({ source: 'deleteOrCancelApplianceAction.cancel', error, userId: profile.user_id })
+    return { success: false, error: formatAppError(error) }
   }
-
-  await supabase.from('activity_logs').insert({
-    actor_id: profile.user_id,
-    entity_type: 'appliance',
-    entity_id: applianceId,
-    action: 'appliance_cancelled',
-    description: `Marked an appliance as inactive.`,
-  })
 
   revalidateCustomerApplianceTags(profile.user_id)
   return { success: true, message: 'Appliance marked as inactive.' }
@@ -365,13 +349,23 @@ export async function createBookingCheckoutAction(
       },
     })
 
+    const { priority: resolvedPriority } = computeRecommendedPriority({
+      applianceCategory: appliance.category,
+      serviceType: parsed.data.service_type,
+      scheduledDate: parsed.data.scheduled_date,
+      issueDescription: parsed.data.issue_description,
+      isUrgentSafety: parsed.data.is_urgent_safety,
+    })
+
     const { error: insertErr } = await admin.from('payment_checkout_sessions').insert({
       session_id: sessionId,
       session_kind: 'booking_deposit',
       customer_id: profile.user_id,
       appliance_id: parsed.data.appliance_id,
       service_type: parsed.data.service_type,
-      priority: 'normal',
+      ticket_source: 'app',
+      is_urgent_safety: parsed.data.is_urgent_safety,
+      priority: resolvedPriority,
       payment_mode: paymentMode,
       estimated_service_cost_php: fullPricePhp,
       issue_description: parsed.data.issue_description,
@@ -386,7 +380,12 @@ export async function createBookingCheckoutAction(
     })
 
     if (insertErr) {
-      return { success: false, error: insertErr.message }
+      await logServerError({
+        source: 'createBookingCheckoutAction.insertSession',
+        error: insertErr,
+        userId: profile.user_id,
+      })
+      return { success: false, error: formatAppError(insertErr) }
     }
 
     return {
@@ -399,9 +398,14 @@ export async function createBookingCheckoutAction(
       },
     }
   } catch (err) {
+    await logServerError({
+      source: 'createBookingCheckoutAction',
+      error: err,
+      userId: profile.user_id,
+    })
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Unable to start PayMongo checkout.',
+      error: formatAppError(err, 'Unable to start PayMongo checkout.'),
     }
   }
 }
@@ -465,7 +469,8 @@ export async function rescheduleAppointmentAction(
     .eq('customer_id', profile.user_id)
 
   if (updateAptError) {
-    return { success: false, error: updateAptError.message }
+    await logServerError({ source: 'rescheduleAppointmentAction', error: updateAptError, userId: profile.user_id })
+    return { success: false, error: formatAppError(updateAptError) }
   }
 
   await supabase
@@ -474,12 +479,32 @@ export async function rescheduleAppointmentAction(
     .eq('ticket_id', appointment.ticket_id)
     .eq('customer_id', profile.user_id)
 
-  await supabase.from('activity_logs').insert({
-    actor_id: profile.user_id,
+  if (appointment.technician_id) {
+    await dispatchNotifications([
+      {
+        recipient_id: appointment.technician_id,
+        actor_id: profile.user_id,
+        type: 'appointment_rescheduled',
+        severity: 'warning',
+        title: `Customer Rescheduled (${appointment.ticket_id})`,
+        message: `${profile.first_name} ${profile.last_name} moved visit to ${parsed.data.scheduled_date} (${parsed.data.time_slot}).`,
+        entity_type: 'appointment',
+        entity_id: appointment.appointment_id,
+        action_url: `/technician/jobs?ticket=${appointment.ticket_id}`,
+      },
+    ])
+  }
+
+  await notifyAdminsServer({
+    actorId: profile.user_id,
+    requiredFeature: 'repairs',
+    type: 'appointment_rescheduled',
+    severity: 'info',
+    title: `Visit Rescheduled (${appointment.ticket_id})`,
+    message: `${profile.first_name} ${profile.last_name} rescheduled to ${parsed.data.scheduled_date} (${parsed.data.time_slot}).`,
     entity_type: 'appointment',
     entity_id: appointment.appointment_id,
-    action: 'appointment_rescheduled',
-    description: `Moved home visit to ${parsed.data.scheduled_date} (${parsed.data.time_slot}).`,
+    action_url: `/admin/repairs?ticket=${appointment.ticket_id}`,
   })
 
   revalidateCustomerBookingTags(profile.user_id, appointment.technician_id)
@@ -515,21 +540,36 @@ export async function cancelRepairTicketAction(ticketId: string): Promise<Action
     .eq('customer_id', profile.user_id)
 
   if (repairErr) {
-    return { success: false, error: repairErr.message }
+    await logServerError({ source: 'cancelRepairTicketAction', error: repairErr, userId: profile.user_id })
+    return { success: false, error: formatAppError(repairErr) }
   }
 
-  await supabase
-    .from('appointments')
-    .update({ appointment_status: 'cancelled' })
-    .eq('ticket_id', ticketId)
-    .eq('customer_id', profile.user_id)
+  if (repair.technician_id) {
+    await dispatchNotifications([
+      {
+        recipient_id: repair.technician_id,
+        actor_id: profile.user_id,
+        type: 'ticket_cancelled',
+        severity: 'warning',
+        title: `Booking Cancelled (${ticketId})`,
+        message: `${profile.first_name} ${profile.last_name} cancelled this home visit.`,
+        entity_type: 'repair',
+        entity_id: ticketId,
+        action_url: '/technician/jobs',
+      },
+    ])
+  }
 
-  await supabase.from('activity_logs').insert({
-    actor_id: profile.user_id,
+  await notifyAdminsServer({
+    actorId: profile.user_id,
+    requiredFeature: 'repairs',
+    type: 'ticket_cancelled',
+    severity: 'warning',
+    title: `Booking Cancelled by Customer (${ticketId})`,
+    message: `${profile.first_name} ${profile.last_name} cancelled ticket ${ticketId}.`,
     entity_type: 'repair',
     entity_id: ticketId,
-    action: 'repair_cancelled',
-    description: `Cancelled home visit booking.`,
+    action_url: `/admin/repairs?ticket=${ticketId}`,
   })
 
   revalidateCustomerBookingTags(profile.user_id, repair.technician_id)
@@ -675,7 +715,12 @@ export async function createTicketPaymentCheckoutAction(
     })
 
     if (insertErr) {
-      return { success: false, error: insertErr.message }
+      await logServerError({
+        source: 'createTicketPaymentCheckoutAction.insertSession',
+        error: insertErr,
+        userId: profile.user_id,
+      })
+      return { success: false, error: formatAppError(insertErr) }
     }
 
     return {
@@ -687,9 +732,14 @@ export async function createTicketPaymentCheckoutAction(
       },
     }
   } catch (err) {
+    await logServerError({
+      source: 'createTicketPaymentCheckoutAction',
+      error: err,
+      userId: profile.user_id,
+    })
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Unable to start PayMongo checkout.',
+      error: formatAppError(err, 'Unable to start PayMongo checkout.'),
     }
   }
 }
@@ -721,21 +771,12 @@ export async function updateCustomerProfileAction(
     .eq('user_id', profile.user_id)
 
   if (error) {
-    return { success: false, error: error.message }
+    await logServerError({ source: 'updateCustomerProfileAction', error, userId: profile.user_id })
+    return { success: false, error: formatAppError(error) }
   }
 
-  await supabase.from('activity_logs').insert({
-    actor_id: profile.user_id,
-    entity_type: 'user',
-    entity_id: profile.user_id,
-    action: 'profile_updated',
-    description: `Updated contact details and home address.`,
-  })
-
   updateTag(profile.auth_user_id ? `user-profile:${profile.auth_user_id}` : 'user-profile')
-  updateTag(`customer-activity:${profile.user_id}`)
   updateTag('admin-users')
-  updateTag('admin-activity')
   revalidatePath('/customer', 'layout')
   return { success: true, message: 'Your profile details have been saved.' }
 }
@@ -744,21 +785,13 @@ export async function deactivateCustomerAccountAction(): Promise<ActionResult> {
   const profile = await requireRole('customer')
   const supabase = await createClient()
 
-  await supabase.from('activity_logs').insert({
-    actor_id: profile.user_id,
-    entity_type: 'user',
-    entity_id: profile.user_id,
-    action: 'account_deactivated',
-    description: `${profile.first_name} ${profile.last_name} paused their account.`,
-  })
-
   const { error } = await supabase
     .from('users')
     .update({ is_active: false })
     .eq('user_id', profile.user_id)
 
   if (error) {
-    return { success: false, error: error.message }
+    return { success: false, error: formatAppError(error) }
   }
 
   updateTag(profile.auth_user_id ? `user-profile:${profile.auth_user_id}` : 'user-profile')

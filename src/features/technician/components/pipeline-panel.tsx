@@ -23,7 +23,7 @@ import {
 } from '@/components/ui/table'
 import { EmptyState } from '@/components/shared/empty-state'
 import { ScrollableList } from '@/components/shared/scrollable-list'
-import { StatusBadge } from '@/components/shared/status-badge'
+import { StatusBadge, TicketSourceBadge } from '@/components/shared/status-badge'
 import { formatManilaDate, formatPHPhone, formatPHP, getManilaTodayISO, humanizeLabel } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import type { PaymentDetailView } from '@/types/database'
@@ -368,9 +368,8 @@ export function PipelinePanel({
                         </div>
                         <div className="flex flex-col items-end gap-1 shrink-0">
                           <StatusBadge status={ticket.status} />
-                          {(ticket.priority === 'high' || ticket.priority === 'urgent') && (
-                            <StatusBadge status={ticket.priority} showIcon={false} />
-                          )}
+                          <StatusBadge status={ticket.priority} showIcon={false} />
+                          <TicketSourceBadge source={ticket.ticket_source} />
                         </div>
                       </div>
 
@@ -474,9 +473,7 @@ export function PipelinePanel({
                         <TableCell>
                           <div className="flex flex-col items-start gap-1">
                             <StatusBadge status={ticket.status} />
-                            {(ticket.priority === 'high' || ticket.priority === 'urgent') && (
-                              <StatusBadge status={ticket.priority} showIcon={false} />
-                            )}
+                            <StatusBadge status={ticket.priority} showIcon={false} />
                           </div>
                         </TableCell>
                         <TableCell className={cn('text-xs font-semibold tabular-nums', billing.tone)}>

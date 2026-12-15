@@ -177,6 +177,24 @@ export const REPAIR_PRIORITIES = ['low', 'normal', 'high', 'urgent'] as const
 
 export type RepairPriority = (typeof REPAIR_PRIORITIES)[number]
 
+export const TICKET_SOURCES = ['walk_in', 'phone', 'app'] as const
+
+export type TicketSource = (typeof TICKET_SOURCES)[number]
+
+export const TICKET_SOURCE_LABELS: Record<TicketSource, string> = {
+  walk_in: 'Walk-in',
+  phone: 'On the Phone',
+  app: 'On the App',
+}
+
+export const NOTIFICATION_SEVERITIES = ['info', 'success', 'warning', 'error'] as const
+
+export type NotificationSeverity = (typeof NOTIFICATION_SEVERITIES)[number]
+
+export const REVENUE_GRANULARITIES = ['days', 'weeks', 'months', 'years'] as const
+
+export type RevenueGranularity = (typeof REVENUE_GRANULARITIES)[number]
+
 export const APPOINTMENT_STATUSES = [
   'requested',
   'confirmed',
@@ -239,25 +257,19 @@ export const ADMIN_FEATURES = [
   {
     key: 'dashboard',
     label: 'Executive Summary',
-    description: 'Operations KPIs, lifecycle distribution, and system activity log',
+    description: 'Operations KPIs, lifecycle distribution, and live operational notifications',
     href: '/admin/dashboard',
   },
   {
     key: 'repairs',
-    label: 'Repair Tickets',
-    description: 'Create walk-in tickets, update costs, and manage repair progress',
+    label: 'Repairs & Dispatch',
+    description: 'Create tickets, assign technicians, lock visit slots, and manage repair progress',
     href: '/admin/repairs',
-  },
-  {
-    key: 'appointments',
-    label: 'Dispatch Board',
-    description: 'Schedule home visits, assign technicians, and lock time slots',
-    href: '/admin/appointments',
   },
   {
     key: 'payments',
     label: 'Payments Ledger',
-    description: 'Verify payments, record collections, and export payment CSVs',
+    description: 'Verify payments, track revenue periods, and export payment CSVs',
     href: '/admin/payments',
   },
   {

@@ -9,6 +9,7 @@ import {
   REPAIR_STATUSES,
   SERVICE_BRANCHES,
   TECH_AVAILABILITY_STATUSES,
+  TICKET_SOURCES,
   TIME_SLOTS,
 } from '@/lib/constants'
 import { validatePHPhone } from '@/lib/formatters'
@@ -110,17 +111,69 @@ export const adminApplianceSchema = z.object({
 
 export type AdminApplianceInput = z.infer<typeof adminApplianceSchema>
 
-export const adminCreateRepairSchema = z.object({
-  customer_id: z.string().trim().min(1, 'Select a customer.'),
-  appliance_id: z.string().trim().min(1, 'Select an appliance.'),
-  service_type: z.enum(['diagnostic', 'repair', 'maintenance_cleaning', 'installation']),
-  priority: z.enum(REPAIR_PRIORITIES),
-  issue_description: z.string().trim().min(10, 'Describe the issue in at least 10 characters.').max(1000),
-  scheduled_date: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Select a valid scheduled date.'),
-  time_slot: z.enum(TIME_SLOTS),
-  service_address: z.string().trim().min(8).max(500),
-  remarks: z.string().trim().max(500).optional().or(z.literal('')),
-})
+export const adminCreateRepairSchema = z
+  .object({
+    customer_id: z.string().trim().min(1, 'Select a customer.'),
+    appliance_id: z.string().trim().min(1, 'Select an appliance.'),
+    service_type: z.enum(['diagnostic', 'repair', 'maintenance_cleaning', 'installation']),
+    ticket_source: z.enum(TICKET_SOURCES),
+    is_urgent_safety: z.boolean().default(false),
+    priority: z.enum(REPAIR_PRIORITIES),
+    issue_description: z
+      .string()
+      .trim()
+      .min(10, 'Describe the issue in at least 10 characters.')
+      .max(1000),
+    scheduled_date: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Select a valid scheduled date.'),
+    time_slot: z.enum(TIME_SLOTS),
+    service_address: z.string().trim().min(8).max(500),
+    remarks: z.string().trim().max(500).optional().or(z.literal('')),
+    technician_id: z.string().trim().optional().or(z.literal('')),
+    estimated_cost_php: z.number().min(0, 'Estimated cost cannot be negative.').max(1000000),
+    final_cost_php: z.number().min(0).max(1000000).nullable().optional(),
+    initial_payment_mode: z.enum(['none', 'down_payment', 'full_payment', 'custom']),
+    initial_payment_amount: z.number().min(0).max(1000000).nullable().optional(),
+    initial_payment_method: z.enum(PAYMENT_METHODS).optional(),
+    initial_payment_reference_no: z.string().trim().max(100).optional().or(z.literal('')),
+    initial_payment_remarks: z.string().trim().max(500).optional().or(z.literal('')),
+    verify_initial_payment: z.boolean().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.initial_payment_mode !== 'none') {
+      const amount = Number(data.initial_payment_amount ?? 0)
+      if (!Number.isFinite(amount) || amount <= 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['initial_payment_amount'],
+          message: 'Enter a positive initial payment amount.',
+        })
+      }
+      const cap =
+        data.final_cost_php !== null && data.final_cost_php !== undefined
+          ? data.final_cost_php
+          : data.estimated_cost_php
+      if (cap > 0 && amount > cap) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['initial_payment_amount'],
+          message: 'Initial payment cannot exceed the ticket price.',
+        })
+      }
+      if (!data.initial_payment_method) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['initial_payment_method'],
+          message: 'Select a payment method.',
+        })
+      } else if (data.initial_payment_method !== 'Cash' && !data.initial_payment_reference_no?.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['initial_payment_reference_no'],
+          message: 'Reference number is required for non-cash payments.',
+        })
+      }
+    }
+  })
 
 export type AdminCreateRepairInput = z.infer<typeof adminCreateRepairSchema>
 
@@ -128,6 +181,8 @@ export const adminUpdateRepairSchema = z.object({
   ticket_id: z.string().trim().min(1),
   status: z.enum(REPAIR_STATUSES),
   priority: z.enum(REPAIR_PRIORITIES),
+  ticket_source: z.enum(TICKET_SOURCES).optional(),
+  is_urgent_safety: z.boolean().optional(),
   diagnostic_notes: z.string().trim().max(2000).optional().or(z.literal('')),
   estimated_cost_php: z.number().min(0).max(1000000),
   final_cost_php: z.number().min(0).max(1000000).nullable(),

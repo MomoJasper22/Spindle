@@ -39,7 +39,7 @@ import {
 import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
 import { FormBanner } from '@/components/shared/form-banner'
 import { ScrollableList } from '@/components/shared/scrollable-list'
-import { StatusBadge } from '@/components/shared/status-badge'
+import { StatusBadge, TicketSourceBadge } from '@/components/shared/status-badge'
 import { SERVICE_TYPES, TIME_SLOTS } from '@/lib/constants'
 import {
   formatManilaDate,
@@ -166,14 +166,20 @@ export function BookingDetailView({
 
       {/* Passbook Header & 4-Step Tracker */}
       <div className="overflow-hidden rounded-2xl border-2 border-[#141B29] bg-card shadow-[0_14px_30px_-12px_rgba(20,27,41,0.16),0_4px_10px_rgba(20,27,41,0.05)]">
-        <div className="bg-[#141B29] px-5 py-4 text-[#F8F7F4]">
-          <p className="text-xs font-medium text-[#CBD5E1]">{serviceLabel}</p>
-          <h1 className="mt-1 font-heading text-2xl font-bold">
-            {repair.appliance_brand} {repair.appliance_category}
-          </h1>
-          <p className="mt-0.5 text-xs text-[#94A3B8]">
-            Model {repair.appliance_model_number} &middot; Ref {repair.ticket_id}
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-3 bg-[#141B29] px-5 py-4 text-[#F8F7F4]">
+          <div>
+            <p className="text-xs font-medium text-[#CBD5E1]">{serviceLabel}</p>
+            <h1 className="mt-1 font-heading text-2xl font-bold">
+              {repair.appliance_brand} {repair.appliance_category}
+            </h1>
+            <p className="mt-0.5 text-xs text-[#94A3B8]">
+              Model {repair.appliance_model_number} &middot; Ref {repair.ticket_id}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <StatusBadge status={repair.priority} audience="customer" showIcon={false} />
+            <TicketSourceBadge source={repair.ticket_source} />
+          </div>
         </div>
 
         <div className="p-5">

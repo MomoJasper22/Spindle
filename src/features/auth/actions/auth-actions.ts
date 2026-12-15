@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getRoleHomePath } from '@/lib/auth/session'
 import { USER_TYPE_IDS, type AdminFeatureKey, type UserRole } from '@/lib/constants'
+import { formatAppError, logServerError } from '@/lib/errors'
 import { loginSchema, signupSchema, type LoginInput, type SignupInput } from '../schemas/auth-schemas'
 
 export type AuthActionResult =
@@ -150,19 +151,17 @@ export async function signUpAction(input: SignupInput): Promise<AuthActionResult
 
   if (insertError || !insertedUser) {
     await admin.auth.admin.deleteUser(authUserId)
+    await logServerError({
+      source: 'signUpAction',
+      error: insertError ?? new Error('Insert user failed'),
+    })
     return {
       success: false,
-      error: 'Could not save user profile. Please try again.',
+      error: formatAppError(insertError, 'Could not save user profile. Please try again.'),
     }
   }
 
-  await admin.from('activity_logs').insert({
-    actor_id: insertedUser.user_id,
-    entity_type: 'user',
-    entity_id: insertedUser.user_id,
-    action: 'user_registered',
-    description: `New customer account registered for ${parsed.data.first_name} ${parsed.data.last_name}.`,
-  })
+  updateTag('admin-users')
 
   const supabase = await createClient()
   const { error: signInError } = await supabase.auth.signInWithPassword({
@@ -223,17 +222,8 @@ export async function signOutAction(): Promise<void> {
             changed_by: profile.user_id,
           })
 
-          await admin.from('activity_logs').insert({
-            actor_id: profile.user_id,
-            entity_type: 'technician',
-            entity_id: profile.user_id,
-            action: 'availability_changed',
-            description: `Technician ${profile.first_name} ${profile.last_name} logged out (auto set to off duty).`,
-          })
-
           updateTag('admin-tech-profiles')
           updateTag('admin-status-logs')
-          updateTag(`technician-activity:${profile.user_id}`)
         }
       }
     }
