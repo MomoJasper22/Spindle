@@ -100,7 +100,9 @@ export function CustomerHomeView({
                   {getApplianceDisplayName(nextBooking)}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {nextBooking.appliance_brand} {nextBooking.appliance_category} · {nextBooking.appliance_model_number}
+                  {nextBooking.appliance_name?.trim()
+                    ? `${nextBooking.appliance_brand} ${nextBooking.appliance_category} · ${nextBooking.appliance_model_number}`
+                    : `Model ${nextBooking.appliance_model_number}`}
                 </p>
                 <p className="text-sm text-muted-foreground line-clamp-2">
                   {nextBooking.issue_description}

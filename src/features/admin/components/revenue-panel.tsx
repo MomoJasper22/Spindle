@@ -3,7 +3,6 @@
 import * as React from 'react'
 import {
   ArrowDownUp,
-  CalendarRange,
   CheckCircle2,
   CreditCard,
   Download,
@@ -309,8 +308,8 @@ export function AdminRevenuePanel({ payments }: AdminRevenuePanelProps) {
 
         <CardContent className="space-y-5">
           {/* Unified Date Range Controls */}
-          <div className="space-y-3 rounded-xl border border-border bg-muted/25 p-4">
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="space-y-3 rounded-xl border border-border bg-muted/25 p-3.5 sm:p-4">
+            <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 spindle-scroll">
               {(
                 [
                   { key: 'all', label: 'All Time' },
@@ -325,7 +324,7 @@ export function AdminRevenuePanel({ payments }: AdminRevenuePanelProps) {
                   type="button"
                   onClick={() => applyPreset(item.key)}
                   className={cn(
-                    'rounded-full border px-3 py-1 text-xs font-semibold transition-colors',
+                    'shrink-0 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold transition-colors',
                     preset === item.key
                       ? 'border-primary bg-primary text-white shadow-xs'
                       : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
@@ -336,11 +335,10 @@ export function AdminRevenuePanel({ payments }: AdminRevenuePanelProps) {
               ))}
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
               <div className="space-y-1">
-                <Label htmlFor="rev-from" className="text-xs flex items-center gap-1">
-                  <CalendarRange className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-                  <span>Date From</span>
+                <Label htmlFor="rev-from" className="text-xs leading-5">
+                  Date From
                 </Label>
                 <Input
                   id="rev-from"
@@ -354,7 +352,7 @@ export function AdminRevenuePanel({ payments }: AdminRevenuePanelProps) {
               </div>
 
               <div className="space-y-1">
-                <Label htmlFor="rev-to" className="text-xs">
+                <Label htmlFor="rev-to" className="text-xs leading-5">
                   Date To
                 </Label>
                 <Input
@@ -369,7 +367,7 @@ export function AdminRevenuePanel({ payments }: AdminRevenuePanelProps) {
               </div>
 
               <div className="space-y-1">
-                <Label htmlFor="rev-granularity" className="text-xs">
+                <Label htmlFor="rev-granularity" className="text-xs leading-5">
                   Group Range By
                 </Label>
                 <Select
@@ -396,8 +394,8 @@ export function AdminRevenuePanel({ payments }: AdminRevenuePanelProps) {
               </div>
 
               <div className="space-y-1">
-                <Label htmlFor="rev-sort" className="text-xs flex items-center gap-1">
-                  <ArrowDownUp className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                <Label htmlFor="rev-sort" className="text-xs leading-5 flex items-center gap-1">
+                  <ArrowDownUp className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
                   <span>Sort</span>
                 </Label>
                 <Select value={sortBy} onValueChange={(v) => setSortBy(v as RevenueSortKey)}>
@@ -416,14 +414,14 @@ export function AdminRevenuePanel({ payments }: AdminRevenuePanelProps) {
           </div>
 
           {/* Revenue KPIs */}
-          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Card>
               <CardContent standalone className="p-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-medium text-muted-foreground">Net Revenue</span>
                   <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
                 </div>
-                <p className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-emerald-700">
+                <p className="mt-1.5 font-heading text-lg sm:text-2xl font-bold tabular-nums text-emerald-700">
                   {formatPHP(netRevenue)}
                 </p>
                 <p className="mt-0.5 text-[11px] text-muted-foreground">
@@ -438,7 +436,7 @@ export function AdminRevenuePanel({ payments }: AdminRevenuePanelProps) {
                   <span className="text-xs font-medium text-muted-foreground">Gross Collected</span>
                   <CreditCard className="h-4 w-4 text-primary" aria-hidden="true" />
                 </div>
-                <p className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-foreground">
+                <p className="mt-1.5 font-heading text-lg sm:text-2xl font-bold tabular-nums text-foreground">
                   {formatPHP(grossRevenue)}
                 </p>
                 <p className="mt-0.5 text-[11px] text-muted-foreground">
@@ -453,7 +451,7 @@ export function AdminRevenuePanel({ payments }: AdminRevenuePanelProps) {
                   <span className="text-xs font-medium text-muted-foreground">Total Refunded</span>
                   <RotateCcw className="h-4 w-4 text-sky-600" aria-hidden="true" />
                 </div>
-                <p className="mt-1.5 font-heading text-2xl font-bold tabular-nums text-sky-700">
+                <p className="mt-1.5 font-heading text-lg sm:text-2xl font-bold tabular-nums text-sky-700">
                   {formatPHP(totalRefunded)}
                 </p>
                 <p className="mt-0.5 text-[11px] text-muted-foreground">

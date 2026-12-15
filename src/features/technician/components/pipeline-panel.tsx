@@ -174,7 +174,7 @@ export function PipelinePanel({
           <div
             role="tablist"
             aria-label="Job queue filters"
-            className="flex flex-wrap gap-1.5 rounded-xl border border-border bg-muted/60 p-1"
+            className="flex flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border bg-muted/60 p-1 spindle-scroll"
           >
             {tabs.map((tab) => {
               const selected = activeTab === tab.key
@@ -186,7 +186,7 @@ export function PipelinePanel({
                   aria-selected={selected}
                   onClick={() => onTabChange(tab.key)}
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+                    'inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
                     selected
                       ? 'bg-primary text-primary-foreground shadow-2xs'
                       : 'text-muted-foreground hover:bg-card hover:text-foreground'
@@ -208,8 +208,8 @@ export function PipelinePanel({
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[200px] lg:w-64">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="relative flex-1 min-w-0 sm:min-w-[210px] lg:w-64">
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
                 aria-hidden="true"
@@ -228,31 +228,33 @@ export function PipelinePanel({
               />
             </div>
 
-            <Button
-              type="button"
-              variant={dateFilterOpen || selectedDate ? 'secondary' : 'outline'}
-              size="sm"
-              onClick={() => setDateFilterOpen((prev) => !prev)}
-              aria-expanded={dateFilterOpen}
-              className="shrink-0"
-            >
-              <Filter className="h-4 w-4" aria-hidden="true" />
-              <span>{selectedDate ? formatManilaDate(selectedDate) : 'Date'}</span>
-            </Button>
-
-            {activeTab !== 'collections' && (
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
               <Button
                 type="button"
-                variant="outline"
+                variant={dateFilterOpen || selectedDate ? 'secondary' : 'outline'}
                 size="sm"
-                onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
-                title="Sort tasks by process sequence and schedule"
-                className="shrink-0"
+                onClick={() => setDateFilterOpen((prev) => !prev)}
+                aria-expanded={dateFilterOpen}
+                className="w-full sm:w-auto shrink-0"
               >
-                <ArrowUpDown className="h-4 w-4" aria-hidden="true" />
-                <span>{sortOrder === 'asc' ? 'Sequence Asc' : 'Sequence Desc'}</span>
+                <Filter className="h-4 w-4" aria-hidden="true" />
+                <span>{selectedDate ? formatManilaDate(selectedDate) : 'Date'}</span>
               </Button>
-            )}
+
+              {activeTab !== 'collections' && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+                  title="Sort tasks by process sequence and schedule"
+                  className="w-full sm:w-auto shrink-0"
+                >
+                  <ArrowUpDown className="h-4 w-4" aria-hidden="true" />
+                  <span>{sortOrder === 'asc' ? 'Sequence Asc' : 'Sequence Desc'}</span>
+                </Button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -578,7 +580,9 @@ export function PipelinePanel({
                             {getApplianceDisplayName(ticket)}
                           </p>
                           <p className="text-xs text-muted-foreground">
-                            {ticket.appliance_brand} {ticket.appliance_category} &middot;{' '}
+                            {ticket.appliance_name?.trim()
+                              ? `${ticket.appliance_brand} ${ticket.appliance_category} · `
+                              : ''}
                             {humanizeLabel(ticket.service_type)} &middot;{' '}
                             <span className="font-mono">{ticket.ticket_id}</span>
                           </p>

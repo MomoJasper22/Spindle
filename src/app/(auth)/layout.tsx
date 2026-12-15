@@ -78,7 +78,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
             </li>
             <li className="flex items-center gap-2.5">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-300" aria-hidden="true" />
-              <span>Down payment or pay in full via PayMongo (GCash, Maya, QR Ph, Card) or cash</span>
+              <span>Service fee or pay in full via PayMongo (GCash, Maya, QR Ph, Card) or cash</span>
             </li>
           </ul>
         </div>

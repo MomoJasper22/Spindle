@@ -286,27 +286,32 @@ export function PaymentsPanel({
         </div>
       )}
 
-      {/* Compact Overview Total (Balance Due card moved to Home) */}
+      {/* Full-width Net Total Paid Summary Strip (Balance Due card moved to Home) */}
       {unifiedBills.length > 0 && (
-        <div className="grid shrink-0 gap-3 sm:grid-cols-1 max-w-md">
-          <Card>
-            <CardContent standalone className="flex items-center justify-between gap-3 px-4 py-3">
-              <div>
-                <p className="text-xs font-medium text-muted-foreground">Net Total Paid</p>
-                <p className="mt-0.5 font-heading text-xl font-bold tabular-nums text-emerald-700">
-                  {formatPHP(totalVerifiedPhp)}
-                </p>
-                <p className="text-[11px] text-muted-foreground">
-                  {verifiedPayments.length} confirmed{' '}
-                  {verifiedPayments.length === 1 ? 'payment' : 'payments'}
-                  {totalPendingPhp > 0 ? ` · ${formatPHP(totalPendingPhp)} confirming` : ''}
-                </p>
-              </div>
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
-                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-              </div>
-            </CardContent>
-          </Card>
+        <div className="shrink-0 rounded-2xl border border-border bg-card px-5 py-3.5 shadow-2xs flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+              <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <p className="text-xs font-medium text-muted-foreground">Net Total Paid</p>
+              <p className="font-heading text-xl font-bold tabular-nums text-emerald-700">
+                {formatPHP(totalVerifiedPhp)}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
+            <span>
+              <strong className="font-semibold text-foreground">{verifiedPayments.length}</strong>{' '}
+              confirmed {verifiedPayments.length === 1 ? 'payment' : 'payments'}
+            </span>
+            {totalPendingPhp > 0 && (
+              <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 font-semibold text-amber-800">
+                {formatPHP(totalPendingPhp)} confirming
+              </span>
+            )}
+          </div>
         </div>
       )}
 
@@ -403,7 +408,10 @@ export function PaymentsPanel({
                                 {getApplianceDisplayName(ticket)}
                               </CardTitle>
                               <CardDescription className="mt-0.5 text-xs">
-                                {ticket.appliance_brand} {ticket.appliance_category} &middot; {serviceLabel} &middot; {formatManilaDate(ticket.scheduled_date)}
+                                {ticket.appliance_name?.trim()
+                                  ? `${ticket.appliance_brand} ${ticket.appliance_category} · `
+                                  : ''}
+                                {serviceLabel} &middot; {formatManilaDate(ticket.scheduled_date)}
                               </CardDescription>
                             </div>
                           </div>
@@ -430,7 +438,7 @@ export function PaymentsPanel({
                         <div className="grid grid-cols-3 gap-2 rounded-lg border border-border/70 bg-muted/40 px-3 py-2 text-xs">
                           <div>
                             <p className="text-[11px] text-muted-foreground">
-                              {summary.hasFinalBill ? 'Total bill' : SERVICE_FEE_LABEL}
+                              {summary.hasFinalBill ? 'Final bill' : 'Estimated total'}
                             </p>
                             <p className="mt-0.5 font-semibold tabular-nums text-foreground">
                               {summary.targetTotal > 0 ? formatPHP(summary.targetTotal) : 'Pending'}

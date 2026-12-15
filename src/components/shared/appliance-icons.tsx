@@ -22,7 +22,7 @@ export function ApplianceIllustration({
 }: ApplianceIllustrationProps) {
   const outline = isActive ? '#0B3B36' : '#141B29'
   const accent = isActive ? '#0F766E' : '#141B29'
-  const svgClass = cn('h-20 w-20 sm:h-24 sm:w-24', className)
+  const svgClass = cn('shrink-0', className ? className : 'h-20 w-20 sm:h-24 sm:w-24')
 
   switch (iconKey) {
     case 'split-aircon':

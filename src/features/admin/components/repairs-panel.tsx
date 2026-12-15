@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   CalendarDays,
   CreditCard,
+  Filter,
   Loader2,
   Phone,
   Plus,
@@ -145,6 +146,7 @@ export function AdminRepairsPanel({
   const [singleDate, setSingleDate] = React.useState(todayISO)
   const [dateFrom, setDateFrom] = React.useState(todayISO)
   const [dateTo, setDateTo] = React.useState(addDaysISO(todayISO, 7))
+  const [mobileFiltersOpen, setMobileFiltersOpen] = React.useState(false)
 
   const [createOpen, setCreateOpen] = React.useState(false)
   const [priorityOverridden, setPriorityOverridden] = React.useState(false)
@@ -510,6 +512,12 @@ export function AdminRepairsPanel({
   ])
 
   const activeDrawerTicket = repairs.find((r) => r.ticket_id === drawerTicketId) ?? null
+  const activeFilterCount =
+    (statusFilter !== 'all' ? 1 : 0) +
+    (priorityFilter !== 'all' ? 1 : 0) +
+    (sourceFilter !== 'all' ? 1 : 0) +
+    (branchFilter !== 'all' ? 1 : 0) +
+    (dateMode !== 'all' ? 1 : 0)
   const activeDrawerAppointment = activeDrawerTicket
     ? appointmentByTicket.get(activeDrawerTicket.ticket_id) ?? null
     : null
@@ -541,7 +549,7 @@ export function AdminRepairsPanel({
         <div
           role="tablist"
           aria-label="Ticket workflow stages"
-          className="flex flex-wrap gap-1.5 rounded-xl border border-border bg-muted/40 p-1.5"
+          className="flex flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border bg-muted/40 p-1.5 spindle-scroll"
         >
           {(
             [
@@ -560,7 +568,7 @@ export function AdminRepairsPanel({
               aria-selected={workflowTab === tab.id}
               onClick={() => setWorkflowTab(tab.id)}
               className={cn(
-                'rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+                'shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
                 workflowTab === tab.id
                   ? 'bg-card text-primary shadow-xs border border-border'
                   : 'text-muted-foreground hover:text-foreground'
@@ -574,24 +582,38 @@ export function AdminRepairsPanel({
         {/* Filter & Date Range Toolbar */}
         <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-3">
           <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
-            <div className="relative flex-1 min-w-[220px]">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <Input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search ticket, appointment, customer, tech, serial, address..."
-                aria-label="Search repair and dispatch board"
-                className="pl-9 bg-card"
-              />
+            <div className="flex items-center gap-2 flex-1 min-w-0">
+              <div className="relative flex-1 min-w-0">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search ticket, appointment, customer, tech, serial..."
+                  aria-label="Search repair and dispatch board"
+                  className="pl-9 bg-card"
+                />
+              </div>
+
+              <Button
+                type="button"
+                variant={mobileFiltersOpen || activeFilterCount > 0 ? 'secondary' : 'outline'}
+                size="sm"
+                onClick={() => setMobileFiltersOpen((prev) => !prev)}
+                aria-expanded={mobileFiltersOpen}
+                className="lg:hidden shrink-0"
+              >
+                <Filter className="h-4 w-4" aria-hidden="true" />
+                <span>Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
+              </Button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+            <div className={cn('grid grid-cols-2 gap-2 lg:flex lg:flex-wrap', !mobileFiltersOpen && 'hidden lg:flex')}>
               <Select value={statusFilter} onValueChange={setStatusFilter}>
-                <SelectTrigger className="w-full sm:w-40 bg-card" aria-label="Filter by status">
+                <SelectTrigger className="w-full lg:w-36 bg-card" aria-label="Filter by status">
                   <SelectValue placeholder="All Statuses" />
                 </SelectTrigger>
                 <SelectContent>
@@ -605,7 +627,7 @@ export function AdminRepairsPanel({
               </Select>
 
               <Select value={priorityFilter} onValueChange={setPriorityFilter}>
-                <SelectTrigger className="w-full sm:w-36 bg-card" aria-label="Filter by priority">
+                <SelectTrigger className="w-full lg:w-32 bg-card" aria-label="Filter by priority">
                   <SelectValue placeholder="All Priorities" />
                 </SelectTrigger>
                 <SelectContent>
@@ -619,7 +641,7 @@ export function AdminRepairsPanel({
               </Select>
 
               <Select value={sourceFilter} onValueChange={setSourceFilter}>
-                <SelectTrigger className="w-full sm:w-36 bg-card" aria-label="Filter by intake source">
+                <SelectTrigger className="w-full lg:w-32 bg-card" aria-label="Filter by intake source">
                   <SelectValue placeholder="All Sources" />
                 </SelectTrigger>
                 <SelectContent>
@@ -633,7 +655,7 @@ export function AdminRepairsPanel({
               </Select>
 
               <Select value={branchFilter} onValueChange={setBranchFilter}>
-                <SelectTrigger className="w-full sm:w-52 bg-card" aria-label="Filter by branch">
+                <SelectTrigger className="w-full lg:w-44 bg-card" aria-label="Filter by branch">
                   <SelectValue placeholder="All Branches" />
                 </SelectTrigger>
                 <SelectContent>
@@ -649,7 +671,7 @@ export function AdminRepairsPanel({
           </div>
 
           {/* Date / Date Range Filter Row */}
-          <div className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-2.5 text-xs">
+          <div className={cn('flex flex-wrap items-center gap-2 border-t border-border/70 pt-2.5 text-xs', !mobileFiltersOpen && 'hidden lg:flex')}>
             <span className="inline-flex items-center gap-1.5 font-semibold text-muted-foreground mr-1">
               <CalendarDays className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
               <span>Visit Date:</span>
@@ -848,13 +870,13 @@ export function AdminRepairsPanel({
               <Table regionLabel="Unified repairs and dispatch table">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Ticket &amp; Schedule</TableHead>
-                    <TableHead>Customer &amp; Address</TableHead>
-                    <TableHead>Appliance</TableHead>
-                    <TableHead>Dispatch &amp; Slot</TableHead>
-                    <TableHead>Status &amp; Priority</TableHead>
-                    <TableHead>Billing (PHP)</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
+                    <TableHead className="px-2.5">Ticket &amp; Schedule</TableHead>
+                    <TableHead className="px-2.5">Customer</TableHead>
+                    <TableHead className="px-2.5">Appliance</TableHead>
+                    <TableHead className="px-2.5">Dispatch</TableHead>
+                    <TableHead className="px-2.5">Status &amp; Priority</TableHead>
+                    <TableHead className="px-2.5">Billing</TableHead>
+                    <TableHead className="px-2.5 text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -866,9 +888,9 @@ export function AdminRepairsPanel({
                     const address = apt?.service_address ?? t.service_address ?? t.customer_branch
                     return (
                       <TableRow key={t.ticket_id}>
-                        <TableCell>
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono text-xs font-semibold text-primary">
+                        <TableCell className="px-2.5 py-3">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="font-mono text-xs font-semibold text-primary whitespace-nowrap">
                               {t.ticket_id}
                             </span>
                             <TicketSourceBadge source={t.ticket_source} />
@@ -876,28 +898,31 @@ export function AdminRepairsPanel({
                           <p className="mt-1 text-xs font-medium text-foreground whitespace-nowrap">
                             {formatManilaDate(visitDate)}
                           </p>
-                          {timeSlot && <p className="text-[11px] text-primary">{timeSlot}</p>}
+                          {timeSlot && <p className="text-[11px] text-primary whitespace-nowrap">{timeSlot}</p>}
                         </TableCell>
-                        <TableCell className="max-w-[210px]">
-                          <p className="font-semibold text-foreground">
+                        <TableCell className="px-2.5 py-3 max-w-[140px]">
+                          <p className="font-semibold text-foreground truncate">
                             {t.customer_first_name} {t.customer_last_name}
                           </p>
-                          <p className="text-xs text-muted-foreground line-clamp-1">
+                          <p className="text-xs text-muted-foreground truncate">
                             {address || '—'}
                           </p>
                         </TableCell>
-                        <TableCell>
-                          <p className="font-medium text-foreground">
+                        <TableCell className="px-2.5 py-3 max-w-[155px]">
+                          <p className="font-medium text-foreground truncate" title={getApplianceDisplayName(t)}>
                             {getApplianceDisplayName(t)}
                           </p>
-                          <p className="font-mono text-xs text-muted-foreground">
-                            {t.appliance_brand} {t.appliance_model_number} &middot; {t.appliance_serial_number}
+                          <p className="font-mono text-xs text-muted-foreground truncate">
+                            {t.appliance_brand} {t.appliance_model_number}
+                          </p>
+                          <p className="font-mono text-[11px] text-muted-foreground truncate">
+                            {t.appliance_serial_number}
                           </p>
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="px-2.5 py-3 max-w-[130px]">
                           {t.technician_first_name ? (
                             <div className="space-y-1">
-                              <p className="font-medium text-foreground">
+                              <p className="font-medium text-foreground truncate">
                                 {t.technician_first_name} {t.technician_last_name}
                               </p>
                               {aptStatus && <StatusBadge status={aptStatus} />}
@@ -909,27 +934,27 @@ export function AdminRepairsPanel({
                               variant="outline"
                               disabled={t.status === 'cancelled' || t.status === 'completed'}
                               onClick={() => openDrawer(t.ticket_id, 'dispatch')}
-                              className="h-7 px-2.5 text-xs border-amber-300 bg-amber-50/70 text-amber-900 hover:bg-amber-100"
+                              className="h-7 px-2 text-xs border-amber-300 bg-amber-50/70 text-amber-900 hover:bg-amber-100 whitespace-nowrap"
                             >
                               <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>Assign Tech</span>
+                              <span>Assign</span>
                             </Button>
                           )}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="px-2.5 py-3">
                           <div className="flex flex-col items-start gap-1">
                             <StatusBadge status={t.status} />
                             <StatusBadge status={t.priority} showIcon={false} />
                           </div>
                         </TableCell>
-                        <TableCell className="tabular-nums text-xs">
+                        <TableCell className="px-2.5 py-3 tabular-nums text-xs whitespace-nowrap">
                           <p>Est: {formatPHP(t.estimated_cost_php)}</p>
                           <p className="font-semibold">
                             Final: {t.final_cost_php !== null ? formatPHP(t.final_cost_php) : '—'}
                           </p>
                           <p className="text-emerald-700">Paid: {formatPHP(t.verified_paid_php)}</p>
                         </TableCell>
-                        <TableCell className="text-right">
+                        <TableCell className="px-2.5 py-3 text-right whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-1">
                             <Button
                               type="button"

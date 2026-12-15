@@ -540,13 +540,13 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
                 <Table regionLabel="Master PHP payment ledger">
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Payment ID</TableHead>
-                      <TableHead>Ticket, Unit &amp; Customer</TableHead>
-                      <TableHead>Method &amp; Ref No.</TableHead>
-                      <TableHead>Amount (PHP)</TableHead>
-                      <TableHead>Collected By / Date</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead className="text-right">Actions</TableHead>
+                      <TableHead className="px-2.5">Payment ID</TableHead>
+                      <TableHead className="px-2.5">Ticket &amp; Customer</TableHead>
+                      <TableHead className="px-2.5">Method &amp; Ref No.</TableHead>
+                      <TableHead className="px-2.5">Amount</TableHead>
+                      <TableHead className="px-2.5">Collected / Date</TableHead>
+                      <TableHead className="px-2.5">Status</TableHead>
+                      <TableHead className="px-2.5 text-right">Actions</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -554,34 +554,40 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
                       const rb = getRefundBreakdown(pay)
                       return (
                         <TableRow key={pay.payment_id}>
-                          <TableCell className="font-mono text-xs font-semibold text-primary">
+                          <TableCell className="px-2.5 py-3 font-mono text-xs font-semibold text-primary whitespace-nowrap">
                             {pay.payment_id}
                           </TableCell>
-                          <TableCell>
-                            <p className="font-mono text-xs font-semibold">
+                          <TableCell className="px-2.5 py-3 max-w-[185px]">
+                            <p className="font-mono text-xs font-semibold truncate" title={`${pay.ticket_id} · ${getApplianceDisplayName(pay)}`}>
                               {pay.ticket_id} &middot; {getApplianceDisplayName(pay)}
                             </p>
-                            <p className="text-xs text-muted-foreground">
+                            <p className="text-xs text-muted-foreground truncate">
                               {pay.customer_first_name} {pay.customer_last_name}
                             </p>
                           </TableCell>
-                          <TableCell>
-                            <p className="font-medium">{pay.payment_method || 'Online'}</p>
-                            <p className="font-mono text-xs text-muted-foreground">
+                          <TableCell className="px-2.5 py-3 max-w-[155px]">
+                            <p className="text-xs font-medium truncate">{pay.payment_method || 'Online'}</p>
+                            <p
+                              className="font-mono text-[11px] text-muted-foreground truncate"
+                              title={pay.reference_no ?? undefined}
+                            >
                               {pay.reference_no || 'No ref'}
                               {pay.installment_no ? ` · Inst #${pay.installment_no}` : ''}
                             </p>
                             {pay.refund_reference_no && (
-                              <p className="font-mono text-[11px] text-sky-700">
+                              <p
+                                className="font-mono text-[11px] text-sky-700 truncate"
+                                title={pay.refund_reference_no}
+                              >
                                 Refund Ref: {pay.refund_reference_no}
                               </p>
                             )}
                           </TableCell>
-                          <TableCell className="tabular-nums">
-                            <p className="font-semibold text-foreground">{formatPHP(pay.amount_php)}</p>
+                          <TableCell className="px-2.5 py-3 tabular-nums whitespace-nowrap">
+                            <p className="text-xs font-semibold text-foreground">{formatPHP(pay.amount_php)}</p>
                             {rb.serviceFee > 0 && (
                               <p className="text-[11px] text-muted-foreground">
-                                Service Fee: {formatPHP(rb.serviceFee)}
+                                Fee: {formatPHP(rb.serviceFee)}
                               </p>
                             )}
                             {pay.payment_status === 'refunded' && (
@@ -590,20 +596,20 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
                               </p>
                             )}
                           </TableCell>
-                          <TableCell className="text-xs text-muted-foreground">
-                            <p>
+                          <TableCell className="px-2.5 py-3 text-xs text-muted-foreground max-w-[140px]">
+                            <p className="truncate">
                               {pay.received_by_first_name
                                 ? `${pay.received_by_first_name} ${pay.received_by_last_name}`
                                 : pay.paymongo_checkout_id || pay.paymongo_payment_id
                                   ? 'PayMongo Checkout'
                                   : 'Customer Portal'}
                             </p>
-                            <p>{formatManilaDate(pay.payment_date)}</p>
+                            <p className="whitespace-nowrap">{formatManilaDate(pay.payment_date)}</p>
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="px-2.5 py-3">
                             <StatusBadge status={pay.payment_status} />
                           </TableCell>
-                          <TableCell className="text-right">
+                          <TableCell className="px-2.5 py-3 text-right whitespace-nowrap">
                             <div className="inline-flex items-center justify-end gap-1.5">
                               {pay.payment_status === 'pending_verification' && (
                                 <Button

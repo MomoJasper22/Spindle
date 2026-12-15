@@ -386,9 +386,11 @@ export function RepairsPanel({
                       <h2 className="mt-0.5 font-heading text-lg font-bold text-foreground">
                         {getApplianceDisplayName(repair)}
                       </h2>
-                      <p className="text-xs text-muted-foreground">
-                        {repair.appliance_brand} {repair.appliance_category}
-                      </p>
+                      {repair.appliance_name?.trim() && (
+                        <p className="text-xs text-muted-foreground">
+                          {repair.appliance_brand} {repair.appliance_category}
+                        </p>
+                      )}
                     </div>
                     <div className="flex flex-col items-end gap-1">
                       <StatusBadge status={repair.status} audience="customer" />

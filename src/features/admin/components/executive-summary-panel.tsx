@@ -89,26 +89,26 @@ export function ExecutiveSummaryPanel({
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         {kpis.map((item) => {
           const Icon = item.icon
           return (
             <Link key={item.label} href={item.href} prefetch={true} className="group block h-full">
               <Card className="h-full transition-colors group-hover:border-primary/50">
-                <CardContent standalone className="flex h-full items-start justify-between gap-3">
-                  <div className="flex h-full min-w-0 flex-col justify-between gap-2">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                <CardContent standalone className="flex h-full flex-col justify-between gap-2 p-3.5 sm:p-5">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                       {item.label}
                     </p>
-                    <div className="space-y-1">
-                      <p className="font-heading text-2xl font-bold text-foreground tabular-nums truncate">
-                        {item.value}
-                      </p>
-                      <p className="text-xs text-muted-foreground">{item.sub}</p>
+                    <div className={`flex h-7 w-7 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg ${item.accent}`}>
+                      <Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
                     </div>
                   </div>
-                  <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${item.accent}`}>
-                    <Icon className="h-5 w-5" aria-hidden="true" />
+                  <div className="space-y-0.5 sm:space-y-1">
+                    <p className="font-heading text-lg sm:text-2xl font-bold text-foreground tabular-nums whitespace-nowrap">
+                      {item.value}
+                    </p>
+                    <p className="text-[11px] sm:text-xs text-muted-foreground">{item.sub}</p>
                   </div>
                 </CardContent>
               </Card>
