@@ -7,12 +7,7 @@ import type {
   NotificationRow,
   PaymentDetailView,
   RepairDetailView,
-  UserRow,
-  UserWithRole,
 } from '@/types/database'
-
-const USER_PUBLIC_COLUMNS =
-  'user_id, auth_user_id, first_name, last_name, middle_name, nickname, email, phone, user_type_id, branch_location, avatar_url, avatar_position, admin_permissions, specializations, proposed_specializations, certification_no, is_system_admin, address_street, address_barangay, address_city, address_province, address_zip_code, is_onboarded, is_active, created_at, updated_at, user_types(type_name, description)'
 
 const PORTAL_CACHE = { stale: 300, revalidate: 120, expire: 900 } as const
 
@@ -197,104 +192,122 @@ export async function getTechnicianPayments(techId?: string): Promise<PaymentDet
   return (data ?? []) as PaymentDetailView[]
 }
 
-export async function getAdminUsers(): Promise<UserWithRole[]> {
-  'use cache: private'
-  cacheTag('admin-users')
-  cacheLife(PORTAL_CACHE)
-
-  const supabase = await createClient()
-  const { data } = await supabase
-    .from('users')
-    .select(USER_PUBLIC_COLUMNS)
-    .order('created_at', { ascending: false })
-
-  return (data ?? []).map((row) => ({
-    ...row,
-    specializations: Array.isArray(row.specializations) ? row.specializations : [],
-    proposed_specializations: Array.isArray(row.proposed_specializations)
-      ? row.proposed_specializations
-      : [],
-    is_system_admin: Boolean(row.is_system_admin),
-    user_types: Array.isArray(row.user_types) ? row.user_types[0] ?? null : row.user_types ?? null,
-  })) as unknown as UserWithRole[]
+export interface AdminDashboardSummary {
+  verified_revenue_php: number
+  settled_payment_count: number
+  active_repairs_count: number
+  total_repairs_count: number
+  unassigned_repairs_count: number
+  active_technicians_count: number
+  pending_appliances_count: number
+  pending_payments_count: number
+  status_counts: Record<string, number>
 }
 
-export async function getAdminTechnicians(): Promise<UserRow[]> {
+export async function getAdminDashboardSummary(): Promise<AdminDashboardSummary> {
   'use cache: private'
-  cacheTag('admin-users', 'admin-tech-profiles')
+  cacheTag('admin-users', 'admin-appliances', 'admin-repairs', 'admin-payments')
   cacheLife(PORTAL_CACHE)
 
   const supabase = await createClient()
-  const { data } = await supabase
-    .from('users')
-    .select(
-      'user_id, auth_user_id, first_name, last_name, middle_name, nickname, email, phone, user_type_id, branch_location, avatar_url, avatar_position, admin_permissions, specializations, proposed_specializations, certification_no, is_system_admin, address_street, address_barangay, address_city, address_province, address_zip_code, is_onboarded, is_active, created_at, updated_at'
-    )
-    .eq('user_type_id', 'UTP-TECH')
-    .order('first_name', { ascending: true })
+  const { data, error } = await supabase.rpc('rpc_admin_dashboard_summary')
 
-  return (data ?? []).map((row) => ({
-    ...row,
-    specializations: Array.isArray(row.specializations) ? row.specializations : [],
-    proposed_specializations: Array.isArray(row.proposed_specializations)
-      ? row.proposed_specializations
-      : [],
-    is_system_admin: Boolean(row.is_system_admin),
-  })) as UserRow[]
-}
+  if (!error && data && typeof data === 'object') {
+    const raw = data as Partial<AdminDashboardSummary>
+    return {
+      verified_revenue_php: Number(raw.verified_revenue_php ?? 0),
+      settled_payment_count: Number(raw.settled_payment_count ?? 0),
+      active_repairs_count: Number(raw.active_repairs_count ?? 0),
+      total_repairs_count: Number(raw.total_repairs_count ?? 0),
+      unassigned_repairs_count: Number(raw.unassigned_repairs_count ?? 0),
+      active_technicians_count: Number(raw.active_technicians_count ?? 0),
+      pending_appliances_count: Number(raw.pending_appliances_count ?? 0),
+      pending_payments_count: Number(raw.pending_payments_count ?? 0),
+      status_counts: (raw.status_counts ?? {}) as Record<string, number>,
+    }
+  }
 
-export async function getAdminRepairs(): Promise<RepairDetailView[]> {
-  'use cache: private'
-  cacheTag('admin-repairs')
-  cacheLife(PORTAL_CACHE)
+  // Graceful fallback if migration 005 has not been executed on the connected DB yet
+  const [
+    totalRepairsRes,
+    activeRepairsRes,
+    unassignedRepairsRes,
+    pendingRes,
+    confirmedRes,
+    assignedRes,
+    inProgressRes,
+    awaitingPaymentRes,
+    completedRes,
+    cancelledRes,
+    activeTechsRes,
+    pendingAppliancesRes,
+    pendingPaymentsRes,
+    settledPaymentsRes,
+  ] = await Promise.all([
+    supabase.from('repair').select('ticket_id', { count: 'exact', head: true }),
+    supabase
+      .from('repair')
+      .select('ticket_id', { count: 'exact', head: true })
+      .not('status', 'in', '(completed,cancelled)'),
+    supabase
+      .from('repair')
+      .select('ticket_id', { count: 'exact', head: true })
+      .not('status', 'in', '(completed,cancelled)')
+      .is('technician_id', null),
+    supabase.from('repair').select('ticket_id', { count: 'exact', head: true }).eq('status', 'pending'),
+    supabase.from('repair').select('ticket_id', { count: 'exact', head: true }).eq('status', 'confirmed'),
+    supabase.from('repair').select('ticket_id', { count: 'exact', head: true }).eq('status', 'assigned'),
+    supabase.from('repair').select('ticket_id', { count: 'exact', head: true }).eq('status', 'in_progress'),
+    supabase.from('repair').select('ticket_id', { count: 'exact', head: true }).eq('status', 'awaiting_payment'),
+    supabase.from('repair').select('ticket_id', { count: 'exact', head: true }).eq('status', 'completed'),
+    supabase.from('repair').select('ticket_id', { count: 'exact', head: true }).eq('status', 'cancelled'),
+    supabase
+      .from('users')
+      .select('user_id', { count: 'exact', head: true })
+      .eq('user_type_id', 'UTP-TECH')
+      .eq('is_active', true),
+    supabase
+      .from('customer_appliances')
+      .select('appliance_id', { count: 'exact', head: true })
+      .eq('registration_status', 'pending_verification'),
+    supabase
+      .from('payments')
+      .select('payment_id', { count: 'exact', head: true })
+      .not('ticket_id', 'is', null)
+      .eq('payment_status', 'pending_verification'),
+    supabase
+      .from('payments')
+      .select('amount_php, payment_status, refund_amount_php')
+      .not('ticket_id', 'is', null)
+      .in('payment_status', ['verified', 'refund_requested', 'refunded']),
+  ])
 
-  const supabase = await createClient()
-  const { data } = await supabase
-    .from('v_repair_details')
-    .select('*')
-    .order('created_at', { ascending: false })
+  const settledRows = settledPaymentsRes.data ?? []
+  const verifiedRevenue = settledRows.reduce(
+    (sum, p) =>
+      sum +
+      Number(p.amount_php ?? 0) -
+      (p.payment_status === 'refunded' ? Number(p.refund_amount_php ?? 0) : 0),
+    0
+  )
 
-  return (data ?? []) as RepairDetailView[]
-}
-
-export async function getAdminAppointments(): Promise<AppointmentDetailView[]> {
-  'use cache: private'
-  cacheTag('admin-appointments')
-  cacheLife(PORTAL_CACHE)
-
-  const supabase = await createClient()
-  const { data } = await supabase
-    .from('v_appointment_details')
-    .select('*')
-    .order('scheduled_date', { ascending: true })
-
-  return (data ?? []) as AppointmentDetailView[]
-}
-
-export async function getAdminPayments(): Promise<PaymentDetailView[]> {
-  'use cache: private'
-  cacheTag('admin-payments')
-  cacheLife(PORTAL_CACHE)
-
-  const supabase = await createClient()
-  const { data } = await supabase
-    .from('v_payment_details')
-    .select('*')
-    .order('created_at', { ascending: false })
-
-  return (data ?? []) as PaymentDetailView[]
-}
-
-export async function getAdminAppliances(): Promise<CustomerApplianceRow[]> {
-  'use cache: private'
-  cacheTag('admin-appliances')
-  cacheLife(PORTAL_CACHE)
-
-  const supabase = await createClient()
-  const { data } = await supabase
-    .from('customer_appliances')
-    .select('*')
-    .order('created_at', { ascending: false })
-
-  return (data ?? []) as CustomerApplianceRow[]
+  return {
+    verified_revenue_php: Math.max(0, verifiedRevenue),
+    settled_payment_count: settledRows.length,
+    active_repairs_count: activeRepairsRes.count ?? 0,
+    total_repairs_count: totalRepairsRes.count ?? 0,
+    unassigned_repairs_count: unassignedRepairsRes.count ?? 0,
+    active_technicians_count: activeTechsRes.count ?? 0,
+    pending_appliances_count: pendingAppliancesRes.count ?? 0,
+    pending_payments_count: pendingPaymentsRes.count ?? 0,
+    status_counts: {
+      pending: pendingRes.count ?? 0,
+      confirmed: confirmedRes.count ?? 0,
+      assigned: assignedRes.count ?? 0,
+      in_progress: inProgressRes.count ?? 0,
+      awaiting_payment: awaitingPaymentRes.count ?? 0,
+      completed: completedRes.count ?? 0,
+      cancelled: cancelledRes.count ?? 0,
+    },
+  }
 }

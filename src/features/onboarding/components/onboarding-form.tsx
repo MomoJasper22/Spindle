@@ -9,9 +9,12 @@ import {
   CheckCircle2,
   ChevronDown,
   Loader2,
+  Mail,
   MapPin,
   Pencil,
   Phone,
+  RefreshCw,
+  ShieldCheck,
   Wrench,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -34,13 +37,29 @@ import type { AvatarPosition } from '@/lib/avatar'
 import { APPLIANCE_CATEGORIES, SERVICE_BRANCHES, type UserRole } from '@/lib/constants'
 import { formatAddress, formatPHPhone } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
-import { completeOnboardingAction } from '../actions/onboarding-actions'
+import {
+  completeOnboardingAction,
+  sendOnboardingEmailOtpAction,
+  verifyOnboardingEmailOtpAction,
+} from '../actions/onboarding-actions'
 import { getOnboardingSchema, type OnboardingInput } from '../schemas/onboarding-schemas'
+
+type OnboardingStepKind = 'verify_email' | 'contact' | 'address' | 'credentials'
+
+interface OnboardingStepMeta {
+  id: number
+  kind: OnboardingStepKind
+  title: string
+  subtitle: string
+  icon: React.ComponentType<{ className?: string }>
+}
 
 interface OnboardingFormProps {
   firstName: string
   fullName: string
+  email: string
   role: UserRole
+  initialEmailVerified?: boolean
   avatarUrl?: string | null
   avatarPosition?: AvatarPosition | null
   assignedSpecializations?: string[]
@@ -50,13 +69,16 @@ interface OnboardingFormProps {
 export function OnboardingForm({
   firstName,
   fullName,
+  email,
   role,
+  initialEmailVerified = false,
   avatarUrl,
   avatarPosition,
   assignedSpecializations = [],
   initialValues,
 }: OnboardingFormProps) {
   const isTechnician = role === 'technician'
+  const requiresEmailVerification = role !== 'admin'
   const hasPrefilledAdminDetails =
     isTechnician &&
     Boolean(
@@ -69,13 +91,87 @@ export function OnboardingForm({
         initialValues?.address_zip_code?.trim()
     )
 
-  const totalSteps = isTechnician ? (hasPrefilledAdminDetails ? 1 : 3) : 2
-  const [step, setStep] = React.useState(1)
+  const stepsMeta = React.useMemo<OnboardingStepMeta[]>(() => {
+    const raw: Array<Omit<OnboardingStepMeta, 'id'>> = []
+    if (requiresEmailVerification) {
+      raw.push({
+        kind: 'verify_email',
+        title: 'Verify Email',
+        subtitle: 'Confirm 8-digit code',
+        icon: ShieldCheck,
+      })
+    }
+    if (!hasPrefilledAdminDetails) {
+      raw.push({
+        kind: 'contact',
+        title: isTechnician ? 'Contact & Branch' : 'Phone & Area',
+        subtitle: 'Reachability & branch',
+        icon: Phone,
+      })
+      raw.push({
+        kind: 'address',
+        title: isTechnician ? 'Base Address' : 'Home Address',
+        subtitle: 'Visit & billing details',
+        icon: MapPin,
+      })
+    }
+    if (isTechnician) {
+      raw.push({
+        kind: 'credentials',
+        title: 'Credentials & Photo',
+        subtitle: 'Profile & TESDA cert',
+        icon: Wrench,
+      })
+    }
+    return raw.map((item, idx) => ({ ...item, id: idx + 1 }))
+  }, [requiresEmailVerification, hasPrefilledAdminDetails, isTechnician])
+
+  const totalSteps = stepsMeta.length
+  const [step, setStep] = React.useState(() =>
+    requiresEmailVerification && initialEmailVerified && totalSteps > 1 ? 2 : 1
+  )
+  const [emailVerified, setEmailVerified] = React.useState(
+    !requiresEmailVerification || initialEmailVerified
+  )
+  const [otpCode, setOtpCode] = React.useState('')
+  const [otpError, setOtpError] = React.useState<string | null>(null)
+  const [otpCooldown, setOtpCooldown] = React.useState(0)
+  const [isSendingOtp, setIsSendingOtp] = React.useState(false)
+  const [isVerifyingOtp, setIsVerifyingOtp] = React.useState(false)
+  const autoSentRef = React.useRef(false)
+
   const [showContactEditor, setShowContactEditor] = React.useState(false)
   const [showProposeSpecs, setShowProposeSpecs] = React.useState(
     assignedSpecializations.length === 0
   )
   const [isPending, startTransition] = React.useTransition()
+
+  React.useEffect(() => {
+    if (otpCooldown <= 0) return
+    const timer = window.setInterval(() => {
+      setOtpCooldown((prev) => (prev <= 1 ? 0 : prev - 1))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [otpCooldown])
+
+  React.useEffect(() => {
+    if (!requiresEmailVerification || initialEmailVerified || autoSentRef.current) return
+    autoSentRef.current = true
+    let cancelled = false
+    async function sendInitialOtp() {
+      const res = await sendOnboardingEmailOtpAction()
+      if (cancelled) return
+      if (res.success) {
+        setOtpCooldown(60)
+      } else {
+        toast.error(res.error)
+      }
+    }
+    void sendInitialOtp()
+    return () => {
+      cancelled = true
+    }
+  }, [requiresEmailVerification, initialEmailVerified])
 
   const {
     register,
@@ -110,13 +206,67 @@ export function OnboardingForm({
   const watchedProvince = useWatch({ control, name: 'address_province' })
   const watchedZip = useWatch({ control, name: 'address_zip_code' })
 
-  async function handleNextStep() {
-    if (step === 1) {
-      const valid = await trigger(['phone', 'branch_location'])
-      if (valid) setStep(2)
+  const activeStepMeta = stepsMeta[step - 1]
+  const currentKind: OnboardingStepKind = activeStepMeta?.kind ?? 'contact'
+
+  async function handleResendOtp() {
+    if (otpCooldown > 0 || isSendingOtp) return
+    setIsSendingOtp(true)
+    setOtpError(null)
+    try {
+      const res = await sendOnboardingEmailOtpAction()
+      if (res.success) {
+        setOtpCooldown(60)
+        toast.success(res.message ?? `Sent a new 8-digit code to ${email}.`)
+      } else {
+        setOtpError(res.error)
+        toast.error(res.error)
+      }
+    } finally {
+      setIsSendingOtp(false)
+    }
+  }
+
+  async function handleVerifyEmailAndContinue() {
+    if (emailVerified) {
+      if (step < totalSteps) setStep((s) => s + 1)
       return
     }
-    if (step === 2 && isTechnician) {
+    const clean = otpCode.trim()
+    if (!/^\d{8}$/.test(clean)) {
+      setOtpError('Enter the 8-digit verification code sent to your email.')
+      return
+    }
+    setOtpError(null)
+    setIsVerifyingOtp(true)
+    try {
+      const res = await verifyOnboardingEmailOtpAction(clean)
+      if (!res.success) {
+        setOtpError(res.error)
+        toast.error(res.error)
+        return
+      }
+      setEmailVerified(true)
+      toast.success(res.message ?? 'Email verified!')
+      if (step < totalSteps) {
+        setStep((s) => s + 1)
+      }
+    } finally {
+      setIsVerifyingOtp(false)
+    }
+  }
+
+  async function handleNextStep() {
+    if (currentKind === 'verify_email') {
+      await handleVerifyEmailAndContinue()
+      return
+    }
+    if (currentKind === 'contact') {
+      const valid = await trigger(['phone', 'branch_location'])
+      if (valid && step < totalSteps) setStep((s) => s + 1)
+      return
+    }
+    if (currentKind === 'address') {
       const valid = await trigger([
         'address_street',
         'address_barangay',
@@ -124,7 +274,7 @@ export function OnboardingForm({
         'address_province',
         'address_zip_code',
       ])
-      if (valid) setStep(3)
+      if (valid && step < totalSteps) setStep((s) => s + 1)
     }
   }
 
@@ -144,12 +294,6 @@ export function OnboardingForm({
     })
   }
 
-  const stepsMeta = [
-    { id: 1, title: isTechnician ? 'Contact & Branch' : 'Phone & Area', icon: Phone },
-    { id: 2, title: isTechnician ? 'Base Address' : 'Home Address', icon: MapPin },
-    ...(isTechnician ? [{ id: 3, title: 'Credentials, Nickname & Photo', icon: Wrench }] : []),
-  ]
-
   const hasContactOrAddressError = Boolean(
     errors.phone ||
       errors.branch_location ||
@@ -159,6 +303,8 @@ export function OnboardingForm({
       errors.address_province ||
       errors.address_zip_code
   )
+
+  const progressPercent = totalSteps > 1 ? Math.round((step / totalSteps) * 100) : 100
 
   const renderTechnicianCredentialsStep = () => (
     <div className="space-y-5">
@@ -354,180 +500,314 @@ export function OnboardingForm({
   )
 
   return (
-    <Card className="w-full max-w-2xl">
-      <CardHeader className="border-b border-border pb-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <CardTitle className="text-xl sm:text-2xl">Welcome to Spindle, {firstName}</CardTitle>
-            <CardDescription className="mt-1">
-              {hasPrefilledAdminDetails
-                ? 'Set your display nickname, photo, and confirm your field credentials.'
-                : isTechnician
-                  ? 'Complete your contact details, address, and field credentials to get started.'
-                  : 'Add your phone number and home address so our technicians know where to visit.'}
-            </CardDescription>
-          </div>
-          {totalSteps > 1 && (
-            <span className="rounded-full bg-primary-tint px-3 py-1 text-xs font-semibold text-primary">
-              Step {step} of {totalSteps}
+    <div className="w-full max-w-2xl space-y-5">
+      {/* Progress Banner */}
+      <div className="rounded-2xl border border-border bg-card p-5 shadow-xs sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-tint px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-primary">
+              Account Setup &middot; Step {step} of {totalSteps}
             </span>
-          )}
+            <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+              Welcome to Spindle, {firstName}
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              {currentKind === 'verify_email'
+                ? 'Confirm your email address with the 8-digit verification code we sent.'
+                : hasPrefilledAdminDetails
+                  ? 'Set your display nickname, photo, and confirm your field credentials.'
+                  : isTechnician
+                    ? 'Complete your contact details, address, and field credentials to get started.'
+                    : 'Add your phone number and home address so our technicians know where to visit.'}
+            </p>
+          </div>
         </div>
 
-        {totalSteps > 1 && (
-          <ol
-            className={cn('mt-5 grid gap-2', isTechnician ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}
-            aria-label="Setup progress"
-          >
-            {stepsMeta.map((item) => {
-              const Icon = item.icon
-              const isCurrent = step === item.id
-              const isCompleted = step > item.id
-              return (
-                <li
-                  key={item.id}
+        {/* Continuous Progress Track */}
+        <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+          <div
+            className="h-full rounded-full bg-primary transition-all duration-300"
+            style={{ width: `${progressPercent}%` }}
+          />
+        </div>
+
+        <ol
+          className={cn(
+            'mt-4 grid gap-2',
+            totalSteps === 2
+              ? 'sm:grid-cols-2'
+              : totalSteps === 3
+                ? 'sm:grid-cols-3'
+                : 'sm:grid-cols-4'
+          )}
+          aria-label="Setup progress"
+        >
+          {stepsMeta.map((item) => {
+            const Icon = item.icon
+            const isCurrent = step === item.id
+            const isCompleted =
+              step > item.id || (item.kind === 'verify_email' && emailVerified)
+            return (
+              <li
+                key={item.id}
+                className={cn(
+                  'flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors',
+                  isCurrent
+                    ? 'border-primary bg-primary-tint/70 text-primary shadow-2xs'
+                    : isCompleted
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-border bg-muted/30 text-muted-foreground'
+                )}
+              >
+                <span
                   className={cn(
-                    'flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors',
+                    'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold',
                     isCurrent
-                      ? 'border-primary bg-primary-tint text-primary'
+                      ? 'bg-primary text-white'
                       : isCompleted
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                        : 'border-border bg-muted/40 text-muted-foreground'
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-background text-muted-foreground border border-border'
                   )}
                 >
-                  {isCompleted ? (
-                    <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  ) : (
-                    <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  )}
-                  <span>{item.title}</span>
-                </li>
-              )
-            })}
-          </ol>
-        )}
-      </CardHeader>
-
-      <CardContent className="pt-6">
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-6" noValidate>
-          {hasPrefilledAdminDetails ? (
-            renderTechnicianCredentialsStep()
-          ) : (
-            <>
-              {step === 1 && (
-                <div className="space-y-4">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="onboard-phone">
-                      Mobile or landline number <span className="text-destructive">*</span>
-                    </Label>
-                    <p id="onboard-phone-hint" className="text-xs text-muted-foreground">
-                      Example: 0917 555 0192 or +63 917 555 0192
-                    </p>
-                    <Input
-                      id="onboard-phone"
-                      type="tel"
-                      autoComplete="tel"
-                      placeholder="0917 555 0192"
-                      aria-invalid={Boolean(errors.phone)}
-                      aria-describedby={
-                        errors.phone ? 'onboard-phone-hint onboard-phone-error' : 'onboard-phone-hint'
-                      }
-                      {...register('phone')}
-                    />
-                    {errors.phone && (
-                      <p id="onboard-phone-error" role="alert" className="text-xs font-medium text-destructive">
-                        {errors.phone.message}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="onboard-branch">
-                      Nearest service area <span className="text-destructive">*</span>
-                    </Label>
-                    <Controller
-                      name="branch_location"
-                      control={control}
-                      render={({ field }) => (
-                        <Select value={field.value} onValueChange={field.onChange}>
-                          <SelectTrigger id="onboard-branch" aria-invalid={Boolean(errors.branch_location)}>
-                            <SelectValue placeholder="Choose your service area" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {SERVICE_BRANCHES.map((branch) => (
-                              <SelectItem key={branch} value={branch}>
-                                {branch}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      )}
-                    />
-                    {errors.branch_location && (
-                      <p role="alert" className="text-xs font-medium text-destructive">
-                        {errors.branch_location.message}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {step === 2 && (
-                <div className="space-y-4">
-                  <PhilippineAddressFields
-                    register={register}
-                    errors={errors}
-                    idPrefix="onboard"
-                    streetLabel="House / Unit No., Street, Subdivision"
-                    streetPlaceholder="Unit 14B, Katipunan Ave., Loyola Heights"
-                    zipLabel="4-Digit Postal Code"
-                    requiredMark
-                  />
-                </div>
-              )}
-
-              {step === 3 && isTechnician && renderTechnicianCredentialsStep()}
-            </>
-          )}
-
-          <div className="flex items-center justify-between gap-3 border-t border-border pt-5">
-            {totalSteps > 1 && step > 1 ? (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setStep((s) => s - 1)}
-                disabled={isPending}
-              >
-                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                <span>Back</span>
-              </Button>
-            ) : (
-              <div />
-            )}
-
-            {totalSteps > 1 && step < totalSteps ? (
-              <Button type="button" onClick={handleNextStep}>
-                <span>Continue</span>
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </Button>
-            ) : (
-              <Button type="submit" disabled={isPending}>
-                {isPending ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    <span>Saving...</span>
-                  </>
-                ) : (
-                  <>
+                  {isCompleted && !isCurrent ? (
                     <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                    <span>Finish Setup</span>
-                  </>
+                  ) : (
+                    <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold">{item.title}</p>
+                  <p className="truncate text-[11px] opacity-80">{item.subtitle}</p>
+                </div>
+              </li>
+            )
+          })}
+        </ol>
+      </div>
+
+      <Card className="shadow-sm">
+        <CardHeader className="border-b border-border/80 pb-4">
+          <CardTitle className="text-lg">
+            {activeStepMeta?.title ?? 'Complete Setup'}
+          </CardTitle>
+          <CardDescription>
+            {currentKind === 'verify_email'
+              ? 'Enter the 8-digit code delivered to your inbox to secure your account.'
+              : currentKind === 'contact'
+                ? 'Choose your nearest Spindle hub and Philippine phone number.'
+                : currentKind === 'address'
+                  ? 'Provide your complete Philippine street, barangay, city, province, and 4-digit ZIP.'
+                  : 'Finish configuring your technician profile and credentials.'}
+          </CardDescription>
+        </CardHeader>
+
+        <CardContent className="pt-6">
+          <form onSubmit={handleSubmit(onSubmit)} className="space-y-6" noValidate>
+            {currentKind === 'verify_email' && (
+              <div className="space-y-4">
+                <div className="flex items-center gap-3 rounded-xl border border-border bg-muted/35 p-3.5">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-tint text-primary">
+                    <Mail className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-medium text-muted-foreground">
+                      Verification code sent to
+                    </p>
+                    <p className="truncate text-sm font-semibold text-foreground">{email}</p>
+                  </div>
+                  {emailVerified && (
+                    <Badge variant="emerald" className="shrink-0">
+                      Verified
+                    </Badge>
+                  )}
+                </div>
+
+                {emailVerified ? (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-sm text-emerald-900">
+                    <p className="font-semibold">Your email address is verified.</p>
+                    <p className="mt-0.5 text-xs text-emerald-800">
+                      Click Continue below to complete the rest of your profile.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="onboard-email-otp">
+                        8-Digit Verification Code <span className="text-destructive">*</span>
+                      </Label>
+                      <Input
+                        id="onboard-email-otp"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={8}
+                        value={otpCode}
+                        onChange={(e) => {
+                          setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 8))
+                          if (otpError) setOtpError(null)
+                        }}
+                        placeholder="00000000"
+                        className="text-center font-mono text-2xl tracking-[0.35em]"
+                        aria-invalid={Boolean(otpError)}
+                      />
+                      {otpError && (
+                        <p role="alert" className="text-xs font-medium text-destructive">
+                          {otpError}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-border bg-muted/20 px-3.5 py-2.5 text-xs text-muted-foreground">
+                      <span>Didn&apos;t receive the 8-digit email? Check spam or resend.</span>
+                      <button
+                        type="button"
+                        onClick={() => void handleResendOtp()}
+                        disabled={isSendingOtp || otpCooldown > 0}
+                        className="inline-flex items-center gap-1.5 font-semibold text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {isSendingOtp ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>
+                          {otpCooldown > 0
+                            ? `Resend in ${otpCooldown}s`
+                            : 'Resend 8-digit code'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
                 )}
-              </Button>
+              </div>
             )}
-          </div>
-        </form>
-      </CardContent>
-    </Card>
+
+            {currentKind === 'contact' && (
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="onboard-phone">
+                    Mobile or landline number <span className="text-destructive">*</span>
+                  </Label>
+                  <p id="onboard-phone-hint" className="text-xs text-muted-foreground">
+                    Example: 0917 555 0192 or +63 917 555 0192
+                  </p>
+                  <Input
+                    id="onboard-phone"
+                    type="tel"
+                    autoComplete="tel"
+                    placeholder="0917 555 0192"
+                    aria-invalid={Boolean(errors.phone)}
+                    aria-describedby={
+                      errors.phone ? 'onboard-phone-hint onboard-phone-error' : 'onboard-phone-hint'
+                    }
+                    {...register('phone')}
+                  />
+                  {errors.phone && (
+                    <p id="onboard-phone-error" role="alert" className="text-xs font-medium text-destructive">
+                      {errors.phone.message}
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="onboard-branch">
+                    Nearest service area <span className="text-destructive">*</span>
+                  </Label>
+                  <Controller
+                    name="branch_location"
+                    control={control}
+                    render={({ field }) => (
+                      <Select value={field.value} onValueChange={field.onChange}>
+                        <SelectTrigger id="onboard-branch" aria-invalid={Boolean(errors.branch_location)}>
+                          <SelectValue placeholder="Choose your service area" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {SERVICE_BRANCHES.map((branch) => (
+                            <SelectItem key={branch} value={branch}>
+                              {branch}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
+                  />
+                  {errors.branch_location && (
+                    <p role="alert" className="text-xs font-medium text-destructive">
+                      {errors.branch_location.message}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {currentKind === 'address' && (
+              <div className="space-y-4">
+                <PhilippineAddressFields
+                  register={register}
+                  errors={errors}
+                  idPrefix="onboard"
+                  streetLabel="House / Unit No., Street, Subdivision"
+                  streetPlaceholder="Unit 14B, Katipunan Ave., Loyola Heights"
+                  zipLabel="4-Digit Postal Code"
+                  requiredMark
+                />
+              </div>
+            )}
+
+            {currentKind === 'credentials' && renderTechnicianCredentialsStep()}
+
+            <div className="flex items-center justify-between gap-3 border-t border-border pt-5">
+              {totalSteps > 1 && step > 1 ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setStep((s) => s - 1)}
+                  disabled={isPending || isVerifyingOtp}
+                >
+                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  <span>Back</span>
+                </Button>
+              ) : (
+                <div />
+              )}
+
+              {step < totalSteps ? (
+                <Button
+                  type="button"
+                  onClick={() => void handleNextStep()}
+                  disabled={isVerifyingOtp}
+                >
+                  {isVerifyingOtp ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      <span>Verifying...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>{currentKind === 'verify_email' && !emailVerified ? 'Verify & Continue' : 'Continue'}</span>
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </>
+                  )}
+                </Button>
+              ) : (
+                <Button type="submit" disabled={isPending}>
+                  {isPending ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                      <span>Finish Setup</span>
+                    </>
+                  )}
+                </Button>
+              )}
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
   )
 }

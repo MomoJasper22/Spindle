@@ -275,12 +275,28 @@ export async function adminUpdateUserAction(
   const admin = createAdminClient()
   const { data: targetUser } = await admin
     .from('users')
-    .select('user_id, user_type_id, admin_permissions, is_system_admin, is_active')
+    .select('user_id, auth_user_id, user_type_id, admin_permissions, is_system_admin, is_active')
     .eq('user_id', parsed.data.user_id)
     .maybeSingle()
 
   if (!targetUser) {
     return { success: false, error: 'User not found.' }
+  }
+
+  const nextPassword = parsed.data.new_password?.trim() || ''
+  if (nextPassword) {
+    if (!isFullAdmin(adminProfile)) {
+      return {
+        success: false,
+        error: 'Only full-access System Administrators can reset user passwords here.',
+      }
+    }
+    if (targetUser.is_system_admin && !isSelf && !adminProfile.is_system_admin) {
+      return {
+        success: false,
+        error: 'You cannot reset the primary System Admin password.',
+      }
+    }
   }
 
   const targetIsFullAdmin =
@@ -369,6 +385,53 @@ export async function adminUpdateUserAction(
     return { success: false, error: formatAppError(error) }
   }
 
+  if (nextPassword) {
+    const authUid = targetUser.auth_user_id ?? updatedUser?.auth_user_id
+    if (authUid) {
+      const { error: authPwErr } = await admin.auth.admin.updateUserById(authUid, {
+        password: nextPassword,
+      })
+      if (authPwErr) {
+        await logServerError({
+          source: 'adminUpdateUserAction.authPassword',
+          error: authPwErr,
+          userId: adminProfile.user_id,
+          context: { targetUserId: parsed.data.user_id },
+        })
+        return {
+          success: false,
+          error: authPwErr.message || 'User details saved, but password reset failed.',
+        }
+      }
+    }
+
+    const { data: hashedPassword, error: hashError } = await admin.rpc('hash_password_bcrypt', {
+      raw_password: nextPassword,
+    })
+
+    if (hashError || typeof hashedPassword !== 'string') {
+      await logServerError({
+        source: 'adminUpdateUserAction.hashPassword',
+        error: hashError ?? new Error('Password hash failed'),
+        userId: adminProfile.user_id,
+        context: { targetUserId: parsed.data.user_id },
+      })
+    } else {
+      const { error: syncPwErr } = await admin
+        .from('users')
+        .update({ password: hashedPassword })
+        .eq('user_id', parsed.data.user_id)
+      if (syncPwErr) {
+        await logServerError({
+          source: 'adminUpdateUserAction.syncPassword',
+          error: syncPwErr,
+          userId: adminProfile.user_id,
+          context: { targetUserId: parsed.data.user_id },
+        })
+      }
+    }
+  }
+
   revalidateTags(
     [
       updatedUser?.auth_user_id ? `user-profile:${updatedUser.auth_user_id}` : 'user-profile',
@@ -377,7 +440,12 @@ export async function adminUpdateUserAction(
     ],
     { revalidateAdminLayout: isSelf }
   )
-  return { success: true, message: `Updated user ${parsed.data.user_id}.` }
+  return {
+    success: true,
+    message: nextPassword
+      ? `Updated user ${parsed.data.user_id} and set a new password.`
+      : `Updated user ${parsed.data.user_id}.`,
+  }
 }
 
 export async function adminToggleUserActiveAction(

@@ -60,3 +60,34 @@ export const changePasswordSchema = z
   })
 
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>
+
+export const forgotPasswordEmailSchema = z.object({
+  email: z.string().trim().email('Enter a valid email address.').max(255),
+})
+
+export type ForgotPasswordEmailInput = z.infer<typeof forgotPasswordEmailSchema>
+
+export const otpCodeSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{8}$/, 'Enter the 8-digit verification code from your email.'),
+})
+
+export type OtpCodeInput = z.infer<typeof otpCodeSchema>
+
+export const resetPasswordSchema = z
+  .object({
+    new_password: z
+      .string()
+      .min(8, 'New password must be at least 8 characters.')
+      .regex(/[A-Za-z]/, 'Password must contain at least one letter.')
+      .regex(/[0-9]/, 'Password must contain at least one number.'),
+    confirm_new_password: z.string().min(1, 'Please confirm your new password.'),
+  })
+  .refine((data) => data.new_password === data.confirm_new_password, {
+    message: 'Passwords do not match.',
+    path: ['confirm_new_password'],
+  })
+
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>

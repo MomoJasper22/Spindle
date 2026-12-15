@@ -1,31 +1,15 @@
 import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { requireAdminFeature } from '@/lib/auth/session'
-import {
-  getAdminAppointments,
-  getAdminPayments,
-  getAdminRepairs,
-  getAdminUsers,
-} from '@/lib/data/portal-data'
 import { TechniciansPanel } from '@/features/admin/components/technicians-panel'
-import {
-  AdminCacheSeeder,
-  AdminTechniciansFallback,
-} from '@/features/admin/components/admin-cached-fallbacks'
+import { PortalContentSkeleton } from '@/components/shared/page-skeleton'
 
 export const metadata: Metadata = {
   title: 'Technician Roster',
 }
 
 async function AdminTechniciansContent() {
-  const profile = await requireAdminFeature('technicians')
-
-  const [users, repairs, appointments, payments] = await Promise.all([
-    getAdminUsers(),
-    getAdminRepairs(),
-    getAdminAppointments(),
-    getAdminPayments(),
-  ])
+  await requireAdminFeature('technicians')
 
   return (
     <div className="space-y-6">
@@ -38,30 +22,14 @@ async function AdminTechniciansContent() {
         </p>
       </div>
 
-      <AdminCacheSeeder
-        adminId={profile.user_id}
-        adminFirstName={profile.first_name}
-        adminPermissions={profile.admin_permissions}
-        adminIsSystemAdmin={profile.is_system_admin}
-        users={users}
-        repairs={repairs}
-        appointments={appointments}
-        payments={payments}
-      />
-
-      <TechniciansPanel
-        users={users}
-        repairs={repairs}
-        appointments={appointments}
-        payments={payments}
-      />
+      <TechniciansPanel />
     </div>
   )
 }
 
 export default function AdminTechniciansPage() {
   return (
-    <Suspense fallback={<AdminTechniciansFallback />}>
+    <Suspense fallback={<PortalContentSkeleton />}>
       <AdminTechniciansContent />
     </Suspense>
   )

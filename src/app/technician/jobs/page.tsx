@@ -1,22 +1,15 @@
 import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { requireRole } from '@/lib/auth/session'
-import {
-  getTechnicianAppointments,
-  getTechnicianPayments,
-  getTechnicianRepairs,
-} from '@/lib/data/portal-data'
-import {
-  TechnicianJobsView,
-  type JobsTabKey,
-} from '@/features/technician/components/technician-jobs-view'
-import { TechnicianJobsFallback } from '@/features/technician/components/technician-cached-fallbacks'
+import type { TechnicianJobFilterKey } from '@/features/technician/actions/technician-query-actions'
+import { TechnicianJobsView } from '@/features/technician/components/technician-jobs-view'
+import { PortalContentSkeleton } from '@/components/shared/page-skeleton'
 
 export const metadata: Metadata = {
   title: 'My Jobs',
 }
 
-const VALID_TABS: ReadonlySet<JobsTabKey> = new Set([
+const VALID_FILTERS: ReadonlySet<TechnicianJobFilterKey> = new Set([
   'active',
   'today',
   'needs_payment',
@@ -24,17 +17,21 @@ const VALID_TABS: ReadonlySet<JobsTabKey> = new Set([
   'collections',
 ])
 
-function resolveTab(raw?: string): JobsTabKey {
-  if (raw && VALID_TABS.has(raw as JobsTabKey)) {
-    return raw as JobsTabKey
-  }
-  return 'active'
+function resolveFilters(rawFilter?: string, legacyTab?: string): TechnicianJobFilterKey[] {
+  const source = rawFilter ?? legacyTab
+  if (!source) return ['active']
+  const parsed = source
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s): s is TechnicianJobFilterKey => VALID_FILTERS.has(s as TechnicianJobFilterKey))
+  return parsed.length > 0 ? Array.from(new Set(parsed)) : ['active']
 }
 
 async function TechnicianJobsContent({
   searchParams,
 }: {
   searchParams: Promise<{
+    filter?: string
     tab?: string
     ticket?: string
     payment_success?: string
@@ -43,15 +40,9 @@ async function TechnicianJobsContent({
     payment_error?: string
   }>
 }) {
-  const [profile, params] = await Promise.all([requireRole('technician'), searchParams])
+  const [, params] = await Promise.all([requireRole('technician'), searchParams])
 
-  const [repairs, appointments, payments] = await Promise.all([
-    getTechnicianRepairs(profile.user_id),
-    getTechnicianAppointments(profile.user_id),
-    getTechnicianPayments(profile.user_id),
-  ])
-
-  const initialTab = resolveTab(params.tab)
+  const initialFilters = resolveFilters(params.filter, params.tab)
   const initialNotice =
     params.payment_success === '1'
       ? {
@@ -82,12 +73,8 @@ async function TechnicianJobsContent({
 
   return (
     <TechnicianJobsView
-      key={`${initialTab}:${params.ticket ?? ''}:${params.payment_success ?? ''}:${params.payment_cancelled ?? ''}`}
-      techId={profile.user_id}
-      repairs={repairs}
-      appointments={appointments}
-      payments={payments}
-      initialTab={initialTab}
+      key={`${initialFilters.join(',')}:${params.ticket ?? ''}:${params.payment_success ?? ''}:${params.payment_cancelled ?? ''}`}
+      initialFilters={initialFilters}
       initialTicketId={params.ticket ?? null}
       initialDrawerSection={initialDrawerSection}
       initialNotice={initialNotice}
@@ -99,6 +86,7 @@ export default function TechnicianJobsPage({
   searchParams,
 }: {
   searchParams: Promise<{
+    filter?: string
     tab?: string
     ticket?: string
     payment_success?: string
@@ -108,7 +96,7 @@ export default function TechnicianJobsPage({
   }>
 }) {
   return (
-    <Suspense fallback={<TechnicianJobsFallback />}>
+    <Suspense fallback={<PortalContentSkeleton />}>
       <TechnicianJobsContent searchParams={searchParams} />
     </Suspense>
   )

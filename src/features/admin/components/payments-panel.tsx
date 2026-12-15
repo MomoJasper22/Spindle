@@ -44,7 +44,8 @@ import {
 import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
 import { toast } from '@/lib/toast'
 import { EmptyState } from '@/components/shared/empty-state'
-import { ScrollableList } from '@/components/shared/scrollable-list'
+import { PaginationControls } from '@/components/shared/pagination-controls'
+import { SearchableCombobox, type ComboboxOption } from '@/components/shared/searchable-combobox'
 import { StatusBadge } from '@/components/shared/status-badge'
 import {
   PAYMENT_METHODS,
@@ -62,16 +63,20 @@ import {
   adminVerifyPaymentAction,
 } from '../actions/admin-actions'
 import {
+  lookupRepairsForPaymentAction,
+  searchAdminPaymentsAction,
+  type LedgerSort,
+} from '../actions/admin-query-actions'
+import {
   adminRecordPaymentSchema,
   type AdminRecordPaymentInput,
 } from '../schemas/admin-schemas'
 
 interface AdminPaymentsPanelProps {
-  payments: PaymentDetailView[]
-  repairs: RepairDetailView[]
+  initialStatus?: string
 }
 
-type LedgerSort = 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc'
+const PAGE_SIZE = 10
 
 const LEDGER_STATUS_OPTIONS = [
   'pending_verification',
@@ -81,12 +86,24 @@ const LEDGER_STATUS_OPTIONS = [
   'cancelled',
 ] as const
 
-export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProps) {
+export function AdminPaymentsPanel({ initialStatus }: AdminPaymentsPanelProps) {
   const [search, setSearch] = React.useState('')
-  const [statusFilter, setStatusFilter] = React.useState('all')
+  const [statusFilter, setStatusFilter] = React.useState(initialStatus ?? 'all')
   const [dateFrom, setDateFrom] = React.useState('')
   const [dateTo, setDateTo] = React.useState('')
   const [sortBy, setSortBy] = React.useState<LedgerSort>('date_desc')
+
+  const [rows, setRows] = React.useState<PaymentDetailView[]>([])
+  const [repairsByTicketId, setRepairsByTicketId] = React.useState<Record<string, RepairDetailView>>({})
+  const [totalCount, setTotalCount] = React.useState(0)
+  const [page, setPage] = React.useState(1)
+  const [hasSearched, setHasSearched] = React.useState(false)
+  const [isFetching, setIsFetching] = React.useState(false)
+
+  const [ticketOptions, setTicketOptions] = React.useState<ComboboxOption[]>([])
+  const [lookupRepairsMap, setLookupRepairsMap] = React.useState<Record<string, RepairDetailView>>({})
+  const [isSearchingTickets, setIsSearchingTickets] = React.useState(false)
+
   const [recordOpen, setRecordOpen] = React.useState(false)
   const [refundTarget, setRefundTarget] = React.useState<PaymentDetailView | null>(null)
   const [usePayMongoRefund, setUsePayMongoRefund] = React.useState(false)
@@ -94,21 +111,100 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
   const [refundRemarksInput, setRefundRemarksInput] = React.useState('')
   const [isPending, startTransition] = React.useTransition()
 
-  const repairByTicketId = React.useMemo(
-    () => new Map(repairs.map((r) => [r.ticket_id, r])),
-    [repairs]
-  )
+  async function runSearch(
+    nextPage = 1,
+    overrides?: { status?: string; sortBy?: LedgerSort; dateFrom?: string; dateTo?: string; query?: string }
+  ) {
+    const activeFrom = overrides?.dateFrom ?? dateFrom
+    const activeTo = overrides?.dateTo ?? dateTo
+    if (activeFrom && activeTo && activeFrom > activeTo) {
+      toast.error('Start date cannot be after end date.')
+      return
+    }
+    setIsFetching(true)
+    try {
+      const res = await searchAdminPaymentsAction({
+        query: overrides?.query ?? search,
+        status: overrides?.status ?? statusFilter,
+        sortBy: overrides?.sortBy ?? sortBy,
+        dateFrom: activeFrom,
+        dateTo: activeTo,
+        page: nextPage,
+        pageSize: PAGE_SIZE,
+      })
+      setRows(res.rows)
+      setRepairsByTicketId(res.repairsByTicketId)
+      setTotalCount(res.totalCount)
+      setPage(res.page)
+      setHasSearched(true)
+    } catch {
+      toast.error('Failed to search payment ledger.')
+    } finally {
+      setIsFetching(false)
+    }
+  }
 
-  const activeTickets = repairs.filter((r) => {
-    const summary = getTicketPaymentSummary(r)
-    return summary.canRecordFieldPayment
-  })
+  React.useEffect(() => {
+    if (!initialStatus) return
+    let cancelled = false
+    async function loadInitial() {
+      setIsFetching(true)
+      try {
+        const res = await searchAdminPaymentsAction({
+          status: initialStatus,
+          sortBy: 'date_desc',
+          page: 1,
+          pageSize: PAGE_SIZE,
+        })
+        if (!cancelled) {
+          setRows(res.rows)
+          setRepairsByTicketId(res.repairsByTicketId)
+          setTotalCount(res.totalCount)
+          setPage(res.page)
+          setHasSearched(true)
+        }
+      } catch {
+        if (!cancelled) toast.error('Failed to load payment ledger.')
+      } finally {
+        if (!cancelled) setIsFetching(false)
+      }
+    }
+    void loadInitial()
+    return () => {
+      cancelled = true
+    }
+  }, [initialStatus])
+
+  const handleTicketSearch = React.useCallback(async (query: string) => {
+    setIsSearchingTickets(true)
+    try {
+      const repairs = await lookupRepairsForPaymentAction(query)
+      const map: Record<string, RepairDetailView> = {}
+      const opts: ComboboxOption[] = []
+      for (const r of repairs) {
+        map[r.ticket_id] = r
+        const summary = getTicketPaymentSummary(r)
+        if (!summary.canRecordFieldPayment) continue
+        opts.push({
+          value: r.ticket_id,
+          label: `${r.ticket_id} — ${r.customer_first_name} ${r.customer_last_name}`,
+          sublabel: `${getApplianceDisplayName(r)} · Balance: ${formatPHP(summary.payableRemaining)}`,
+        })
+      }
+      setLookupRepairsMap(map)
+      setTicketOptions(opts)
+    } catch {
+      setTicketOptions([])
+    } finally {
+      setIsSearchingTickets(false)
+    }
+  }, [])
 
   const form = useForm<AdminRecordPaymentInput>({
     resolver: zodResolver(adminRecordPaymentSchema),
     mode: 'onBlur',
     defaultValues: {
-      ticket_id: activeTickets[0]?.ticket_id ?? '',
+      ticket_id: '',
       payment_method: 'GCash',
       amount_php: 0,
       installment_no: null,
@@ -121,12 +217,10 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
   const selectedMethod = useWatch({ control: form.control, name: 'payment_method' })
 
   function openRecordModal() {
-    const t = activeTickets[0]
-    const balance = t ? getTicketPaymentSummary(t).payableRemaining : 0
     form.reset({
-      ticket_id: t?.ticket_id ?? '',
+      ticket_id: '',
       payment_method: 'GCash',
-      amount_php: balance,
+      amount_php: 0,
       installment_no: null,
       reference_no: '',
       remarks: '',
@@ -148,6 +242,7 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
       if (result.success) {
         setRecordOpen(false)
         toast.success(result.message)
+        await runSearch(1)
       } else {
         toast.error(result.error)
       }
@@ -167,6 +262,7 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
       if (result.success) {
         setRefundTarget(null)
         toast.success(result.message)
+        if (hasSearched) await runSearch(page)
       } else {
         toast.error(result.error)
       }
@@ -178,6 +274,7 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
       const result = await adminVerifyPaymentAction(pay.ticket_id, pay.payment_id)
       if (result.success) {
         toast.success(result.message)
+        if (hasSearched) await runSearch(page)
       } else {
         toast.error(result.error)
       }
@@ -189,43 +286,18 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
       const result = await adminCancelPaymentAction(paymentId)
       if (result.success) {
         toast.success(result.message)
+        if (hasSearched) await runSearch(page)
       } else {
         toast.error(result.error)
       }
     })
   }
 
-  const filtered = React.useMemo(() => {
-    const q = search.trim().toLowerCase()
-    const list = payments.filter((p) => {
-      const pDate = p.payment_date.slice(0, 10)
-      if (dateFrom && pDate < dateFrom) return false
-      if (dateTo && pDate > dateTo) return false
-      if (statusFilter !== 'all' && p.payment_status !== statusFilter) return false
-      if (!q) return true
-      return (
-        p.payment_id.toLowerCase().includes(q) ||
-        p.ticket_id.toLowerCase().includes(q) ||
-        (p.reference_no ?? '').toLowerCase().includes(q) ||
-        (p.refund_reference_no ?? '').toLowerCase().includes(q) ||
-        getApplianceDisplayName(p).toLowerCase().includes(q) ||
-        `${p.customer_first_name} ${p.customer_last_name}`.toLowerCase().includes(q)
-      )
-    })
-
-    return [...list].sort((a, b) => {
-      if (sortBy === 'date_desc') return b.payment_date.localeCompare(a.payment_date)
-      if (sortBy === 'date_asc') return a.payment_date.localeCompare(b.payment_date)
-      if (sortBy === 'amount_desc') return Number(b.amount_php) - Number(a.amount_php)
-      return Number(a.amount_php) - Number(b.amount_php)
-    })
-  }, [payments, dateFrom, dateTo, statusFilter, search, sortBy])
-
   const activeFilterCount =
     (statusFilter !== 'all' ? 1 : 0) + (dateFrom ? 1 : 0) + (dateTo ? 1 : 0) + (sortBy !== 'date_desc' ? 1 : 0)
 
   function getRefundBreakdown(pay: PaymentDetailView) {
-    const linkedRepair = repairByTicketId.get(pay.ticket_id)
+    const linkedRepair = repairsByTicketId[pay.ticket_id]
     const serviceFee = Number(
       pay.service_fee_php ||
       linkedRepair?.service_fee_php ||
@@ -256,16 +328,21 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
             </CardDescription>
           </div>
 
-          <Button onClick={openRecordModal} disabled={activeTickets.length === 0}>
+          <Button onClick={openRecordModal}>
             <Plus className="h-4 w-4" aria-hidden="true" />
             <span>Record Payment</span>
           </Button>
         </CardHeader>
 
         <CardContent className="space-y-4">
-          {/* Search + Inline Single-Select Dropdowns */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-            <div className="relative flex-1 min-w-[220px] max-w-sm">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              void runSearch(1)
+            }}
+            className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center"
+          >
+            <div className="relative flex-1 min-w-[200px] max-w-xs">
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
                 aria-hidden="true"
@@ -281,7 +358,7 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
             </div>
 
             <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-full sm:w-48" aria-label="Filter by payment status">
+              <SelectTrigger className="w-full sm:w-44" aria-label="Filter by payment status">
                 <SelectValue placeholder="All Statuses" />
               </SelectTrigger>
               <SelectContent>
@@ -295,7 +372,7 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
             </Select>
 
             <Select value={sortBy} onValueChange={(v) => setSortBy(v as LedgerSort)}>
-              <SelectTrigger className="w-full sm:w-48" aria-label="Sort payments">
+              <SelectTrigger className="w-full sm:w-44" aria-label="Sort payments">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -313,7 +390,7 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
                 onChange={(e) => setDateFrom(e.target.value)}
                 aria-label="Date from"
                 title="Date from"
-                className="w-full sm:w-40"
+                className="w-full sm:w-36 text-xs"
               />
               <Input
                 type="date"
@@ -321,9 +398,18 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
                 onChange={(e) => setDateTo(e.target.value)}
                 aria-label="Date to"
                 title="Date to"
-                className="w-full sm:w-40"
+                className="w-full sm:w-36 text-xs"
               />
             </div>
+
+            <Button type="submit" disabled={isFetching} className="w-full sm:w-auto shrink-0">
+              {isFetching ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Search className="h-4 w-4" aria-hidden="true" />
+              )}
+              <span>Search</span>
+            </Button>
 
             {activeFilterCount > 0 && (
               <Button
@@ -341,15 +427,15 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
                 <span>Reset</span>
               </Button>
             )}
-          </div>
+          </form>
 
-          {payments.length === 0 ? (
+          {!hasSearched ? (
             <EmptyState
               icon={CreditCard}
-              title="No payment transactions yet"
-              description="Customer payments and field technician collections will populate this verification ledger."
+              title="Search the payment ledger"
+              description="Filter by payment status or date range, or enter a payment/ticket ID, then click Search to load transactions."
             />
-          ) : filtered.length === 0 ? (
+          ) : rows.length === 0 ? (
             <EmptyState
               icon={Search}
               title="No matching payments"
@@ -357,107 +443,105 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
             />
           ) : (
             <>
-              <ScrollableList regionLabel="Master PHP payment ledger list" className="md:hidden p-0.5 pr-1">
-                <div className="space-y-3">
-                  {filtered.map((pay) => {
-                    const rb = getRefundBreakdown(pay)
-                    return (
-                      <div key={pay.payment_id} className="rounded-xl border border-border bg-card p-4 space-y-2.5">
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <span className="font-mono text-xs font-semibold text-primary">
-                              {pay.payment_id} &middot; {pay.ticket_id}
-                            </span>
-                            <p className="mt-0.5 font-heading text-base font-bold tabular-nums text-foreground">
-                              {formatPHP(pay.amount_php)}
-                            </p>
-                          </div>
-                          <StatusBadge status={pay.payment_status} />
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          {pay.customer_first_name} {pay.customer_last_name} &middot; {getApplianceDisplayName(pay)} &middot;{' '}
-                          {pay.payment_method || 'Online'} ({pay.reference_no || 'Cash'})
-                        </p>
-                        {pay.payment_status === 'refunded' && (
-                          <p className="text-xs font-medium text-sky-700">
-                            Refunded {formatPHP(pay.refund_amount_php ?? 0)} (Ref: {pay.refund_reference_no})
+              <div className="space-y-3 md:hidden">
+                {rows.map((pay) => {
+                  const rb = getRefundBreakdown(pay)
+                  return (
+                    <div key={pay.payment_id} className="rounded-xl border border-border bg-card p-4 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <span className="font-mono text-xs font-semibold text-primary">
+                            {pay.payment_id} &middot; {pay.ticket_id}
+                          </span>
+                          <p className="mt-0.5 font-heading text-base font-bold tabular-nums text-foreground">
+                            {formatPHP(pay.amount_php)}
                           </p>
-                        )}
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-xs text-muted-foreground">
-                          <span>{formatManilaDate(pay.payment_date)}</span>
-                          <div className="inline-flex items-center gap-1.5">
-                            {pay.payment_status === 'pending_verification' && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="secondary"
-                                disabled={isPending}
-                                onClick={() => handleVerify(pay)}
-                              >
-                                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>Verify</span>
-                              </Button>
-                            )}
-                            {rb.canRefund && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                onClick={() => openRefundModal(pay)}
-                              >
-                                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>Process Refund</span>
-                              </Button>
-                            )}
-                            {!['cancelled', 'refunded'].includes(pay.payment_status) && (
-                              <ConfirmationDialog
-                                trigger={
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="ghost"
-                                    aria-label={`Cancel payment ${pay.payment_id}`}
-                                  >
-                                    <XCircle className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
-                                  </Button>
-                                }
-                                title={`Cancel payment entry ${pay.payment_id}?`}
-                                description="Marks this payment entry as cancelled and excludes it from verified PHP totals."
-                                confirmLabel="Cancel Payment"
-                                isPending={isPending}
-                                onConfirm={() => handleCancel(pay.payment_id)}
-                              />
-                            )}
-                          </div>
+                        </div>
+                        <StatusBadge status={pay.payment_status} />
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {pay.customer_first_name} {pay.customer_last_name} &middot; {getApplianceDisplayName(pay)} &middot;{' '}
+                        {pay.payment_method || 'Online'} ({pay.reference_no || 'Cash'})
+                      </p>
+                      {pay.payment_status === 'refunded' && (
+                        <p className="text-xs font-medium text-sky-700">
+                          Refunded {formatPHP(pay.refund_amount_php ?? 0)} (Ref: {pay.refund_reference_no})
+                        </p>
+                      )}
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-xs text-muted-foreground">
+                        <span>{formatManilaDate(pay.payment_date)}</span>
+                        <div className="inline-flex items-center gap-1.5">
+                          {pay.payment_status === 'pending_verification' && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              disabled={isPending}
+                              onClick={() => handleVerify(pay)}
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Verify</span>
+                            </Button>
+                          )}
+                          {rb.canRefund && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openRefundModal(pay)}
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Process Refund</span>
+                            </Button>
+                          )}
+                          {!['cancelled', 'refunded'].includes(pay.payment_status) && (
+                            <ConfirmationDialog
+                              trigger={
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  aria-label={`Cancel payment ${pay.payment_id}`}
+                                >
+                                  <XCircle className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
+                                </Button>
+                              }
+                              title={`Cancel payment entry ${pay.payment_id}?`}
+                              description="Marks this payment entry as cancelled and excludes it from verified PHP totals."
+                              confirmLabel="Cancel Payment"
+                              isPending={isPending}
+                              onConfirm={() => handleCancel(pay.payment_id)}
+                            />
+                          )}
                         </div>
                       </div>
-                    )
-                  })}
-                </div>
-              </ScrollableList>
+                    </div>
+                  )
+                })}
+              </div>
 
               <div className="hidden md:block">
-                <Table regionLabel="Master PHP payment ledger">
+                <Table regionLabel="Master PHP payment ledger" className="table-fixed w-full">
                   <TableHeader>
                     <TableRow>
-                      <TableHead className="px-2.5">Payment ID</TableHead>
-                      <TableHead className="px-2.5">Ticket &amp; Customer</TableHead>
-                      <TableHead className="px-2.5">Method &amp; Ref No.</TableHead>
-                      <TableHead className="px-2.5">Amount</TableHead>
-                      <TableHead className="px-2.5">Collected / Date</TableHead>
-                      <TableHead className="px-2.5">Status</TableHead>
-                      <TableHead className="px-2.5 text-right">Actions</TableHead>
+                      <TableHead className="w-[13%] px-2.5">Payment ID</TableHead>
+                      <TableHead className="w-[21%] px-2.5">Ticket &amp; Customer</TableHead>
+                      <TableHead className="w-[17%] px-2.5">Method &amp; Ref No.</TableHead>
+                      <TableHead className="w-[13%] px-2.5">Amount</TableHead>
+                      <TableHead className="w-[14%] px-2.5">Collected / Date</TableHead>
+                      <TableHead className="w-[11%] px-2.5">Status</TableHead>
+                      <TableHead className="w-[11%] px-2.5 text-right">Actions</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {filtered.map((pay) => {
+                    {rows.map((pay) => {
                       const rb = getRefundBreakdown(pay)
                       return (
                         <TableRow key={pay.payment_id}>
-                          <TableCell className="px-2.5 py-3 font-mono text-xs font-semibold text-primary whitespace-nowrap">
+                          <TableCell className="px-2.5 py-3 font-mono text-xs font-semibold text-primary truncate">
                             {pay.payment_id}
                           </TableCell>
-                          <TableCell className="px-2.5 py-3 max-w-[185px]">
+                          <TableCell className="px-2.5 py-3 min-w-0">
                             <p className="font-mono text-xs font-semibold truncate" title={`${pay.ticket_id} · ${getApplianceDisplayName(pay)}`}>
                               {pay.ticket_id} &middot; {getApplianceDisplayName(pay)}
                             </p>
@@ -465,7 +549,7 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
                               {pay.customer_first_name} {pay.customer_last_name}
                             </p>
                           </TableCell>
-                          <TableCell className="px-2.5 py-3 max-w-[155px]">
+                          <TableCell className="px-2.5 py-3 min-w-0">
                             <p className="text-xs font-medium truncate">{pay.payment_method || 'Online'}</p>
                             <p
                               className="font-mono text-[11px] text-muted-foreground truncate"
@@ -483,7 +567,7 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
                               </p>
                             )}
                           </TableCell>
-                          <TableCell className="px-2.5 py-3 tabular-nums whitespace-nowrap">
+                          <TableCell className="px-2.5 py-3 tabular-nums">
                             <p className="text-xs font-semibold text-foreground">{formatPHP(pay.amount_php)}</p>
                             {rb.serviceFee > 0 && (
                               <p className="text-[11px] text-muted-foreground">
@@ -496,7 +580,7 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
                               </p>
                             )}
                           </TableCell>
-                          <TableCell className="px-2.5 py-3 text-xs text-muted-foreground max-w-[140px]">
+                          <TableCell className="px-2.5 py-3 text-xs text-muted-foreground min-w-0">
                             <p className="truncate">
                               {pay.received_by_first_name
                                 ? `${pay.received_by_first_name} ${pay.received_by_last_name}`
@@ -504,13 +588,13 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
                                   ? 'PayMongo Checkout'
                                   : 'Customer Portal'}
                             </p>
-                            <p className="whitespace-nowrap">{formatManilaDate(pay.payment_date)}</p>
+                            <p className="truncate">{formatManilaDate(pay.payment_date)}</p>
                           </TableCell>
                           <TableCell className="px-2.5 py-3">
                             <StatusBadge status={pay.payment_status} />
                           </TableCell>
-                          <TableCell className="px-2.5 py-3 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center justify-end gap-1.5">
+                          <TableCell className="px-2.5 py-3 text-right">
+                            <div className="inline-flex items-center justify-end gap-1">
                               {pay.payment_status === 'pending_verification' && (
                                 <Button
                                   type="button"
@@ -561,6 +645,15 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
                   </TableBody>
                 </Table>
               </div>
+
+              <PaginationControls
+                page={page}
+                pageSize={PAGE_SIZE}
+                totalCount={totalCount}
+                onPageChange={(next) => void runSearch(next)}
+                isLoading={isFetching}
+                itemLabel="payments"
+              />
             </>
           )}
         </CardContent>
@@ -582,18 +675,24 @@ export function AdminPaymentsPanel({ payments, repairs }: AdminPaymentsPanelProp
                   name="ticket_id"
                   control={form.control}
                   render={({ field }) => (
-                    <Select value={field.value} onValueChange={field.onChange}>
-                      <SelectTrigger id="adm-pay-ticket">
-                        <SelectValue placeholder="Select ticket" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {activeTickets.map((t) => (
-                          <SelectItem key={t.ticket_id} value={t.ticket_id}>
-                            {t.ticket_id} — {t.customer_first_name} {t.customer_last_name} ({getApplianceDisplayName(t)})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <SearchableCombobox
+                      id="adm-pay-ticket"
+                      options={ticketOptions}
+                      value={field.value}
+                      onValueChange={(val) => {
+                        field.onChange(val)
+                        const selected = lookupRepairsMap[val]
+                        if (selected) {
+                          form.setValue('amount_php', getTicketPaymentSummary(selected).payableRemaining)
+                        }
+                      }}
+                      onSearchChange={handleTicketSearch}
+                      isLoading={isSearchingTickets}
+                      placeholder="Search repair ticket..."
+                      searchPlaceholder="Type ticket ID, customer, or appliance..."
+                      emptyMessage="No tickets with balance due found."
+                      ariaLabel="Repair Ticket"
+                    />
                   )}
                 />
                 {form.formState.errors.ticket_id && (

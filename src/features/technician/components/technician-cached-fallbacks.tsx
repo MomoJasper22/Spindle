@@ -8,7 +8,6 @@ import {
   getTechnicianCacheSnapshot,
   subscribeTechnicianCache,
 } from '../lib/technician-portal-cache'
-import { TechnicianJobsView } from './technician-jobs-view'
 import { TechnicianOverviewView } from './technician-overview-view'
 
 function useTechnicianPortalCache() {
@@ -41,18 +40,7 @@ export function TechnicianDashboardFallback() {
 }
 
 export function TechnicianJobsFallback() {
-  const cached = useTechnicianPortalCache()
-  if (!cached?.repairs || !cached.appointments || !cached.payments) {
-    return <PortalContentSkeleton />
-  }
-
-  return (
-    <TechnicianJobsView
-      repairs={cached.repairs}
-      appointments={cached.appointments}
-      payments={cached.payments}
-    />
-  )
+  return <PortalContentSkeleton />
 }
 
 export function TechnicianRouteFallback() {

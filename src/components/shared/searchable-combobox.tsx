@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { Check, ChevronsUpDown, Search, X } from 'lucide-react'
+import { Check, ChevronsUpDown, Loader2, Search, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 export interface ComboboxOption {
@@ -17,6 +17,9 @@ interface SearchableComboboxProps {
   options: ComboboxOption[]
   value: string
   onValueChange: (value: string) => void
+  onSearchChange?: (query: string) => void
+  isLoading?: boolean
+  selectedOptionFallback?: ComboboxOption | null
   placeholder?: string
   searchPlaceholder?: string
   emptyMessage?: string
@@ -30,6 +33,9 @@ export function SearchableCombobox({
   options,
   value,
   onValueChange,
+  onSearchChange,
+  isLoading = false,
+  selectedOptionFallback = null,
   placeholder = 'Select an option...',
   searchPlaceholder = 'Search...',
   emptyMessage = 'No matching results.',
@@ -42,21 +48,31 @@ export function SearchableCombobox({
   const [highlightedIndex, setHighlightedIndex] = React.useState(0)
   const containerRef = React.useRef<HTMLDivElement>(null)
   const inputRef = React.useRef<HTMLInputElement>(null)
+  const onSearchChangeRef = React.useRef(onSearchChange)
   const listboxId = React.useId()
 
-  const selectedOption = React.useMemo(
-    () => options.find((opt) => opt.value === value) ?? null,
-    [options, value]
-  )
+  React.useEffect(() => {
+    onSearchChangeRef.current = onSearchChange
+  }, [onSearchChange])
+
+  const selectedOption = React.useMemo(() => {
+    const matched = options.find((opt) => opt.value === value)
+    if (matched) return matched
+    if (selectedOptionFallback && selectedOptionFallback.value === value) {
+      return selectedOptionFallback
+    }
+    return null
+  }, [options, value, selectedOptionFallback])
 
   const filtered = React.useMemo(() => {
+    if (onSearchChange) return options
     const q = query.trim().toLowerCase()
     if (!q) return options
     return options.filter((opt) => {
       const haystack = `${opt.label} ${opt.sublabel ?? ''} ${opt.keywords ?? ''} ${opt.value}`.toLowerCase()
       return haystack.includes(q)
     })
-  }, [options, query])
+  }, [options, query, onSearchChange])
 
   const setOpenState = React.useCallback((nextOpen: boolean) => {
     setOpen(nextOpen)
@@ -66,6 +82,14 @@ export function SearchableCombobox({
       setQuery('')
     }
   }, [])
+
+  React.useEffect(() => {
+    if (!open || !onSearchChangeRef.current) return
+    const timer = window.setTimeout(() => {
+      onSearchChangeRef.current?.(query)
+    }, query ? 220 : 0)
+    return () => window.clearTimeout(timer)
+  }, [open, query])
 
   React.useEffect(() => {
     if (!open) return
@@ -170,7 +194,9 @@ export function SearchableCombobox({
               placeholder={searchPlaceholder}
               className="w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
-            {query && (
+            {isLoading ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden="true" />
+            ) : query ? (
               <button
                 type="button"
                 onClick={() => setQuery('')}
@@ -179,7 +205,7 @@ export function SearchableCombobox({
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
-            )}
+            ) : null}
           </div>
 
           <ul
@@ -187,7 +213,11 @@ export function SearchableCombobox({
             role="listbox"
             className="max-h-60 overflow-y-auto p-1 text-sm"
           >
-            {filtered.length === 0 ? (
+            {isLoading && filtered.length === 0 ? (
+              <li className="px-3 py-5 text-center text-xs text-muted-foreground">
+                Searching...
+              </li>
+            ) : filtered.length === 0 ? (
               <li className="px-3 py-5 text-center text-xs text-muted-foreground">
                 {emptyMessage}
               </li>

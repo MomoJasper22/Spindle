@@ -14,13 +14,20 @@ import { loginSchema, type LoginInput } from '@/features/auth/schemas/auth-schem
 
 interface LoginFormProps {
   initialError?: string | null
+  initialSuccess?: string | null
 }
 
-export function LoginForm({ initialError }: LoginFormProps) {
+export function LoginForm({ initialError, initialSuccess }: LoginFormProps) {
   const [showPassword, setShowPassword] = React.useState(false)
   const [isPending, startTransition] = React.useTransition()
 
-  useInitialToast(initialError ? { type: 'error', message: initialError } : null)
+  useInitialToast(
+    initialError
+      ? { type: 'error', message: initialError }
+      : initialSuccess
+        ? { type: 'success', message: initialSuccess }
+        : null
+  )
 
   const {
     register,
@@ -75,7 +82,15 @@ export function LoginForm({ initialError }: LoginFormProps) {
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="login-password">Password</Label>
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="login-password">Password</Label>
+            <Link
+              href="/forgot-password"
+              className="text-xs font-semibold text-primary hover:underline"
+            >
+              Forgot password?
+            </Link>
+          </div>
           <div className="relative">
             <Input
               id="login-password"

@@ -43,25 +43,54 @@ export const adminCreateUserSchema = z.object({
 
 export type AdminCreateUserInput = z.infer<typeof adminCreateUserSchema>
 
-export const adminUpdateUserSchema = z.object({
-  user_id: z.string().trim().min(1),
-  first_name: z.string().trim().min(2).max(100),
-  middle_name: z.string().trim().max(100).optional().or(z.literal('')),
-  last_name: z.string().trim().min(2).max(100),
-  role: z.enum(['customer', 'technician', 'admin']),
-  phone: z
-    .string()
-    .trim()
-    .refine(validatePHPhone, 'Enter a valid Philippine phone number.'),
-  branch_location: z.enum(SERVICE_BRANCHES),
-  address_street: z.string().trim().min(3).max(150),
-  address_barangay: z.string().trim().min(2).max(100),
-  address_city: z.string().trim().min(2).max(100),
-  address_province: z.string().trim().min(2).max(100),
-  address_zip_code: z.string().trim().regex(/^\d{4}$/),
-  is_active: z.boolean(),
-  admin_permissions: z.array(adminFeatureEnum).nullable().optional(),
-})
+export const adminUpdateUserSchema = z
+  .object({
+    user_id: z.string().trim().min(1),
+    first_name: z.string().trim().min(2).max(100),
+    middle_name: z.string().trim().max(100).optional().or(z.literal('')),
+    last_name: z.string().trim().min(2).max(100),
+    role: z.enum(['customer', 'technician', 'admin']),
+    phone: z
+      .string()
+      .trim()
+      .refine(validatePHPhone, 'Enter a valid Philippine phone number.'),
+    branch_location: z.enum(SERVICE_BRANCHES),
+    address_street: z.string().trim().min(3).max(150),
+    address_barangay: z.string().trim().min(2).max(100),
+    address_city: z.string().trim().min(2).max(100),
+    address_province: z.string().trim().min(2).max(100),
+    address_zip_code: z.string().trim().regex(/^\d{4}$/),
+    is_active: z.boolean(),
+    admin_permissions: z.array(adminFeatureEnum).nullable().optional(),
+    new_password: z.string().optional().or(z.literal('')),
+    confirm_new_password: z.string().optional().or(z.literal('')),
+  })
+  .superRefine((data, ctx) => {
+    const pw = (data.new_password ?? '').trim()
+    const confirm = (data.confirm_new_password ?? '').trim()
+    if (!pw && !confirm) return
+
+    if (pw.length < 8) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['new_password'],
+        message: 'New password must be at least 8 characters.',
+      })
+    } else if (!/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['new_password'],
+        message: 'New password must contain at least one letter and one number.',
+      })
+    }
+    if (pw !== confirm) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['confirm_new_password'],
+        message: 'Passwords do not match.',
+      })
+    }
+  })
 
 export type AdminUpdateUserInput = z.infer<typeof adminUpdateUserSchema>
 

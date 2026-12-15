@@ -75,6 +75,7 @@ export function TechnicianOverviewView({
   const selectedJob = jobs.find((j) => j.ticket.ticket_id === selectedTicketId) ?? null
   const todaysJobs = jobs.filter((j) => j.isToday)
   const activeJobs = jobs.filter((j) => j.isActive)
+  const completedJobs = jobs.filter((j) => !j.isActive)
   const otherActiveJobs = activeJobs.filter((j) => !j.isToday)
   const unconfirmedToday = todaysJobs.filter((j) => j.needsSlotConfirm).length
 
@@ -138,6 +139,7 @@ export function TechnicianOverviewView({
         assignedActiveJobs={activeJobs.length}
         pendingCollectionsPhp={pendingCollectionsPhp}
         pendingCollectionCount={payableJobs.length}
+        completedJobsCount={completedJobs.length}
       />
 
       <div className="grid gap-6 lg:grid-cols-2">
@@ -152,7 +154,7 @@ export function TechnicianOverviewView({
               <CardDescription>Tap a visit to log diagnostics, pricing, or payment</CardDescription>
             </div>
             <Button asChild variant="ghost" size="sm">
-              <Link href="/technician/jobs?tab=today" prefetch={true}>
+              <Link href="/technician/jobs?filter=today" prefetch={true}>
                 <span>All Today</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>

@@ -38,7 +38,8 @@ import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
 import { toast } from '@/lib/toast'
 import { EmptyState } from '@/components/shared/empty-state'
 import { MultiSelectFilter } from '@/components/shared/multi-select-filter'
-import { ScrollableList } from '@/components/shared/scrollable-list'
+import { PaginationControls } from '@/components/shared/pagination-controls'
+import { SearchableCombobox, type ComboboxOption } from '@/components/shared/searchable-combobox'
 import { StatusBadge } from '@/components/shared/status-badge'
 import {
   APPLIANCE_BRAND_SUGGESTIONS,
@@ -47,36 +48,123 @@ import {
   getApplianceDisplayName,
   getDefaultApplianceIcon,
 } from '@/lib/constants'
-import { formatFullName, formatManilaDate, humanizeLabel } from '@/lib/formatters'
-import type { CustomerApplianceRow, UserWithRole } from '@/types/database'
+import { formatManilaDate, humanizeLabel } from '@/lib/formatters'
+import type { CustomerApplianceRow } from '@/types/database'
 import {
   adminDeleteApplianceAction,
   adminSetApplianceStatusAction,
   adminUpsertApplianceAction,
 } from '../actions/admin-actions'
+import {
+  lookupCustomersAction,
+  searchAdminAppliancesAction,
+  type ApplianceOwnerSummary,
+} from '../actions/admin-query-actions'
 import { adminApplianceSchema, type AdminApplianceInput } from '../schemas/admin-schemas'
 
 interface AppliancesPanelProps {
-  appliances: CustomerApplianceRow[]
-  users: UserWithRole[]
+  initialStatus?: string
 }
 
-export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps) {
+const PAGE_SIZE = 10
+
+export function AdminAppliancesPanel({ initialStatus }: AppliancesPanelProps) {
   const [search, setSearch] = React.useState('')
   const [categoryFilters, setCategoryFilters] = React.useState<string[]>([])
-  const [statusFilters, setStatusFilters] = React.useState<string[]>([])
+  const [statusFilters, setStatusFilters] = React.useState<string[]>(
+    initialStatus ? [initialStatus] : []
+  )
+  const [rows, setRows] = React.useState<CustomerApplianceRow[]>([])
+  const [ownersById, setOwnersById] = React.useState<Record<string, ApplianceOwnerSummary>>({})
+  const [totalCount, setTotalCount] = React.useState(0)
+  const [page, setPage] = React.useState(1)
+  const [hasSearched, setHasSearched] = React.useState(false)
+  const [isFetching, setIsFetching] = React.useState(false)
+
+  const [customerOptions, setCustomerOptions] = React.useState<ComboboxOption[]>([])
+  const [isSearchingCustomers, setIsSearchingCustomers] = React.useState(false)
+  const [selectedCustomerFallback, setSelectedCustomerFallback] =
+    React.useState<ComboboxOption | null>(null)
+
   const [dialogOpen, setDialogOpen] = React.useState(false)
   const [editing, setEditing] = React.useState<CustomerApplianceRow | null>(null)
   const [isPending, startTransition] = React.useTransition()
 
-  const customers = users.filter((u) => u.user_type_id === 'UTP-CUST')
-  const userById = new Map(users.map((u) => [u.user_id, u]))
+  const runSearch = React.useCallback(
+    async (
+      nextPage = 1,
+      overrides?: { query?: string; categories?: string[]; statuses?: string[] }
+    ) => {
+      setIsFetching(true)
+      try {
+        const res = await searchAdminAppliancesAction({
+          query: overrides?.query ?? search,
+          categories: overrides?.categories ?? categoryFilters,
+          statuses: overrides?.statuses ?? statusFilters,
+          page: nextPage,
+          pageSize: PAGE_SIZE,
+        })
+        setRows(res.rows)
+        setOwnersById(res.ownersById)
+        setTotalCount(res.totalCount)
+        setPage(res.page)
+        setHasSearched(true)
+      } catch {
+        toast.error('Failed to search appliances.')
+      } finally {
+        setIsFetching(false)
+      }
+    },
+    [search, categoryFilters, statusFilters]
+  )
+
+  React.useEffect(() => {
+    if (!initialStatus) return
+    let cancelled = false
+    async function loadInitial() {
+      setIsFetching(true)
+      try {
+        const res = await searchAdminAppliancesAction({
+          statuses: [initialStatus!],
+          page: 1,
+          pageSize: PAGE_SIZE,
+        })
+        if (!cancelled) {
+          setRows(res.rows)
+          setOwnersById(res.ownersById)
+          setTotalCount(res.totalCount)
+          setPage(res.page)
+          setHasSearched(true)
+        }
+      } catch {
+        if (!cancelled) toast.error('Failed to load appliances.')
+      } finally {
+        if (!cancelled) setIsFetching(false)
+      }
+    }
+    void loadInitial()
+    return () => {
+      cancelled = true
+    }
+  }, [initialStatus])
+
+  const handleCustomerSearch = React.useCallback(async (query: string) => {
+    setIsSearchingCustomers(true)
+    try {
+      const opts = await lookupCustomersAction(query)
+      setCustomerOptions(opts)
+    } catch {
+      setCustomerOptions([])
+    } finally {
+      setIsSearchingCustomers(false)
+    }
+  }, [])
 
   const form = useForm<AdminApplianceInput>({
     resolver: zodResolver(adminApplianceSchema),
     mode: 'onBlur',
     defaultValues: {
-      customer_id: customers[0]?.user_id ?? '',
+      customer_id: '',
       appliance_name: '',
       brand: '',
       category: '' as AdminApplianceInput['category'],
@@ -95,8 +183,9 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
 
   function openCreate() {
     setEditing(null)
+    setSelectedCustomerFallback(null)
     form.reset({
-      customer_id: customers[0]?.user_id ?? '',
+      customer_id: '',
       appliance_name: '',
       brand: '',
       category: '' as AdminApplianceInput['category'],
@@ -112,6 +201,16 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
 
   function openEdit(item: CustomerApplianceRow) {
     setEditing(item)
+    const owner = ownersById[item.customer_id]
+    setSelectedCustomerFallback(
+      owner
+        ? {
+            value: owner.user_id,
+            label: `${owner.first_name} ${owner.last_name}`.trim(),
+            sublabel: `${owner.user_id} · ${owner.email}`,
+          }
+        : { value: item.customer_id, label: item.customer_id }
+    )
     form.reset({
       customer_id: item.customer_id,
       appliance_name: item.appliance_name ?? '',
@@ -140,6 +239,7 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
       if (result.success) {
         setDialogOpen(false)
         toast.success(result.message)
+        await runSearch(editing ? page : 1)
       } else {
         toast.error(result.error)
       }
@@ -151,6 +251,7 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
       const result = await adminSetApplianceStatusAction(applianceId, status)
       if (result.success) {
         toast.success(result.message)
+        if (hasSearched) await runSearch(page)
       } else {
         toast.error(result.error)
       }
@@ -162,29 +263,15 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
       const result = await adminDeleteApplianceAction(applianceId)
       if (result.success) {
         toast.success(result.message)
+        if (hasSearched) {
+          const nextPage = rows.length === 1 && page > 1 ? page - 1 : page
+          await runSearch(nextPage)
+        }
       } else {
         toast.error(result.error)
       }
     })
   }
-
-  const filtered = appliances.filter((a) => {
-    if (categoryFilters.length > 0 && !categoryFilters.includes(a.category)) return false
-    if (statusFilters.length > 0 && !statusFilters.includes(a.registration_status)) return false
-    const owner = userById.get(a.customer_id)
-    const ownerName = owner ? formatFullName(owner).toLowerCase() : ''
-    const q = search.trim().toLowerCase()
-    if (!q) return true
-    return (
-      a.appliance_id.toLowerCase().includes(q) ||
-      (a.appliance_name ?? '').toLowerCase().includes(q) ||
-      a.brand.toLowerCase().includes(q) ||
-      a.category.toLowerCase().includes(q) ||
-      a.model_number.toLowerCase().includes(q) ||
-      a.serial_number.toLowerCase().includes(q) ||
-      ownerName.includes(q)
-    )
-  })
 
   return (
     <Card>
@@ -195,15 +282,21 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
             Inspect customer appliance registrations across branches, verify serial numbers, or update master records.
           </CardDescription>
         </div>
-        <Button onClick={openCreate} disabled={customers.length === 0}>
+        <Button onClick={openCreate}>
           <Plus className="h-4 w-4" aria-hidden="true" />
           <span>Add Appliance Record</span>
         </Button>
       </CardHeader>
 
       <CardContent className="space-y-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-          <div className="relative flex-1 min-w-[220px] max-w-sm">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            void runSearch(1)
+          }}
+          className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center"
+        >
+          <div className="relative flex-1 min-w-[200px] max-w-sm">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
               aria-hidden="true"
@@ -224,7 +317,7 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
             options={APPLIANCE_CATEGORIES.map((cat) => ({ value: cat, label: cat }))}
             selected={categoryFilters}
             onChange={setCategoryFilters}
-            className="w-full sm:w-56"
+            className="w-full sm:w-52"
             ariaLabel="Filter by appliance types"
           />
 
@@ -234,18 +327,27 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
             options={REGISTRATION_STATUSES.map((st) => ({ value: st, label: humanizeLabel(st) }))}
             selected={statusFilters}
             onChange={setStatusFilters}
-            className="w-full sm:w-52"
+            className="w-full sm:w-48"
             ariaLabel="Filter by registration status"
           />
-        </div>
 
-        {appliances.length === 0 ? (
+          <Button type="submit" disabled={isFetching} className="w-full sm:w-auto shrink-0">
+            {isFetching ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Search className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span>Search</span>
+          </Button>
+        </form>
+
+        {!hasSearched ? (
           <EmptyState
             icon={Laptop}
-            title="No appliance registrations yet"
-            description="Appliances registered by customers or logged by administrators will appear here."
+            title="Search the appliances registry"
+            description="Enter a serial number, brand, customer name — or leave search blank and pick filters — then click Search to load appliances."
           />
-        ) : filtered.length === 0 ? (
+        ) : rows.length === 0 ? (
           <EmptyState
             icon={Search}
             title="No matching appliances"
@@ -253,25 +355,25 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
           />
         ) : (
           <>
-            <ScrollableList regionLabel="Master appliance registrations list" className="md:hidden p-0.5 pr-1">
-              <div className="space-y-3">
-                {filtered.map((item) => {
-                const owner = userById.get(item.customer_id)
+            <div className="space-y-3 md:hidden">
+              {rows.map((item) => {
+                const owner = ownersById[item.customer_id]
+                const ownerLabel = owner ? `${owner.first_name} ${owner.last_name}`.trim() : item.customer_id
                 return (
                   <div key={item.appliance_id} className="rounded-xl border border-border bg-card p-4 space-y-3">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
                         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border bg-primary-tint/35 p-1">
                           <ApplianceIcon icon={item.icon} category={item.category} className="h-7 w-7" />
                         </div>
-                        <div>
+                        <div className="min-w-0">
                           <span className="font-mono text-xs font-semibold text-primary">
                             {item.appliance_id}
                           </span>
-                          <p className="mt-0.5 font-semibold text-foreground">
+                          <p className="mt-0.5 font-semibold text-foreground truncate">
                             {getApplianceDisplayName(item)}
                           </p>
-                          <p className="text-xs text-muted-foreground">
+                          <p className="text-xs text-muted-foreground truncate">
                             {item.brand} &middot; {item.model_number} &middot; {item.category}
                           </p>
                           <p className="text-xs text-muted-foreground">
@@ -287,7 +389,7 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
                       <StatusBadge status={item.registration_status} />
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      Owner: <span className="font-medium text-foreground">{owner ? formatFullName(owner) : item.customer_id}</span>
+                      Owner: <span className="font-medium text-foreground">{ownerLabel}</span>
                       {owner?.branch_location ? ` · ${owner.branch_location}` : ''}
                     </p>
                     <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2.5">
@@ -322,56 +424,56 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
                     </div>
                   </div>
                 )
-                })}
-              </div>
-            </ScrollableList>
+              })}
+            </div>
 
             <div className="hidden md:block">
-              <Table regionLabel="Master appliance registrations">
+              <Table regionLabel="Master appliance registrations" className="table-fixed w-full">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Appliance ID</TableHead>
-                    <TableHead>Owner &amp; Branch</TableHead>
-                    <TableHead>Unit Details</TableHead>
-                    <TableHead>Serial &amp; Purchase</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
+                    <TableHead className="w-[12%]">Appliance ID</TableHead>
+                    <TableHead className="w-[18%]">Owner &amp; Branch</TableHead>
+                    <TableHead className="w-[29%]">Unit Details</TableHead>
+                    <TableHead className="w-[16%]">Serial &amp; Purchase</TableHead>
+                    <TableHead className="w-[12%]">Status</TableHead>
+                    <TableHead className="w-[13%] text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filtered.map((item) => {
-                    const owner = userById.get(item.customer_id)
+                  {rows.map((item) => {
+                    const owner = ownersById[item.customer_id]
+                    const ownerLabel = owner ? `${owner.first_name} ${owner.last_name}`.trim() : item.customer_id
                     return (
                       <TableRow key={item.appliance_id}>
-                        <TableCell className="font-mono text-xs font-semibold text-primary">
+                        <TableCell className="font-mono text-xs font-semibold text-primary truncate">
                           {item.appliance_id}
                         </TableCell>
-                        <TableCell>
-                          <p className="font-semibold text-foreground">
-                            {owner ? formatFullName(owner) : item.customer_id}
+                        <TableCell className="min-w-0">
+                          <p className="font-semibold text-foreground truncate" title={ownerLabel}>
+                            {ownerLabel}
                           </p>
-                          <p className="text-xs text-muted-foreground">
+                          <p className="text-xs text-muted-foreground truncate" title={owner?.branch_location || '—'}>
                             {owner?.branch_location || '—'}
                           </p>
                         </TableCell>
-                        <TableCell>
-                          <div className="flex items-center gap-2.5">
+                        <TableCell className="min-w-0">
+                          <div className="flex items-center gap-2.5 min-w-0">
                             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-primary-tint/35 p-1">
                               <ApplianceIcon icon={item.icon} category={item.category} className="h-7 w-7" />
                             </div>
-                            <div>
-                              <p className="font-semibold text-foreground">
+                            <div className="min-w-0 flex-1">
+                              <p className="font-semibold text-foreground truncate" title={getApplianceDisplayName(item)}>
                                 {getApplianceDisplayName(item)}
                               </p>
-                              <p className="text-xs text-muted-foreground">
+                              <p className="text-xs text-muted-foreground truncate" title={`${item.brand} · ${item.model_number} · ${item.category}`}>
                                 {item.brand} &middot; {item.model_number} &middot; {item.category}
                               </p>
                             </div>
                           </div>
                         </TableCell>
-                        <TableCell>
-                          <p className="font-mono text-xs">{item.serial_number}</p>
-                          <p className="text-xs text-muted-foreground">
+                        <TableCell className="min-w-0">
+                          <p className="font-mono text-xs truncate" title={item.serial_number}>{item.serial_number}</p>
+                          <p className="text-xs text-muted-foreground truncate">
                             {item.purchase_date_unknown
                               ? 'N/A'
                               : item.purchase_date
@@ -442,6 +544,15 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
                 </TableBody>
               </Table>
             </div>
+
+            <PaginationControls
+              page={page}
+              pageSize={PAGE_SIZE}
+              totalCount={totalCount}
+              onPageChange={(next) => void runSearch(next)}
+              isLoading={isFetching}
+              itemLabel="appliances"
+            />
           </>
         )}
       </CardContent>
@@ -464,20 +575,26 @@ export function AdminAppliancesPanel({ appliances, users }: AppliancesPanelProps
                 name="customer_id"
                 control={form.control}
                 render={({ field }) => (
-                  <Select value={field.value} onValueChange={field.onChange}>
-                    <SelectTrigger id="adm-app-cust">
-                      <SelectValue placeholder="Select customer" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {customers.map((c) => (
-                        <SelectItem key={c.user_id} value={c.user_id}>
-                          {formatFullName(c)} ({c.user_id})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <SearchableCombobox
+                    id="adm-app-cust"
+                    options={customerOptions}
+                    value={field.value}
+                    onValueChange={field.onChange}
+                    onSearchChange={handleCustomerSearch}
+                    isLoading={isSearchingCustomers}
+                    selectedOptionFallback={selectedCustomerFallback}
+                    placeholder="Search and select customer..."
+                    searchPlaceholder="Type customer name, email, or ID..."
+                    emptyMessage="No matching customers found."
+                    ariaLabel="Customer"
+                  />
                 )}
               />
+              {form.formState.errors.customer_id && (
+                <p role="alert" className="text-xs text-destructive">
+                  {form.formState.errors.customer_id.message}
+                </p>
+              )}
             </div>
 
             <div className="space-y-1.5">

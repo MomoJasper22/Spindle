@@ -1,24 +1,24 @@
 import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { requireAdminFeature } from '@/lib/auth/session'
-import { getAdminPayments, getAdminRepairs } from '@/lib/data/portal-data'
+import { PAYMENT_STATUSES } from '@/lib/constants'
 import { AdminPaymentsPanel } from '@/features/admin/components/payments-panel'
-import {
-  AdminCacheSeeder,
-  AdminPaymentsFallback,
-} from '@/features/admin/components/admin-cached-fallbacks'
+import { PortalContentSkeleton } from '@/components/shared/page-skeleton'
 
 export const metadata: Metadata = {
   title: 'Payment Ledger',
 }
 
-async function AdminPaymentsContent() {
-  const profile = await requireAdminFeature('payments')
-
-  const [payments, repairs] = await Promise.all([
-    getAdminPayments(),
-    getAdminRepairs(),
-  ])
+async function AdminPaymentsContent({
+  searchParams,
+}: {
+  searchParams: Promise<{ status?: string }>
+}) {
+  const [, params] = await Promise.all([requireAdminFeature('payments'), searchParams])
+  const initialStatus =
+    params.status && (PAYMENT_STATUSES as readonly string[]).includes(params.status)
+      ? params.status
+      : undefined
 
   return (
     <div className="space-y-6">
@@ -31,23 +31,19 @@ async function AdminPaymentsContent() {
         </p>
       </div>
 
-      <AdminCacheSeeder
-        adminId={profile.user_id}
-        adminFirstName={profile.first_name}
-        adminPermissions={profile.admin_permissions}
-        payments={payments}
-        repairs={repairs}
-      />
-
-      <AdminPaymentsPanel payments={payments} repairs={repairs} />
+      <AdminPaymentsPanel key={initialStatus ?? 'default'} initialStatus={initialStatus} />
     </div>
   )
 }
 
-export default function AdminPaymentsPage() {
+export default function AdminPaymentsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ status?: string }>
+}) {
   return (
-    <Suspense fallback={<AdminPaymentsFallback />}>
-      <AdminPaymentsContent />
+    <Suspense fallback={<PortalContentSkeleton />}>
+      <AdminPaymentsContent searchParams={searchParams} />
     </Suspense>
   )
 }

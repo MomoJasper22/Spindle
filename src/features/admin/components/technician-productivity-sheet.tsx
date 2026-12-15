@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  Loader2,
   Pencil,
   UserCheck,
   Wrench,
@@ -43,6 +44,7 @@ interface TechnicianProductivitySheetProps {
   repairs: RepairDetailView[]
   appointments: AppointmentDetailView[]
   payments: PaymentDetailView[]
+  isLoading?: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
   onEditCredentials: (tech: UserWithRole) => void
@@ -66,6 +68,7 @@ export function TechnicianProductivitySheet({
   repairs,
   appointments,
   payments,
+  isLoading = false,
   open,
   onOpenChange,
   onEditCredentials,
@@ -284,6 +287,13 @@ export function TechnicianProductivitySheet({
             </div>
           )}
         </div>
+
+        {isLoading ? (
+          <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-muted/20 py-10 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
+            <span>Loading technician productivity metrics...</span>
+          </div>
+        ) : null}
 
         <Separator />
 

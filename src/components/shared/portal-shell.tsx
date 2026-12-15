@@ -221,9 +221,9 @@ export function PortalShell({
   }
 
   return (
-    <div className="min-h-dvh flex flex-col lg:flex-row bg-background">
+    <div className="min-h-dvh flex flex-col bg-background">
       {/* Desktop Sidebar (Deep Ink-Navy #141B29) */}
-      <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:sticky lg:top-0 lg:h-dvh bg-sidebar text-sidebar-foreground border-r border-slate-800">
+      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:w-64 lg:flex-col bg-sidebar text-sidebar-foreground border-r border-slate-800">
         <PortalRealtimeSync role={role} userId={userId} />
         <div className="flex items-center justify-between gap-2 px-5 py-5 border-b border-slate-800">
           <Link
@@ -325,7 +325,7 @@ export function PortalShell({
       </header>
 
       {/* Main Content */}
-      <main id="main-content" tabIndex={-1} className="flex-1 min-w-0">
+      <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 lg:pl-64">
         <div className="mx-auto max-w-7xl px-4 pt-5 pb-24 sm:px-6 sm:pt-7 lg:px-8 lg:py-8">
           {children}
         </div>

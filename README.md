@@ -7,9 +7,10 @@
 ## Key Features & Portal Architecture
 
 ### 1. Public Showcase, Auth & Role-Aware Onboarding
-- **Landing Showcase (`/`)**: Plain-language service guide, interactive **Service Passbook** step overview, 13 supported appliance categories, Philippine brand marquee (`public/images/brands/`), **Where We Come to You** branch coverage across 6 Philippine service hubs, direct **Contact Us** (`customersupport@spindle.com`, `09123456789`), and **Walk-In & Counter Service** details (`Mon – Sat, 8:00 AM – 5:00 PM`).
-- **Authentication (`/login`, `/signup`)**: Email/password sign-in and self-registration with bcrypt password synchronization (`public.users.password`), active-account checks, and automatic role-based routing.
+- **Landing Showcase (`/`)**: Plain-language service guide, interactive **Service Passbook** step overview, 13 supported appliance categories, Philippine brand marquee (`public/images/brands/`), redesigned **Where We Come to You** hub cards across 6 Philippine service hubs, dark **Direct Support Desk** card (`customersupport@spindle.com`, `09123456789`), and **Walk-In & Counter Service** details (`Mon – Sat, 8:00 AM – 5:00 PM`).
+- **Authentication (`/login`, `/signup`, `/forgot-password`)**: Email/password sign-in, self-registration with bcrypt password synchronization (`public.users.password`), active-account checks, automatic role-based routing, and **Forgot Password** using Supabase Auth 8-digit Email OTP verification (`Email` -> `8-Digit Code` -> `New Password`).
 - **Role-Aware Onboarding (`/onboarding`)**:
+  - **Step 1 — 8-Digit Email Verification** (for customers and technicians; administrators skip email verification): Auto-sends an 8-digit verification code via Supabase Auth Email OTP with 60-second resend cooldown before proceeding.
   - **Customer**: Completes Philippine mobile/landline number, preferred service branch, and normalized 5-part Philippine address (`street`, `barangay`, `city`, `province`, `zip code`).
   - **Technician**: Completes contact/branch/address, display nickname (`nickname`), TESDA / trade certification (`certification_no`), proposed appliance specializations (`proposed_specializations`), and profile photo.
 - **Global Floating Toasts**: Action feedback, error notices, and payment callback alerts render via a non-intrusive top/top-right floating `Toaster` (`src/components/ui/toaster.tsx` + `src/lib/toast.ts`) across desktop and mobile (`390px`) viewports without layout shift.
@@ -23,8 +24,8 @@
 - **Profile (`/customer/profile`)**: Update contact details, 5-part Philippine address, interactive focal-framed avatar (`ProfilePhotoField`), password, or deactivate account.
 
 ### 3. Technician Portal (`/technician/*`)
-- **Overview (`/technician/dashboard`)**: Clickable daily KPIs (`Today's Visits`, `Assigned Active Jobs`, `Pending Collections`), interactive Today's Visits & Other Active Jobs lists, and quick confirm/start actions.
-- **My Jobs (`/technician/jobs`)**: Unified field queue (`Active`, `Today`, `Needs Payment`, `Completed`, `Collections`) with search bar, **Date Filter**, and **Sequence Sort** (ascending/descending by date, arrival slot, and workflow priority). Backed by `JobWorkbenchDrawer` (`src/features/technician/components/diagnostic-drawer.tsx`) with:
+- **Overview (`/technician/dashboard`)**: Clickable daily KPIs (**Today's Visits**, **Active Jobs**, **To Collect**, and **Completed**, each routing directly to `/technician/jobs` with the matching filter checked), interactive Today's Visits & Other Active Jobs lists, and quick confirm/start actions.
+- **My Jobs (`/technician/jobs`)**: Scalable paginated field queue (`10 rows/page` via `<` / `>`) with a multi-select **Filters** dropdown (`Active`, `Today`, `Needs Payment`, `Completed`, `Collections`), **Visit Date Range** (`From` – `To`), **Generate** button, and **Sequence Asc / Desc** sorting. Backed by `JobWorkbenchDrawer` (`src/features/technician/components/diagnostic-drawer.tsx`) with:
   - **Work & Visit**: Stage transitions, diagnostic notes, arrival confirmation/rescheduling, and **First-Visit Appliance Verification** (`rpc_technician_verify_appliance` to verify unit details and update `model_number`, `serial_number`, or `purchase_date` / `N/A`).
   - **Billing**: Final bill entry and synchronized refund/non-refundable **Service Fee** visibility.
   - **Collect Payment**: PayMongo digital checkout link + verification or Cash/offline field collection with overpayment & double-payment guards. *(Legacy `/technician/schedule` and `/technician/collections` redirect cleanly to `/technician/jobs`.)*
@@ -32,14 +33,14 @@
 - **Profile (`/technician/profile`)**: Inline display nickname editor, avatar framing editor, password change, and read-only branch/TESDA/specialization credentials.
 
 ### 4. Operations Admin Portal (`/admin/*`)
-Granular RBAC controlled via `users.admin_permissions` (`null` = Full/System Admin; `string[]` = Limited Admin scoped to `ADMIN_FEATURES`):
-- **Executive Summary (`/admin/dashboard`)**: Operational KPIs (clicking **Revenue Collected** routes to `/admin/revenue`), repair pipeline distribution, and quick dispatch navigation.
-- **Repairs & Dispatch Board (`/admin/repairs`)**: Unified ticket & dispatch queue (merging legacy `/admin/appointments`) with workflow tabs (`All`, `Needs Dispatch`, `Scheduled`, `In Progress`, `Awaiting Pay`, `Completed`), multi-select checkbox filters (Status, Priority, Channel, Branch), **Single Date / Date Range** filtering, searchable Customer & Appliance comboboxes on **Create Ticket**, automatic priority calculation (`low`, `normal`, `high`, `urgent`) with override notes, initial payment/estimated pricing capture, and `TicketDispatchDrawer` for technician slot-locked assignment, billing, and synced refund initiation.
-- **Payments Ledger (`/admin/payments`)**: Searchable verification ledger with inline single-select **Payment Status** & **Sort** dropdowns, **Date From / Date To** inputs, atomic payment recording/verification (`rpc_record_and_verify_payment`), and **Process Refund** modal (PayMongo or manual reference, automatically deducting the non-refundable **Service Fee**).
-- **Revenue Analytics (`/admin/revenue`)**: Dedicated `/admin/revenue` workspace (`revenue` RBAC permission) gated by explicit **Date From / Date To** selection, grouping (`Day`, `Week`, `Month`, `Year`), payment method & service type breakdowns, and net collected vs. refunded metrics.
-- **Technicians Roster (`/admin/technicians`)**: Search bar + multi-select checkbox **Specializations** dropdown filter, TESDA certification & specialization approval, ticket dispatch, and interactive `TechnicianProductivitySheet`.
-- **Appliances Registry (`/admin/appliances`)**: Search + multi-select checkbox **Appliance Types** & **Registration Status** filters, `N/A` unknown purchase date option, and master serial verification.
-- **Users & Roles (`/admin/users`)**: Search + multi-select checkbox **Roles** filter, create/manage accounts, branch links, and RBAC scopes with **System Admin** protection (`is_system_admin` badge + edit/delete locks) and **Limited Admin** restrictions preventing critical edits/deletions.
+Granular RBAC controlled via `users.admin_permissions` (`null` = Full/System Admin; `string[]` = Limited Admin scoped to `ADMIN_FEATURES`). All management tables run **on-demand server-side search + `<` / `>` segment pagination (`10 rows/page`)** with fixed-fit layouts:
+- **Executive Summary (`/admin/dashboard`)**: SQL-aggregated operational KPIs via `rpc_admin_dashboard_summary` (clicking **Revenue Collected** routes to `/admin/revenue`), repair pipeline distribution, and quick dispatch navigation.
+- **Repairs & Dispatch Board (`/admin/repairs`)**: On-demand paginated ticket & dispatch queue with workflow views (`All Tickets`, `Needs Dispatch`, `Scheduled`, `In Progress`, `Awaiting Payment`, `Completed`), multi-select checkbox filters (Status, Priority, Channel, Branch), **Visit Date Range** (`Date From` – `Date To`) + **Search** button, async searchable Customer & Appliance comboboxes on **Create Ticket**, automatic priority calculation (`low`, `normal`, `high`, `urgent`) with override notes, initial payment/estimated pricing capture, and `TicketDispatchDrawer` for technician slot-locked assignment, billing, and synced refund initiation.
+- **Payments Ledger (`/admin/payments`)**: On-demand paginated verification ledger with inline single-select **Payment Status** & **Sort** dropdowns, **Date From / Date To** inputs, **Search** button, async ticket lookup on **Record Payment**, atomic verification (`rpc_record_and_verify_payment`), and **Process Refund** modal (PayMongo or manual reference, automatically deducting the non-refundable **Service Fee**).
+- **Revenue Analytics (`/admin/revenue`)**: Dedicated `/admin/revenue` workspace (`revenue` RBAC permission) powered by `rpc_admin_revenue_breakdown`. Filter by **Date From / Date To**, **Breakdown** (`Daily`, `Weekly`, `Monthly`, `Yearly`), multi-select **Payment Channel** & **Service Type** checkboxes, click **Generate**, and sort the unified **Period × Channel × Service Type** breakdown table with `<` / `>` pagination.
+- **Technicians Roster (`/admin/technicians`)**: On-demand search + multi-select checkbox **Specializations** filter, `<` / `>` pagination, TESDA certification & specialization approval, async ticket dispatch, and on-demand `TechnicianProductivitySheet`.
+- **Appliances Registry (`/admin/appliances`)**: On-demand search + multi-select checkbox **Appliance Types** & **Registration Status** filters, `<` / `>` pagination, `N/A` unknown purchase date option, async customer combobox, and master serial verification.
+- **Users & Roles (`/admin/users`)**: On-demand search + multi-select checkbox **Roles** filter, `<` / `>` pagination, create/manage accounts, branch links, direct optional password reset in **Edit User** for full-access System Admins (without OTP), **System Admin** protection (`is_system_admin`), and **Limited Admin** restrictions preventing critical edits/deletions.
 - **Notifications (`/admin/notifications`)**: Operational alerts plus unified **System Errors** log resolution (`rpc_resolve_error_notification`).
 - **Profile (`/admin/profile`)**: Update administrator contact details, managed branch, avatar framing, and password.
 
@@ -212,6 +213,9 @@ erDiagram
   - `rpc_technician_verify_appliance`
   - `rpc_request_ticket_refund`
   - `rpc_process_ticket_refund`
+  - `rpc_admin_dashboard_summary`
+  - `rpc_admin_revenue_breakdown`
+- **Scalability Indexes (`pg_trgm` + Composite B-Tree)**: GIN trigram search indexes on `users`, `customer_appliances`, `repair`, and `payments`, plus composite B-tree pagination/range indexes across scheduling, status, and payment ledgers.
 - **Security Triggers & Storage**: `enforce_user_field_locks`, `enforce_user_delete_locks`, and `sync_repair_and_appointment`; public `avatars` bucket (2 MB limit, JPEG/PNG/WebP) with owner-scoped RLS.
 
 ---
@@ -226,25 +230,25 @@ src/
 │   ├── globals.css                 # Tactile Service Passbook theme tokens & coarse-pointer rules
 │   ├── icon.svg                    # Brand app icon
 │   ├── (public)/page.tsx           # Landing showcase + Service Areas, Contact Us & Walk-In info
-│   ├── (auth)/                     # /login and /signup routes
-│   ├── onboarding/page.tsx         # Role-aware customer/technician onboarding
+│   ├── (auth)/                     # /login, /signup, and /forgot-password (8-digit OTP) routes
+│   ├── onboarding/page.tsx         # Role-aware onboarding (8-digit email OTP + address/credentials)
 │   ├── api/paymongo/               # PayMongo callback & webhook handlers
 │   ├── customer/                   # /home, /appliances, /bookings, /bookings/[ticketId], /payments, /notifications, /profile
 │   ├── technician/                 # /dashboard, /jobs, /notifications, /profile (+ legacy redirects)
 │   └── admin/                      # /dashboard, /repairs, /payments, /revenue, /technicians, /appliances, /users, /notifications, /profile
 ├── components/
-│   ├── shared/                     # CustomerShell, PortalShell, NotificationBellLink, PhilippineAddressFields,
-│   │                               # ProfilePhotoField, SearchableCombobox, ApplianceIcon, StatusBadge, etc.
+│   ├── shared/                     # CustomerShell, PortalShell, NotificationBellLink, PaginationControls,
+│   │                               # MultiSelectFilter, PhilippineAddressFields, ProfilePhotoField, SearchableCombobox, etc.
 │   └── ui/                         # Radix + Tailwind primitives + Toaster
 ├── features/
 │   ├── landing/                    # Appliance showcase & header components
-│   ├── auth/                       # Login, signup, password sync, and avatar upload actions
-│   ├── onboarding/                 # Onboarding multi-step form & schema
+│   ├── auth/                       # Login, signup, forgot-password OTP, password sync, and avatar upload actions
+│   ├── onboarding/                 # Onboarding multi-step form, email OTP verification & schema
 │   ├── notifications/              # Cross-portal notifications view & server actions
 │   ├── customer/                   # Home, appliances, bookings, booking detail, payments & cache
-│   ├── technician/                 # Overview, job queue, diagnostic/billing/verify workbench & cache
-│   └── admin/                      # Executive summary, unified repairs/dispatch, ledger, revenue,
-│                                   # technicians roster + productivity sheet, appliances, users & cache
+│   ├── technician/                 # Overview, paginated job queue, diagnostic/billing/verify workbench & query actions
+│   └── admin/                      # Executive summary, paginated repairs/dispatch, ledger, revenue,
+│                                   # technicians roster + productivity sheet, appliances, users & query actions
 ├── lib/
 │   ├── auth/session.ts             # requireRole, requireAdminFeature, hasAdminPermission, cached profile loader
 │   ├── data/portal-data.ts         # Private cached per-portal data loaders & realtime tag invalidation
@@ -264,10 +268,11 @@ src/
 
 supabase/
 └── migrations/
-    ├── 001_spindle_schema.sql                       # Full baseline schema (synced through 004)
+    ├── 001_spindle_schema.sql                       # Full baseline schema (synced through 005)
     ├── 002_refactor_operations_notifications.sql    # Unified dispatch, priority, notifications, error handling
     ├── 003_consolidate_schema_and_refunds.sql       # Consolidation, revenue RBAC, System Admin, synced refunds
-    └── 004_normalize_users_and_branches.sql         # 3NF service_branches lookup + users normalization constraints
+    ├── 004_normalize_users_and_branches.sql         # 3NF service_branches lookup + users normalization constraints
+    └── 005_scalability_indexes_and_rpcs.sql         # pg_trgm + composite indexes & SQL-side admin summary/revenue RPCs
 ```
 
 Design tokens, typography, floating toast specifications, and responsive rules are documented in [DESIGN.md](./DESIGN.md). Agent engineering rules live in [AGENTS.md](./AGENTS.md).
@@ -291,11 +296,16 @@ Required variables:
 - `PAYMONGO_SECRET_KEY` & `NEXT_PUBLIC_PAYMONGO_PUBLIC_KEY`
 - `PAYMONGO_WEBHOOK_SECRET` *(optional in local dev; recommended in production to verify `/api/paymongo/webhook` signatures)*
 
-### 2. Apply Supabase Schema
-- **Fresh database**: Run [supabase/migrations/001_spindle_schema.sql](./supabase/migrations/001_spindle_schema.sql) in your Supabase SQL Editor or via Supabase CLI.
-- **Existing database**: Run migrations `002`, `003`, and `004` in sequential order (`002` -> `003` -> `004`).
+### 2. Configure Supabase 8-Digit Email OTP
+In your Supabase Dashboard:
+1. Go to **Authentication -> Providers -> Email** and set **Email OTP Length** to **`8`**.
+2. Go to **Authentication -> Email Templates** and ensure both **Reset Password** and **Magic Link** include `{{ .Token }}` so users receive their 8-digit verification code directly in their inbox.
 
-### 3. Install & Run Locally
+### 3. Apply Supabase Schema
+- **Fresh database**: Run [supabase/migrations/001_spindle_schema.sql](./supabase/migrations/001_spindle_schema.sql) in your Supabase SQL Editor or via Supabase CLI.
+- **Existing database**: Run migrations `002`, `003`, `004`, and `005` in sequential order (`002` -> `003` -> `004` -> `005`).
+
+### 4. Install & Run Locally
 
 ```bash
 npm install
@@ -304,7 +314,7 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
-### 4. Verification Commands
+### 5. Verification Commands
 
 ```bash
 npx tsc --noEmit   # TypeScript typecheck

@@ -3,7 +3,7 @@
 import * as React from 'react'
 import { useForm, Controller, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Loader2, Pencil, Plus, Power, Search, ShieldCheck, Trash2, Users } from 'lucide-react'
+import { Eye, EyeOff, KeyRound, Loader2, Pencil, Plus, Power, Search, ShieldCheck, Trash2, Users } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -37,8 +37,8 @@ import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
 import { toast } from '@/lib/toast'
 import { EmptyState } from '@/components/shared/empty-state'
 import { MultiSelectFilter } from '@/components/shared/multi-select-filter'
+import { PaginationControls } from '@/components/shared/pagination-controls'
 import { PhilippineAddressFields } from '@/components/shared/ph-address-fields'
-import { ScrollableList } from '@/components/shared/scrollable-list'
 import { StatusBadge } from '@/components/shared/status-badge'
 import { UserAvatar } from '@/components/shared/user-avatar'
 import {
@@ -47,7 +47,6 @@ import {
   APPLIANCE_CATEGORIES,
   SERVICE_BRANCHES,
   type AdminFeatureKey,
-  type UserRole,
 } from '@/lib/constants'
 import { formatFullName, formatPHPhone } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
@@ -58,6 +57,7 @@ import {
   adminToggleUserActiveAction,
   adminUpdateUserAction,
 } from '../actions/admin-actions'
+import { searchAdminUsersAction } from '../actions/admin-query-actions'
 import {
   adminCreateUserSchema,
   adminUpdateUserSchema,
@@ -66,11 +66,12 @@ import {
 } from '../schemas/admin-schemas'
 
 interface UsersPanelProps {
-  users: UserWithRole[]
   currentAdminId: string
   currentAdminPermissions: AdminFeatureKey[] | null
   currentAdminIsSystemAdmin?: boolean
 }
+
+const PAGE_SIZE = 10
 
 function getAdminScopeBadge(user: UserWithRole) {
   const role = user.user_types?.type_name
@@ -98,18 +99,44 @@ function getAdminScopeBadge(user: UserWithRole) {
 }
 
 export function UsersPanel({
-  users,
   currentAdminId,
   currentAdminPermissions,
   currentAdminIsSystemAdmin = false,
 }: UsersPanelProps) {
   const [search, setSearch] = React.useState('')
   const [roleFilters, setRoleFilters] = React.useState<string[]>([])
+  const [rows, setRows] = React.useState<UserWithRole[]>([])
+  const [totalCount, setTotalCount] = React.useState(0)
+  const [page, setPage] = React.useState(1)
+  const [hasSearched, setHasSearched] = React.useState(false)
+  const [isFetching, setIsFetching] = React.useState(false)
   const [createOpen, setCreateOpen] = React.useState(false)
   const [editingUser, setEditingUser] = React.useState<UserWithRole | null>(null)
+  const [showEditPassword, setShowEditPassword] = React.useState(false)
+  const [showEditConfirmPassword, setShowEditConfirmPassword] = React.useState(false)
   const [createAccessMode, setCreateAccessMode] = React.useState<'full' | 'limited'>('full')
   const [editAccessMode, setEditAccessMode] = React.useState<'full' | 'limited'>('full')
   const [isPending, startTransition] = React.useTransition()
+
+  async function runSearch(nextPage = 1, overrides?: { query?: string; roles?: string[] }) {
+    setIsFetching(true)
+    try {
+      const res = await searchAdminUsersAction({
+        query: overrides?.query ?? search,
+        roles: overrides?.roles ?? roleFilters,
+        page: nextPage,
+        pageSize: PAGE_SIZE,
+      })
+      setRows(res.rows)
+      setTotalCount(res.totalCount)
+      setPage(res.page)
+      setHasSearched(true)
+    } catch {
+      toast.error('Failed to search users.')
+    } finally {
+      setIsFetching(false)
+    }
+  }
 
   const isActingFullAdmin = currentAdminPermissions === null
   const grantableFeatures = isActingFullAdmin
@@ -157,6 +184,8 @@ export function UsersPanel({
       address_zip_code: '',
       is_active: true,
       admin_permissions: null,
+      new_password: '',
+      confirm_new_password: '',
     },
   })
 
@@ -195,6 +224,8 @@ export function UsersPanel({
     const role = user.user_types?.type_name ?? 'customer'
     const isLimited = role === 'admin' && Array.isArray(user.admin_permissions)
     setEditAccessMode(isLimited ? 'limited' : 'full')
+    setShowEditPassword(false)
+    setShowEditConfirmPassword(false)
     setEditingUser(user)
     editForm.reset({
       user_id: user.user_id,
@@ -211,6 +242,8 @@ export function UsersPanel({
       address_zip_code: user.address_zip_code ?? '',
       is_active: user.is_active,
       admin_permissions: isLimited ? user.admin_permissions : null,
+      new_password: '',
+      confirm_new_password: '',
     })
   }
 
@@ -233,6 +266,7 @@ export function UsersPanel({
       if (result.success) {
         setCreateOpen(false)
         toast.success(result.message)
+        await runSearch(1)
       } else {
         toast.error(result.error)
       }
@@ -275,6 +309,9 @@ export function UsersPanel({
       if (result.success) {
         setEditingUser(null)
         toast.success(result.message)
+        if (hasSearched) {
+          await runSearch(page)
+        }
       } else {
         toast.error(result.error)
       }
@@ -286,6 +323,9 @@ export function UsersPanel({
       const result = await adminToggleUserActiveAction(userId, nextActive)
       if (result.success) {
         toast.success(result.message)
+        if (hasSearched) {
+          await runSearch(page)
+        }
       } else {
         toast.error(result.error)
       }
@@ -297,25 +337,15 @@ export function UsersPanel({
       const result = await adminDeleteUserAction(userId)
       if (result.success) {
         toast.success(result.message)
+        if (hasSearched) {
+          const nextPage = rows.length === 1 && page > 1 ? page - 1 : page
+          await runSearch(nextPage)
+        }
       } else {
         toast.error(result.error)
       }
     })
   }
-
-  const filtered = users.filter((u) => {
-    const role: UserRole = u.user_types?.type_name ?? 'customer'
-    if (roleFilters.length > 0 && !roleFilters.includes(role)) return false
-    const q = search.trim().toLowerCase()
-    if (!q) return true
-    return (
-      u.user_id.toLowerCase().includes(q) ||
-      u.email.toLowerCase().includes(q) ||
-      formatFullName(u).toLowerCase().includes(q) ||
-      (u.nickname ?? '').toLowerCase().includes(q) ||
-      (u.branch_location ?? '').toLowerCase().includes(q)
-    )
-  })
 
   function renderPermissionSelector(params: {
     mode: 'full' | 'limited'
@@ -433,8 +463,14 @@ export function UsersPanel({
       </CardHeader>
 
       <CardContent className="space-y-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <div className="relative flex-1 max-w-sm">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            void runSearch(1)
+          }}
+          className="flex flex-col gap-2.5 sm:flex-row sm:items-center"
+        >
+          <div className="relative flex-1 min-w-0 max-w-md">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
               aria-hidden="true"
@@ -443,7 +479,7 @@ export function UsersPanel({
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search user ID, name, email, branch..."
+              placeholder="Search user ID, name, email, phone, branch..."
               aria-label="Search users"
               className="pl-9"
             />
@@ -458,28 +494,35 @@ export function UsersPanel({
             ]}
             selected={roleFilters}
             onChange={setRoleFilters}
-            className="w-full sm:w-52"
+            className="w-full sm:w-48"
             ariaLabel="Filter by roles"
           />
-        </div>
+          <Button type="submit" disabled={isFetching} className="w-full sm:w-auto shrink-0">
+            {isFetching ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Search className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span>Search</span>
+          </Button>
+        </form>
 
-        {users.length === 0 ? (
+        {!hasSearched ? (
           <EmptyState
             icon={Users}
-            title="No user records found"
-            description="Add staff or customer accounts to start managing workspace permissions."
+            title="Search the users directory"
+            description="Enter a user ID, name, or email — or leave search blank and filter by role — then click Search to load accounts."
           />
-        ) : filtered.length === 0 ? (
+        ) : rows.length === 0 ? (
           <EmptyState
             icon={Search}
             title="No matching users"
-            description="Adjust your search term or role filter."
+            description="Adjust your search term or role filter and search again."
           />
         ) : (
           <>
-            <ScrollableList regionLabel="System users directory list" className="md:hidden p-0.5 pr-1">
-              <div className="space-y-3">
-                {filtered.map((user) => {
+            <div className="space-y-3 md:hidden">
+              {rows.map((user) => {
                 const role = user.user_types?.type_name ?? 'customer'
                 const isSelf = user.user_id === currentAdminId
                 const isTargetSystemAdmin = Boolean(user.is_system_admin)
@@ -551,24 +594,23 @@ export function UsersPanel({
                     </div>
                   </div>
                 )
-                })}
-              </div>
-            </ScrollableList>
+              })}
+            </div>
 
             <div className="hidden md:block">
-              <Table regionLabel="System users directory">
+              <Table regionLabel="System users directory" className="table-fixed w-full">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>User</TableHead>
-                    <TableHead>User ID</TableHead>
-                    <TableHead>Role &amp; Access</TableHead>
-                    <TableHead>Branch &amp; Phone</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
+                    <TableHead className="w-[28%]">User</TableHead>
+                    <TableHead className="w-[13%]">User ID</TableHead>
+                    <TableHead className="w-[18%]">Role &amp; Access</TableHead>
+                    <TableHead className="w-[19%]">Branch &amp; Phone</TableHead>
+                    <TableHead className="w-[10%]">Status</TableHead>
+                    <TableHead className="w-[12%] text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filtered.map((user) => {
+                  {rows.map((user) => {
                     const role = user.user_types?.type_name ?? 'customer'
                     const isSelf = user.user_id === currentAdminId
                     const isTargetSystemAdmin = Boolean(user.is_system_admin)
@@ -583,49 +625,51 @@ export function UsersPanel({
                     const displayName = formatFullName(user)
                     return (
                       <TableRow key={user.user_id}>
-                        <TableCell>
-                          <div className="flex items-center gap-3">
+                        <TableCell className="min-w-0">
+                          <div className="flex items-center gap-2.5 min-w-0">
                             <UserAvatar
                               avatarUrl={user.avatar_url}
                               avatarPosition={user.avatar_position}
                               name={displayName}
                               size="sm"
                             />
-                            <div className="min-w-0">
-                              <p className="font-semibold text-foreground">
+                            <div className="min-w-0 flex-1">
+                              <p className="font-semibold text-foreground truncate" title={displayName}>
                                 {displayName}
-                                {user.nickname && (
-                                  <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                                    ({user.nickname})
-                                  </span>
-                                )}
                               </p>
-                              <p className="text-xs text-muted-foreground">{user.email}</p>
+                              <p className="text-xs text-muted-foreground truncate" title={user.email}>
+                                {user.email}
+                              </p>
                             </div>
                           </div>
                         </TableCell>
-                        <TableCell className="font-mono text-xs font-semibold text-primary">
+                        <TableCell className="font-mono text-xs font-semibold text-primary truncate">
                           {user.user_id}
                         </TableCell>
                         <TableCell>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="inline-flex rounded-md bg-muted px-2.5 py-0.5 text-xs font-semibold uppercase text-foreground">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="inline-flex rounded-md bg-muted px-2 py-0.5 text-[11px] font-semibold uppercase text-foreground">
                               {role}
                             </span>
                             {getAdminScopeBadge(user)}
                           </div>
                         </TableCell>
-                        <TableCell>
-                          <p className="text-xs font-medium text-foreground">
+                        <TableCell className="min-w-0">
+                          <p
+                            className="text-xs font-medium text-foreground truncate"
+                            title={user.branch_location || 'Unassigned'}
+                          >
                             {user.branch_location || 'Unassigned'}
                           </p>
-                          <p className="text-xs text-muted-foreground">{formatPHPhone(user.phone)}</p>
+                          <p className="text-xs text-muted-foreground truncate">
+                            {formatPHPhone(user.phone)}
+                          </p>
                         </TableCell>
                         <TableCell>
                           <StatusBadge status={user.is_active ? 'active' : 'inactive'} />
                         </TableCell>
                         <TableCell className="text-right">
-                          <div className="inline-flex items-center justify-end gap-1.5">
+                          <div className="inline-flex items-center justify-end gap-1">
                             {canEditRow && (
                               <Button
                                 type="button"
@@ -684,6 +728,15 @@ export function UsersPanel({
                 </TableBody>
               </Table>
             </div>
+
+            <PaginationControls
+              page={page}
+              pageSize={PAGE_SIZE}
+              totalCount={totalCount}
+              onPageChange={(next) => void runSearch(next)}
+              isLoading={isFetching}
+              itemLabel="users"
+            />
           </>
         )}
       </CardContent>
@@ -1049,6 +1102,90 @@ export function UsersPanel({
                     ? 'Primary System Admin privileges cannot be restricted.'
                     : 'You cannot change your own role or administrator permissions.',
               })}
+
+            {isActingFullAdmin &&
+              editingUser &&
+              (!editingUser.is_system_admin ||
+                editingUser.user_id === currentAdminId ||
+                currentAdminIsSystemAdmin) && (
+                <div className="space-y-3 rounded-xl border border-border bg-muted/30 p-3.5">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <KeyRound className="h-4 w-4 text-primary" aria-hidden="true" />
+                      <Label className="text-sm font-semibold">Reset Password (Optional)</Label>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Leave blank to keep the current password. No email verification code is required.
+                    </p>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="adm-e-new-pass">New Password</Label>
+                      <div className="relative">
+                        <Input
+                          id="adm-e-new-pass"
+                          type={showEditPassword ? 'text' : 'password'}
+                          autoComplete="new-password"
+                          placeholder="Min. 8 chars (letter + number)"
+                          className="pr-11"
+                          {...editForm.register('new_password')}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowEditPassword((prev) => !prev)}
+                          aria-label={showEditPassword ? 'Hide new password' : 'Show new password'}
+                          className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                          {showEditPassword ? (
+                            <EyeOff className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <Eye className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
+                      {editForm.formState.errors.new_password && (
+                        <p role="alert" className="text-xs text-destructive">
+                          {editForm.formState.errors.new_password.message}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="adm-e-confirm-pass">Confirm New Password</Label>
+                      <div className="relative">
+                        <Input
+                          id="adm-e-confirm-pass"
+                          type={showEditConfirmPassword ? 'text' : 'password'}
+                          autoComplete="new-password"
+                          placeholder="Re-enter new password"
+                          className="pr-11"
+                          {...editForm.register('confirm_new_password')}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowEditConfirmPassword((prev) => !prev)}
+                          aria-label={
+                            showEditConfirmPassword ? 'Hide confirm password' : 'Show confirm password'
+                          }
+                          className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                          {showEditConfirmPassword ? (
+                            <EyeOff className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <Eye className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
+                      {editForm.formState.errors.confirm_new_password && (
+                        <p role="alert" className="text-xs text-destructive">
+                          {editForm.formState.errors.confirm_new_password.message}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
 
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setEditingUser(null)}>

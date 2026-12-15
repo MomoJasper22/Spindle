@@ -44,6 +44,7 @@ export async function updateSession(request: NextRequest): Promise<NextResponse>
     pathname.startsWith('/technician') ||
     pathname.startsWith('/admin')
   const isOnboardingRoute = pathname.startsWith('/onboarding')
+  // /forgot-password is intentionally excluded so recovery OTP sessions stay on Step 3
   const isAuthRoute = pathname === '/login' || pathname === '/signup'
 
   const hasAuthCookie = request.cookies.getAll().some((cookie) => cookie.name.startsWith('sb-'))

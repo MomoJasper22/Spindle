@@ -1,18 +1,9 @@
 import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { requireAdminFeature } from '@/lib/auth/session'
-import {
-  getAdminAppliances,
-  getAdminPayments,
-  getAdminRepairs,
-  getAdminUsers,
-  getUserNotifications,
-} from '@/lib/data/portal-data'
+import { getAdminDashboardSummary, getUserNotifications } from '@/lib/data/portal-data'
 import { ExecutiveSummaryPanel } from '@/features/admin/components/executive-summary-panel'
-import {
-  AdminCacheSeeder,
-  AdminDashboardFallback,
-} from '@/features/admin/components/admin-cached-fallbacks'
+import { PortalContentSkeleton } from '@/components/shared/page-skeleton'
 
 export const metadata: Metadata = {
   title: 'Admin Overview',
@@ -21,11 +12,8 @@ export const metadata: Metadata = {
 async function AdminDashboardContent() {
   const profile = await requireAdminFeature('dashboard')
 
-  const [users, appliances, repairs, payments, notifications] = await Promise.all([
-    getAdminUsers(),
-    getAdminAppliances(),
-    getAdminRepairs(),
-    getAdminPayments(),
+  const [summary, notifications] = await Promise.all([
+    getAdminDashboardSummary(),
     getUserNotifications(profile.user_id, 20),
   ])
 
@@ -40,31 +28,14 @@ async function AdminDashboardContent() {
         </p>
       </div>
 
-      <AdminCacheSeeder
-        adminId={profile.user_id}
-        adminFirstName={profile.first_name}
-        adminPermissions={profile.admin_permissions}
-        users={users}
-        appliances={appliances}
-        repairs={repairs}
-        payments={payments}
-        notifications={notifications}
-      />
-
-      <ExecutiveSummaryPanel
-        users={users}
-        appliances={appliances}
-        repairs={repairs}
-        payments={payments}
-        notifications={notifications}
-      />
+      <ExecutiveSummaryPanel summary={summary} notifications={notifications} />
     </div>
   )
 }
 
 export default function AdminDashboardPage() {
   return (
-    <Suspense fallback={<AdminDashboardFallback />}>
+    <Suspense fallback={<PortalContentSkeleton />}>
       <AdminDashboardContent />
     </Suspense>
   )

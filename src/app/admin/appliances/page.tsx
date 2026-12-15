@@ -1,24 +1,24 @@
 import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { requireAdminFeature } from '@/lib/auth/session'
-import { getAdminAppliances, getAdminUsers } from '@/lib/data/portal-data'
+import { REGISTRATION_STATUSES } from '@/lib/constants'
 import { AdminAppliancesPanel } from '@/features/admin/components/appliances-panel'
-import {
-  AdminAppliancesFallback,
-  AdminCacheSeeder,
-} from '@/features/admin/components/admin-cached-fallbacks'
+import { PortalContentSkeleton } from '@/components/shared/page-skeleton'
 
 export const metadata: Metadata = {
   title: 'Appliances Registry',
 }
 
-async function AdminAppliancesContent() {
-  const profile = await requireAdminFeature('appliances')
-
-  const [appliances, users] = await Promise.all([
-    getAdminAppliances(),
-    getAdminUsers(),
-  ])
+async function AdminAppliancesContent({
+  searchParams,
+}: {
+  searchParams: Promise<{ status?: string }>
+}) {
+  const [, params] = await Promise.all([requireAdminFeature('appliances'), searchParams])
+  const initialStatus =
+    params.status && (REGISTRATION_STATUSES as readonly string[]).includes(params.status)
+      ? params.status
+      : undefined
 
   return (
     <div className="space-y-6">
@@ -31,23 +31,19 @@ async function AdminAppliancesContent() {
         </p>
       </div>
 
-      <AdminCacheSeeder
-        adminId={profile.user_id}
-        adminFirstName={profile.first_name}
-        adminPermissions={profile.admin_permissions}
-        appliances={appliances}
-        users={users}
-      />
-
-      <AdminAppliancesPanel appliances={appliances} users={users} />
+      <AdminAppliancesPanel key={initialStatus ?? 'default'} initialStatus={initialStatus} />
     </div>
   )
 }
 
-export default function AdminAppliancesPage() {
+export default function AdminAppliancesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ status?: string }>
+}) {
   return (
-    <Suspense fallback={<AdminAppliancesFallback />}>
-      <AdminAppliancesContent />
+    <Suspense fallback={<PortalContentSkeleton />}>
+      <AdminAppliancesContent searchParams={searchParams} />
     </Suspense>
   )
 }

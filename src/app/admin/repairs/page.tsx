@@ -1,19 +1,10 @@
 import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { requireAdminFeature } from '@/lib/auth/session'
-import {
-  getAdminAppliances,
-  getAdminAppointments,
-  getAdminPayments,
-  getAdminRepairs,
-  getAdminUsers,
-} from '@/lib/data/portal-data'
-import { AdminRepairsPanel, type WorkflowViewTab } from '@/features/admin/components/repairs-panel'
-import {
-  AdminCacheSeeder,
-  AdminRepairsFallback,
-} from '@/features/admin/components/admin-cached-fallbacks'
 import { REPAIR_STATUSES } from '@/lib/constants'
+import { AdminRepairsPanel } from '@/features/admin/components/repairs-panel'
+import type { WorkflowViewTab } from '@/features/admin/actions/admin-query-actions'
+import { PortalContentSkeleton } from '@/components/shared/page-skeleton'
 
 export const metadata: Metadata = {
   title: 'Repairs & Dispatch',
@@ -44,15 +35,7 @@ async function AdminRepairsContent({
 }: {
   searchParams: Promise<{ status?: string; ticket?: string; view?: string }>
 }) {
-  const [profile, params] = await Promise.all([requireAdminFeature('repairs'), searchParams])
-
-  const [repairs, appointments, payments, users, appliances] = await Promise.all([
-    getAdminRepairs(),
-    getAdminAppointments(),
-    getAdminPayments(),
-    getAdminUsers(),
-    getAdminAppliances(),
-  ])
+  const [, params] = await Promise.all([requireAdminFeature('repairs'), searchParams])
 
   const initialStatusFilter = resolveStatusFilter(params.status)
   const initialView = resolveViewTab(params.view)
@@ -69,25 +52,8 @@ async function AdminRepairsContent({
         </p>
       </div>
 
-      <AdminCacheSeeder
-        adminId={profile.user_id}
-        adminFirstName={profile.first_name}
-        adminPermissions={profile.admin_permissions}
-        adminIsSystemAdmin={profile.is_system_admin}
-        repairs={repairs}
-        appointments={appointments}
-        payments={payments}
-        users={users}
-        appliances={appliances}
-      />
-
       <AdminRepairsPanel
         key={`${initialStatusFilter}:${initialView}:${initialTicketId ?? ''}`}
-        repairs={repairs}
-        appointments={appointments}
-        payments={payments}
-        users={users}
-        appliances={appliances}
         initialStatusFilter={initialStatusFilter}
         initialView={initialView}
         initialTicketId={initialTicketId}
@@ -102,7 +68,7 @@ export default function AdminRepairsPage({
   searchParams: Promise<{ status?: string; ticket?: string; view?: string }>
 }) {
   return (
-    <Suspense fallback={<AdminRepairsFallback />}>
+    <Suspense fallback={<PortalContentSkeleton />}>
       <AdminRepairsContent searchParams={searchParams} />
     </Suspense>
   )

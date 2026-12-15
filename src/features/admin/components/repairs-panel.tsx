@@ -52,7 +52,7 @@ import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
 import { toast } from '@/lib/toast'
 import { EmptyState } from '@/components/shared/empty-state'
 import { MultiSelectFilter } from '@/components/shared/multi-select-filter'
-import { ScrollableList } from '@/components/shared/scrollable-list'
+import { PaginationControls } from '@/components/shared/pagination-controls'
 import { SearchableCombobox, type ComboboxOption } from '@/components/shared/searchable-combobox'
 import { StatusBadge, TicketSourceBadge } from '@/components/shared/status-badge'
 import {
@@ -72,14 +72,13 @@ import {
   type TicketSource,
 } from '@/lib/constants'
 import {
-  formatAddress,
   formatFullName,
   formatManilaDate,
   formatPHP,
   getManilaTodayISO,
   humanizeLabel,
 } from '@/lib/formatters'
-import { PRIORITY_DEFINITIONS, PRIORITY_WEIGHT, computeRecommendedPriority } from '@/lib/priority'
+import { PRIORITY_DEFINITIONS, computeRecommendedPriority } from '@/lib/priority'
 import { cn } from '@/lib/utils'
 import type {
   AppointmentDetailView,
@@ -89,48 +88,33 @@ import type {
   UserWithRole,
 } from '@/types/database'
 import { adminCreateRepairAction, adminUpdateRepairAction } from '../actions/admin-actions'
+import {
+  getCustomerDefaultAddressAction,
+  getTicketDispatchContextAction,
+  lookupActiveTechniciansAction,
+  lookupCustomerAppliancesAction,
+  lookupCustomersAction,
+  searchAdminRepairsAction,
+  type WorkflowViewTab,
+} from '../actions/admin-query-actions'
 import { adminCreateRepairSchema, type AdminCreateRepairInput } from '../schemas/admin-schemas'
-import { TicketDispatchDrawer, type AdminDrawerTab } from './ticket-dispatch-drawer'
+import {
+  TicketDispatchDrawer,
+  type AdminDrawerTab,
+  type BookedSlotItem,
+} from './ticket-dispatch-drawer'
+
+export type { WorkflowViewTab }
 
 interface AdminRepairsPanelProps {
-  repairs: RepairDetailView[]
-  appointments?: AppointmentDetailView[]
-  payments?: PaymentDetailView[]
-  users: UserWithRole[]
-  appliances: CustomerApplianceRow[]
   initialStatusFilter?: string
   initialTicketId?: string | null
   initialView?: WorkflowViewTab
 }
 
-export type WorkflowViewTab =
-  | 'all'
-  | 'unassigned'
-  | 'scheduled'
-  | 'in_progress'
-  | 'awaiting_payment'
-  | 'completed'
-
-type DateFilterMode = 'all' | 'single' | 'range'
-
-function addDaysISO(iso: string, days: number): string {
-  const [y, m, d] = iso.split('-').map(Number)
-  if (!y || !m || !d) return iso
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)
-}
-
-function getSlotIndex(slot?: string | null): number {
-  if (!slot) return TIME_SLOTS.length
-  const idx = (TIME_SLOTS as readonly string[]).indexOf(slot)
-  return idx === -1 ? TIME_SLOTS.length : idx
-}
+const PAGE_SIZE = 10
 
 export function AdminRepairsPanel({
-  repairs,
-  appointments = [],
-  payments = [],
-  users,
-  appliances,
   initialStatusFilter = 'all',
   initialTicketId = null,
   initialView = 'all',
@@ -145,48 +129,169 @@ export function AdminRepairsPanel({
   const [priorityFilters, setPriorityFilters] = React.useState<string[]>([])
   const [sourceFilters, setSourceFilters] = React.useState<string[]>([])
   const [branchFilters, setBranchFilters] = React.useState<string[]>([])
-  const [dateMode, setDateMode] = React.useState<DateFilterMode>('all')
-  const [singleDate, setSingleDate] = React.useState(todayISO)
-  const [dateFrom, setDateFrom] = React.useState(todayISO)
-  const [dateTo, setDateTo] = React.useState(addDaysISO(todayISO, 7))
+  const [dateFrom, setDateFrom] = React.useState('')
+  const [dateTo, setDateTo] = React.useState('')
   const [mobileFiltersOpen, setMobileFiltersOpen] = React.useState(false)
+
+  const [rows, setRows] = React.useState<RepairDetailView[]>([])
+  const [appointmentsByTicket, setAppointmentsByTicket] = React.useState<
+    Record<string, AppointmentDetailView>
+  >({})
+  const [totalCount, setTotalCount] = React.useState(0)
+  const [page, setPage] = React.useState(1)
+  const [hasSearched, setHasSearched] = React.useState(false)
+  const [isFetching, setIsFetching] = React.useState(false)
+
+  const [customerOptions, setCustomerOptions] = React.useState<ComboboxOption[]>([])
+  const [isSearchingCustomers, setIsSearchingCustomers] = React.useState(false)
+  const [customerAppliances, setCustomerAppliances] = React.useState<CustomerApplianceRow[]>([])
+  const [isLoadingAppliances, setIsLoadingAppliances] = React.useState(false)
+  const [technicians, setTechnicians] = React.useState<UserWithRole[]>([])
 
   const [createOpen, setCreateOpen] = React.useState(false)
   const [priorityOverridden, setPriorityOverridden] = React.useState(false)
-  const [drawerTicketId, setDrawerTicketId] = React.useState<string | null>(initialTicketId)
   const [drawerTab, setDrawerTab] = React.useState<AdminDrawerTab>('dispatch')
+  const [drawerContext, setDrawerContext] = React.useState<{
+    ticket: RepairDetailView
+    appointment: AppointmentDetailView | null
+    payments: PaymentDetailView[]
+    bookedSlots: BookedSlotItem[]
+  } | null>(null)
   const [isPending, startTransition] = React.useTransition()
 
-  const customers = React.useMemo(
-    () => users.filter((u) => u.user_type_id === 'UTP-CUST' && u.is_active),
-    [users]
-  )
-  const technicians = React.useMemo(
-    () => users.filter((u) => u.user_type_id === 'UTP-TECH' && u.is_active),
-    [users]
+  const ensureTechniciansLoaded = React.useCallback(async () => {
+    if (technicians.length > 0) return
+    try {
+      const list = await lookupActiveTechniciansAction('')
+      setTechnicians(list)
+    } catch {
+      // ignore; drawer still opens
+    }
+  }, [technicians.length])
+
+  async function runSearch(
+    nextPage = 1,
+    overrides?: {
+      view?: WorkflowViewTab
+      statuses?: string[]
+      priorities?: string[]
+      sources?: string[]
+      branches?: string[]
+      dateFrom?: string
+      dateTo?: string
+      query?: string
+      ticketId?: string
+    }
+  ) {
+    const activeFrom = overrides?.dateFrom ?? dateFrom
+    const activeTo = overrides?.dateTo ?? dateTo
+    if (activeFrom && activeTo && activeFrom > activeTo) {
+      toast.error('Start date cannot be after end date.')
+      return
+    }
+    setIsFetching(true)
+    try {
+      const res = await searchAdminRepairsAction({
+        query: overrides?.query ?? search,
+        view: overrides?.view ?? workflowTab,
+        statuses: overrides?.statuses ?? statusFilters,
+        priorities: overrides?.priorities ?? priorityFilters,
+        sources: overrides?.sources ?? sourceFilters,
+        branches: overrides?.branches ?? branchFilters,
+        dateFrom: activeFrom,
+        dateTo: activeTo,
+        ticketId: overrides?.ticketId,
+        page: nextPage,
+        pageSize: PAGE_SIZE,
+      })
+      setRows(res.rows)
+      setAppointmentsByTicket(res.appointmentsByTicket)
+      setTotalCount(res.totalCount)
+      setPage(res.page)
+      setHasSearched(true)
+    } catch {
+      toast.error('Failed to search repair tickets.')
+    } finally {
+      setIsFetching(false)
+    }
+  }
+
+  const openDrawer = React.useCallback(
+    async (ticketId: string, tab: AdminDrawerTab) => {
+      setDrawerTab(tab)
+      try {
+        const [ctx] = await Promise.all([
+          getTicketDispatchContextAction(ticketId),
+          ensureTechniciansLoaded(),
+        ])
+        if (ctx.ticket) {
+          setDrawerContext({
+            ticket: ctx.ticket,
+            appointment: ctx.appointment,
+            payments: ctx.payments,
+            bookedSlots: ctx.bookedSlots,
+          })
+        } else {
+          toast.error(`Ticket ${ticketId} could not be loaded.`)
+        }
+      } catch {
+        toast.error('Failed to load ticket workspace.')
+      }
+    },
+    [ensureTechniciansLoaded]
   )
 
-  const appointmentByTicket = React.useMemo(() => {
-    const map = new Map<string, AppointmentDetailView>()
-    for (const apt of appointments) {
-      const existing = map.get(apt.ticket_id)
-      if (!existing || (existing.appointment_status === 'cancelled' && apt.appointment_status !== 'cancelled')) {
-        map.set(apt.ticket_id, apt)
+  React.useEffect(() => {
+    const hasDeepLink =
+      Boolean(initialTicketId) ||
+      initialView !== 'all' ||
+      Boolean(initialStatusFilter && initialStatusFilter !== 'all')
+    if (!hasDeepLink) return
+
+    let cancelled = false
+    async function loadInitial() {
+      setIsFetching(true)
+      try {
+        const res = await searchAdminRepairsAction({
+          view: initialView,
+          statuses: initialStatusFilter && initialStatusFilter !== 'all' ? [initialStatusFilter] : [],
+          ticketId: initialTicketId ?? undefined,
+          page: 1,
+          pageSize: PAGE_SIZE,
+        })
+        if (!cancelled) {
+          setRows(res.rows)
+          setAppointmentsByTicket(res.appointmentsByTicket)
+          setTotalCount(res.totalCount)
+          setPage(res.page)
+          setHasSearched(true)
+        }
+        if (initialTicketId && !cancelled) {
+          await openDrawer(initialTicketId, 'dispatch')
+        }
+      } catch {
+        if (!cancelled) toast.error('Failed to load repair tickets.')
+      } finally {
+        if (!cancelled) setIsFetching(false)
       }
     }
-    return map
-  }, [appointments])
-
-  const paymentsByTicket = React.useMemo(() => {
-    const map = new Map<string, PaymentDetailView[]>()
-    for (const pay of payments) {
-      if (!pay.ticket_id) continue
-      const list = map.get(pay.ticket_id)
-      if (list) list.push(pay)
-      else map.set(pay.ticket_id, [pay])
+    void loadInitial()
+    return () => {
+      cancelled = true
     }
-    return map
-  }, [payments])
+  }, [initialTicketId, initialView, initialStatusFilter, openDrawer])
+
+  const handleCustomerSearch = React.useCallback(async (query: string) => {
+    setIsSearchingCustomers(true)
+    try {
+      const opts = await lookupCustomersAction(query)
+      setCustomerOptions(opts)
+    } catch {
+      setCustomerOptions([])
+    } finally {
+      setIsSearchingCustomers(false)
+    }
+  }, [])
 
   const defaultServiceType = 'repair' as const
   const createForm = useForm<AdminCreateRepairInput>({
@@ -228,28 +333,9 @@ export function AdminRepairsPanel({
   const watchedPaymentMethod = useWatch({ control: createForm.control, name: 'initial_payment_method' })
   const watchedPaymentAmount = useWatch({ control: createForm.control, name: 'initial_payment_amount' })
 
-  const customerAppliances = React.useMemo(
-    () =>
-      appliances.filter(
-        (a) => a.customer_id === selectedCustomerId && a.registration_status !== 'cancelled'
-      ),
-    [appliances, selectedCustomerId]
-  )
-
   const selectedAppliance = React.useMemo(
     () => customerAppliances.find((a) => a.appliance_id === selectedApplianceId) ?? null,
     [customerAppliances, selectedApplianceId]
-  )
-
-  const customerOptions: ComboboxOption[] = React.useMemo(
-    () =>
-      customers.map((c) => ({
-        value: c.user_id,
-        label: formatFullName(c),
-        sublabel: `${c.user_id} · ${c.phone || c.email} · ${c.branch_location || 'No branch'}`,
-        keywords: `${c.email} ${c.phone ?? ''} ${c.address_city ?? ''} ${c.address_barangay ?? ''}`,
-      })),
-    [customers]
   )
 
   const applianceOptions: ComboboxOption[] = React.useMemo(
@@ -298,6 +384,8 @@ export function AdminRepairsPanel({
 
   function openCreate() {
     setPriorityOverridden(false)
+    setCustomerAppliances([])
+    void ensureTechniciansLoaded()
     createForm.reset({
       customer_id: '',
       appliance_id: '',
@@ -323,22 +411,24 @@ export function AdminRepairsPanel({
     setCreateOpen(true)
   }
 
-  function handleCustomerSelect(customerId: string) {
+  async function handleCustomerSelect(customerId: string) {
     createForm.setValue('customer_id', customerId, { shouldValidate: true })
-    const cust = customers.find((c) => c.user_id === customerId)
-    const firstApp = appliances.find(
-      (a) => a.customer_id === customerId && a.registration_status !== 'cancelled'
-    )
-    createForm.setValue('appliance_id', firstApp?.appliance_id ?? '', { shouldValidate: true })
-    if (cust) {
-      const addr = formatAddress({
-        street: cust.address_street,
-        barangay: cust.address_barangay,
-        city: cust.address_city,
-        province: cust.address_province,
-        zip: cust.address_zip_code,
-      })
-      createForm.setValue('service_address', addr === '—' ? '' : addr, { shouldValidate: true })
+    createForm.setValue('appliance_id', '', { shouldValidate: false })
+    setIsLoadingAppliances(true)
+    try {
+      const [apps, addr] = await Promise.all([
+        lookupCustomerAppliancesAction(customerId),
+        getCustomerDefaultAddressAction(customerId),
+      ])
+      setCustomerAppliances(apps)
+      createForm.setValue('appliance_id', apps[0]?.appliance_id ?? '', { shouldValidate: true })
+      if (addr) {
+        createForm.setValue('service_address', addr, { shouldValidate: true })
+      }
+    } catch {
+      setCustomerAppliances([])
+    } finally {
+      setIsLoadingAppliances(false)
     }
   }
 
@@ -376,6 +466,7 @@ export function AdminRepairsPanel({
       if (result.success) {
         setCreateOpen(false)
         toast.success(result.message)
+        await runSearch(1)
       } else {
         toast.error(result.error)
       }
@@ -396,141 +487,37 @@ export function AdminRepairsPanel({
       })
       if (result.success) {
         toast.success(`Cancelled ticket ${ticket.ticket_id}.`)
+        if (hasSearched) await runSearch(page)
       } else {
         toast.error(result.error)
       }
     })
   }
 
-  function openDrawer(ticketId: string, tab: AdminDrawerTab) {
-    setDrawerTab(tab)
-    setDrawerTicketId(ticketId)
+  async function handleDrawerMutated() {
+    const activeTicketId = drawerContext?.ticket.ticket_id
+    if (activeTicketId) {
+      const ctx = await getTicketDispatchContextAction(activeTicketId)
+      if (ctx.ticket) {
+        setDrawerContext({
+          ticket: ctx.ticket,
+          appointment: ctx.appointment,
+          payments: ctx.payments,
+          bookedSlots: ctx.bookedSlots,
+        })
+      }
+    }
+    if (hasSearched) {
+      await runSearch(page)
+    }
   }
 
-  const workflowCounts = React.useMemo(() => {
-    let unassigned = 0
-    let scheduled = 0
-    let inProgress = 0
-    let awaitingPayment = 0
-    let completed = 0
-    for (const r of repairs) {
-      if (!['completed', 'cancelled'].includes(r.status) && !r.technician_id) unassigned += 1
-      if (r.status === 'assigned' || r.status === 'confirmed') scheduled += 1
-      if (r.status === 'in_progress') inProgress += 1
-      if (r.status === 'awaiting_payment') awaitingPayment += 1
-      if (r.status === 'completed') completed += 1
-    }
-    return {
-      all: repairs.length,
-      unassigned,
-      scheduled,
-      in_progress: inProgress,
-      awaiting_payment: awaitingPayment,
-      completed,
-    }
-  }, [repairs])
-
-  const filtered = React.useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return repairs
-      .filter((r) => {
-        if (workflowTab === 'unassigned') {
-          if (['completed', 'cancelled'].includes(r.status) || Boolean(r.technician_id)) return false
-        } else if (workflowTab === 'scheduled') {
-          if (!['assigned', 'confirmed'].includes(r.status)) return false
-        } else if (workflowTab === 'in_progress') {
-          if (r.status !== 'in_progress') return false
-        } else if (workflowTab === 'awaiting_payment') {
-          if (r.status !== 'awaiting_payment') return false
-        } else if (workflowTab === 'completed') {
-          if (r.status !== 'completed') return false
-        }
-
-        if (statusFilters.length > 0 && !statusFilters.includes(r.status)) return false
-        if (priorityFilters.length > 0 && !priorityFilters.includes(r.priority)) return false
-        if (
-          sourceFilters.length > 0 &&
-          !sourceFilters.includes(r.ticket_source ?? 'walk_in')
-        ) {
-          return false
-        }
-        if (
-          branchFilters.length > 0 &&
-          (!r.customer_branch || !branchFilters.includes(r.customer_branch))
-        ) {
-          return false
-        }
-
-        const visitDate = appointmentByTicket.get(r.ticket_id)?.scheduled_date ?? r.scheduled_date
-        if (dateMode === 'single' && singleDate && visitDate !== singleDate) return false
-        if (dateMode === 'range') {
-          if (dateFrom && visitDate < dateFrom) return false
-          if (dateTo && visitDate > dateTo) return false
-        }
-
-        if (!q) return true
-        const apt = appointmentByTicket.get(r.ticket_id)
-        const address = apt?.service_address ?? r.service_address ?? ''
-        return (
-          r.ticket_id.toLowerCase().includes(q) ||
-          (apt?.appointment_id ?? r.appointment_id ?? '').toLowerCase().includes(q) ||
-          `${r.customer_first_name} ${r.customer_last_name}`.toLowerCase().includes(q) ||
-          `${r.technician_first_name ?? ''} ${r.technician_last_name ?? ''}`.toLowerCase().includes(q) ||
-          (r.appliance_name ?? '').toLowerCase().includes(q) ||
-          r.appliance_brand.toLowerCase().includes(q) ||
-          r.appliance_category.toLowerCase().includes(q) ||
-          r.appliance_serial_number.toLowerCase().includes(q) ||
-          address.toLowerCase().includes(q)
-        )
-      })
-      .sort((a, b) => {
-        const aClosed = ['completed', 'cancelled'].includes(a.status)
-        const bClosed = ['completed', 'cancelled'].includes(b.status)
-        if (aClosed !== bClosed) return aClosed ? 1 : -1
-
-        const prioDiff = (PRIORITY_WEIGHT[b.priority] ?? 0) - (PRIORITY_WEIGHT[a.priority] ?? 0)
-        if (!aClosed && prioDiff !== 0) return prioDiff
-
-        const aDate = appointmentByTicket.get(a.ticket_id)?.scheduled_date ?? a.scheduled_date
-        const bDate = appointmentByTicket.get(b.ticket_id)?.scheduled_date ?? b.scheduled_date
-        if (aDate !== bDate) {
-          return aClosed ? bDate.localeCompare(aDate) : aDate.localeCompare(bDate)
-        }
-
-        const aSlot = getSlotIndex(appointmentByTicket.get(a.ticket_id)?.time_slot ?? a.time_slot)
-        const bSlot = getSlotIndex(appointmentByTicket.get(b.ticket_id)?.time_slot ?? b.time_slot)
-        if (aSlot !== bSlot) return aSlot - bSlot
-
-        return b.created_at.localeCompare(a.created_at)
-      })
-  }, [
-    repairs,
-    workflowTab,
-    statusFilters,
-    priorityFilters,
-    sourceFilters,
-    branchFilters,
-    dateMode,
-    singleDate,
-    dateFrom,
-    dateTo,
-    search,
-    appointmentByTicket,
-  ])
-
-  const activeDrawerTicket = repairs.find((r) => r.ticket_id === drawerTicketId) ?? null
   const activeFilterCount =
     (statusFilters.length > 0 ? 1 : 0) +
     (priorityFilters.length > 0 ? 1 : 0) +
     (sourceFilters.length > 0 ? 1 : 0) +
     (branchFilters.length > 0 ? 1 : 0) +
-    (dateMode !== 'all' ? 1 : 0)
-  const activeDrawerAppointment = activeDrawerTicket
-    ? appointmentByTicket.get(activeDrawerTicket.ticket_id) ?? null
-    : null
-  const activeDrawerPayments = activeDrawerTicket
-    ? paymentsByTicket.get(activeDrawerTicket.ticket_id) ?? []
-    : []
+    (dateFrom || dateTo ? 1 : 0)
 
   return (
     <Card>
@@ -538,10 +525,10 @@ export function AdminRepairsPanel({
         <div>
           <CardTitle>Repairs &amp; Dispatch Board</CardTitle>
           <CardDescription>
-            Unified operations queue for walk-in, phone, and app tickets — filter by date, prioritize urgent jobs, dispatch technicians, and verify billing.
+            Unified operations queue for walk-in, phone, and app tickets — filter by date range, prioritize urgent jobs, dispatch technicians, and verify billing.
           </CardDescription>
         </div>
-        <Button onClick={openCreate} disabled={customers.length === 0}>
+        <Button onClick={openCreate}>
           <Plus className="h-4 w-4" aria-hidden="true" />
           <span>Create Ticket</span>
         </Button>
@@ -556,12 +543,12 @@ export function AdminRepairsPanel({
         >
           {(
             [
-              { id: 'all', label: `All (${workflowCounts.all})` },
-              { id: 'unassigned', label: `Needs Dispatch (${workflowCounts.unassigned})` },
-              { id: 'scheduled', label: `Scheduled (${workflowCounts.scheduled})` },
-              { id: 'in_progress', label: `In Progress (${workflowCounts.in_progress})` },
-              { id: 'awaiting_payment', label: `Awaiting Pay (${workflowCounts.awaiting_payment})` },
-              { id: 'completed', label: `Completed (${workflowCounts.completed})` },
+              { id: 'all', label: 'All Tickets' },
+              { id: 'unassigned', label: 'Needs Dispatch' },
+              { id: 'scheduled', label: 'Scheduled' },
+              { id: 'in_progress', label: 'In Progress' },
+              { id: 'awaiting_payment', label: 'Awaiting Payment' },
+              { id: 'completed', label: 'Completed' },
             ] as const
           ).map((tab) => (
             <button
@@ -569,7 +556,12 @@ export function AdminRepairsPanel({
               type="button"
               role="tab"
               aria-selected={workflowTab === tab.id}
-              onClick={() => setWorkflowTab(tab.id)}
+              onClick={() => {
+                setWorkflowTab(tab.id)
+                if (hasSearched || tab.id !== 'all') {
+                  void runSearch(1, { view: tab.id })
+                }
+              }}
               className={cn(
                 'shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
                 workflowTab === tab.id
@@ -583,7 +575,13 @@ export function AdminRepairsPanel({
         </div>
 
         {/* Filter & Date Range Toolbar */}
-        <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-3">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            void runSearch(1)
+          }}
+          className="space-y-3 rounded-xl border border-border bg-muted/20 p-3"
+        >
           <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
             <div className="flex items-center gap-2 flex-1 min-w-0">
               <div className="relative flex-1 min-w-0">
@@ -595,7 +593,7 @@ export function AdminRepairsPanel({
                   type="search"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search ticket, appointment, customer, tech, serial..."
+                  placeholder="Search ticket, customer, tech, serial..."
                   aria-label="Search repair and dispatch board"
                   className="pl-9 bg-card"
                 />
@@ -664,55 +662,21 @@ export function AdminRepairsPanel({
             </div>
           </div>
 
-          {/* Date / Date Range Filter Row */}
-          <div className={cn('flex flex-wrap items-center gap-2 border-t border-border/70 pt-2.5 text-xs', !mobileFiltersOpen && 'hidden lg:flex')}>
-            <span className="inline-flex items-center gap-1.5 font-semibold text-muted-foreground mr-1">
-              <CalendarDays className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-              <span>Visit Date:</span>
-            </span>
+          {/* Date Range Filter + Search Button */}
+          <div className="flex flex-col gap-2 border-t border-border/70 pt-2.5 text-xs sm:flex-row sm:items-center sm:justify-between">
+            <div className={cn('flex flex-wrap items-center gap-2', !mobileFiltersOpen && 'hidden lg:flex')}>
+              <span className="inline-flex items-center gap-1.5 font-semibold text-muted-foreground mr-1">
+                <CalendarDays className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                <span>Visit Date Range:</span>
+              </span>
 
-            <div className="inline-flex rounded-lg border border-border bg-card p-0.5">
-              {(
-                [
-                  { id: 'all', label: 'All Dates' },
-                  { id: 'single', label: 'Single Date' },
-                  { id: 'range', label: 'Date Range' },
-                ] as const
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setDateMode(m.id)}
-                  className={cn(
-                    'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-                    dateMode === m.id
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-
-            {dateMode === 'single' && (
-              <Input
-                type="date"
-                value={singleDate}
-                onChange={(e) => setSingleDate(e.target.value)}
-                aria-label="Filter single visit date"
-                className="h-8 w-40 bg-card text-xs"
-              />
-            )}
-
-            {dateMode === 'range' && (
               <div className="flex flex-wrap items-center gap-1.5">
                 <Input
                   type="date"
                   value={dateFrom}
                   onChange={(e) => setDateFrom(e.target.value)}
                   aria-label="Filter start date"
-                  className="h-8 w-36 bg-card text-xs"
+                  className="h-9 w-36 bg-card text-xs"
                 />
                 <span className="text-muted-foreground">to</span>
                 <Input
@@ -720,72 +684,44 @@ export function AdminRepairsPanel({
                   value={dateTo}
                   onChange={(e) => setDateTo(e.target.value)}
                   aria-label="Filter end date"
-                  className="h-8 w-36 bg-card text-xs"
+                  className="h-9 w-36 bg-card text-xs"
                 />
               </div>
-            )}
 
-            <div className="flex flex-wrap items-center gap-1 ml-auto">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-7 px-2 text-[11px]"
-                onClick={() => {
-                  setDateMode('single')
-                  setSingleDate(todayISO)
-                }}
-              >
-                Today
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-7 px-2 text-[11px]"
-                onClick={() => {
-                  setDateMode('range')
-                  setDateFrom(todayISO)
-                  setDateTo(addDaysISO(todayISO, 7))
-                }}
-              >
-                Next 7 Days
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-7 px-2 text-[11px]"
-                onClick={() => {
-                  setDateMode('range')
-                  setDateFrom(`${todayISO.slice(0, 7)}-01`)
-                  setDateTo(addDaysISO(todayISO, 30))
-                }}
-              >
-                This Month
-              </Button>
-              {dateMode !== 'all' && (
+              {(dateFrom || dateTo) && (
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
-                  className="h-7 px-2 text-[11px] text-muted-foreground"
-                  onClick={() => setDateMode('all')}
+                  className="h-8 px-2 text-xs text-muted-foreground"
+                  onClick={() => {
+                    setDateFrom('')
+                    setDateTo('')
+                  }}
                 >
-                  Clear Date
+                  Clear Dates
                 </Button>
               )}
             </div>
-          </div>
-        </div>
 
-        {repairs.length === 0 ? (
+            <Button type="submit" disabled={isFetching} className="w-full sm:w-auto shrink-0 sm:ml-auto">
+              {isFetching ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Search className="h-4 w-4" aria-hidden="true" />
+              )}
+              <span>Search</span>
+            </Button>
+          </div>
+        </form>
+
+        {!hasSearched ? (
           <EmptyState
             icon={Wrench}
-            title="No repair tickets yet"
-            description="Create a ticket or wait for customer app bookings to populate the unified dispatch board."
+            title="Search repair tickets"
+            description="Select a date range, status, priority, channel, or branch — or leave filters blank and click Search to load tickets."
           />
-        ) : filtered.length === 0 ? (
+        ) : rows.length === 0 ? (
           <EmptyState
             icon={Search}
             title="No matching tickets"
@@ -793,130 +729,141 @@ export function AdminRepairsPanel({
           />
         ) : (
           <>
-            <ScrollableList regionLabel="Unified repair and dispatch list" className="md:hidden p-0.5 pr-1">
-              <div className="space-y-3">
-                {filtered.map((t) => {
-                  const apt = appointmentByTicket.get(t.ticket_id)
-                  const visitDate = apt?.scheduled_date ?? t.scheduled_date
-                  const timeSlot = apt?.time_slot ?? t.time_slot
-                  return (
-                    <div key={t.ticket_id} className="rounded-xl border border-border bg-card p-4 space-y-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-mono text-xs font-semibold text-primary">
-                              {t.ticket_id}
-                            </span>
-                            <TicketSourceBadge source={t.ticket_source} />
-                          </div>
-                          <p className="mt-1 font-semibold text-foreground">
-                            {t.customer_first_name} {t.customer_last_name}
-                          </p>
-                          <p className="text-xs text-muted-foreground">
-                            {getApplianceDisplayName(t)} &middot; {t.customer_branch || '—'}
-                          </p>
-                        </div>
-                        <div className="flex flex-col items-end gap-1">
-                          <StatusBadge status={t.status} />
-                          <StatusBadge status={t.priority} showIcon={false} />
-                        </div>
-                      </div>
-
-                      <div className="text-xs text-muted-foreground space-y-1">
-                        <p className="font-medium text-foreground">
-                          {formatManilaDate(visitDate)}
-                          {timeSlot ? ` · ${timeSlot}` : ''}
-                        </p>
-                        <p>
-                          Tech:{' '}
-                          {t.technician_first_name
-                            ? `${t.technician_first_name} ${t.technician_last_name}`
-                            : 'Unassigned'}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center justify-between border-t border-border pt-2.5 text-xs">
-                        <span className="tabular-nums font-semibold text-foreground">
-                          {t.final_cost_php !== null
-                            ? formatPHP(t.final_cost_php)
-                            : formatPHP(t.estimated_cost_php)}{' '}
-                          <span className="font-normal text-emerald-700">
-                            (Paid {formatPHP(t.verified_paid_php)})
+            <div className="space-y-3 md:hidden">
+              {rows.map((t) => {
+                const apt = appointmentsByTicket[t.ticket_id]
+                const visitDate = apt?.scheduled_date ?? t.scheduled_date
+                const timeSlot = apt?.time_slot ?? t.time_slot
+                return (
+                  <div key={t.ticket_id} className="rounded-xl border border-border bg-card p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-xs font-semibold text-primary">
+                            {t.ticket_id}
                           </span>
-                        </span>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant={t.technician_id ? 'outline' : 'default'}
-                          onClick={() => openDrawer(t.ticket_id, t.technician_id ? 'repair' : 'dispatch')}
-                        >
-                          <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>{t.technician_id ? 'Manage' : 'Dispatch'}</span>
-                        </Button>
+                          <TicketSourceBadge source={t.ticket_source} />
+                        </div>
+                        <p className="mt-1 font-semibold text-foreground">
+                          {t.customer_first_name} {t.customer_last_name}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {getApplianceDisplayName(t)} &middot; {t.customer_branch || '—'}
+                        </p>
+                      </div>
+                      <div className="flex flex-col items-end gap-1">
+                        <StatusBadge status={t.status} />
+                        <StatusBadge status={t.priority} showIcon={false} />
                       </div>
                     </div>
-                  )
-                })}
-              </div>
-            </ScrollableList>
+
+                    <div className="text-xs text-muted-foreground space-y-1">
+                      <p className="font-medium text-foreground">
+                        {formatManilaDate(visitDate)}
+                        {timeSlot ? ` · ${timeSlot}` : ''}
+                      </p>
+                      <p>
+                        Tech:{' '}
+                        {t.technician_first_name
+                          ? `${t.technician_first_name} ${t.technician_last_name}`
+                          : 'Unassigned'}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between border-t border-border pt-2.5 text-xs">
+                      <span className="tabular-nums font-semibold text-foreground">
+                        {t.final_cost_php !== null
+                          ? formatPHP(t.final_cost_php)
+                          : formatPHP(t.estimated_cost_php)}{' '}
+                        <span className="font-normal text-emerald-700">
+                          (Paid {formatPHP(t.verified_paid_php)})
+                        </span>
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={t.technician_id ? 'outline' : 'default'}
+                        onClick={() => void openDrawer(t.ticket_id, t.technician_id ? 'repair' : 'dispatch')}
+                      >
+                        <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{t.technician_id ? 'Manage' : 'Dispatch'}</span>
+                      </Button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
 
             <div className="hidden md:block">
-              <Table regionLabel="Unified repairs and dispatch table">
+              <Table regionLabel="Unified repairs and dispatch table" className="table-fixed w-full">
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="px-2.5">Ticket &amp; Schedule</TableHead>
-                    <TableHead className="px-2.5">Customer</TableHead>
-                    <TableHead className="px-2.5">Appliance</TableHead>
-                    <TableHead className="px-2.5">Dispatch</TableHead>
-                    <TableHead className="px-2.5">Status &amp; Priority</TableHead>
-                    <TableHead className="px-2.5">Billing</TableHead>
-                    <TableHead className="px-2.5 text-right">Actions</TableHead>
+                    <TableHead className="w-[15%] px-2">Ticket &amp; Visit</TableHead>
+                    <TableHead className="w-[16%] px-2">Customer</TableHead>
+                    <TableHead className="w-[18%] px-2">Appliance</TableHead>
+                    <TableHead className="w-[14%] px-2">Dispatch</TableHead>
+                    <TableHead className="w-[12%] px-2">Status</TableHead>
+                    <TableHead className="w-[13%] px-2">Billing</TableHead>
+                    <TableHead className="w-[12%] px-2 text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filtered.map((t) => {
-                    const apt = appointmentByTicket.get(t.ticket_id)
+                  {rows.map((t) => {
+                    const apt = appointmentsByTicket[t.ticket_id]
                     const visitDate = apt?.scheduled_date ?? t.scheduled_date
                     const timeSlot = apt?.time_slot ?? t.time_slot
                     const aptStatus = apt?.appointment_status ?? t.appointment_status
                     const address = apt?.service_address ?? t.service_address ?? t.customer_branch
                     return (
                       <TableRow key={t.ticket_id}>
-                        <TableCell className="px-2.5 py-3">
+                        <TableCell className="px-2 py-2.5 min-w-0">
                           <div className="flex flex-wrap items-center gap-1">
-                            <span className="font-mono text-xs font-semibold text-primary whitespace-nowrap">
+                            <span className="font-mono text-xs font-semibold text-primary truncate">
                               {t.ticket_id}
                             </span>
                             <TicketSourceBadge source={t.ticket_source} />
                           </div>
-                          <p className="mt-1 text-xs font-medium text-foreground whitespace-nowrap">
+                          <p className="mt-1 text-xs font-medium text-foreground truncate">
                             {formatManilaDate(visitDate)}
                           </p>
-                          {timeSlot && <p className="text-[11px] text-primary whitespace-nowrap">{timeSlot}</p>}
+                          {timeSlot && (
+                            <p className="text-[11px] text-primary truncate" title={timeSlot}>
+                              {timeSlot}
+                            </p>
+                          )}
                         </TableCell>
-                        <TableCell className="px-2.5 py-3 max-w-[140px]">
-                          <p className="font-semibold text-foreground truncate">
+                        <TableCell className="px-2 py-2.5 min-w-0">
+                          <p
+                            className="text-xs font-semibold text-foreground truncate"
+                            title={`${t.customer_first_name} ${t.customer_last_name}`}
+                          >
                             {t.customer_first_name} {t.customer_last_name}
                           </p>
-                          <p className="text-xs text-muted-foreground truncate">
+                          <p className="text-[11px] text-muted-foreground truncate" title={address || undefined}>
                             {address || '—'}
                           </p>
                         </TableCell>
-                        <TableCell className="px-2.5 py-3 max-w-[155px]">
-                          <p className="font-medium text-foreground truncate" title={getApplianceDisplayName(t)}>
+                        <TableCell className="px-2 py-2.5 min-w-0">
+                          <p className="text-xs font-medium text-foreground truncate" title={getApplianceDisplayName(t)}>
                             {getApplianceDisplayName(t)}
                           </p>
-                          <p className="font-mono text-xs text-muted-foreground truncate">
+                          <p
+                            className="font-mono text-[11px] text-muted-foreground truncate"
+                            title={`${t.appliance_brand} ${t.appliance_model_number}`}
+                          >
                             {t.appliance_brand} {t.appliance_model_number}
                           </p>
                           <p className="font-mono text-[11px] text-muted-foreground truncate">
                             {t.appliance_serial_number}
                           </p>
                         </TableCell>
-                        <TableCell className="px-2.5 py-3 max-w-[130px]">
+                        <TableCell className="px-2 py-2.5 min-w-0">
                           {t.technician_first_name ? (
-                            <div className="space-y-1">
-                              <p className="font-medium text-foreground truncate">
+                            <div className="space-y-1 min-w-0">
+                              <p
+                                className="text-xs font-medium text-foreground truncate"
+                                title={`${t.technician_first_name} ${t.technician_last_name}`}
+                              >
                                 {t.technician_first_name} {t.technician_last_name}
                               </p>
                               {aptStatus && <StatusBadge status={aptStatus} />}
@@ -927,34 +874,35 @@ export function AdminRepairsPanel({
                               size="sm"
                               variant="outline"
                               disabled={t.status === 'cancelled' || t.status === 'completed'}
-                              onClick={() => openDrawer(t.ticket_id, 'dispatch')}
-                              className="h-7 px-2 text-xs border-amber-300 bg-amber-50/70 text-amber-900 hover:bg-amber-100 whitespace-nowrap"
+                              onClick={() => void openDrawer(t.ticket_id, 'dispatch')}
+                              className="h-7 px-2 text-xs border-amber-300 bg-amber-50/70 text-amber-900 hover:bg-amber-100"
                             >
                               <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
                               <span>Assign</span>
                             </Button>
                           )}
                         </TableCell>
-                        <TableCell className="px-2.5 py-3">
+                        <TableCell className="px-2 py-2.5">
                           <div className="flex flex-col items-start gap-1">
                             <StatusBadge status={t.status} />
                             <StatusBadge status={t.priority} showIcon={false} />
                           </div>
                         </TableCell>
-                        <TableCell className="px-2.5 py-3 tabular-nums text-xs whitespace-nowrap">
-                          <p>Est: {formatPHP(t.estimated_cost_php)}</p>
-                          <p className="font-semibold">
+                        <TableCell className="px-2 py-2.5 tabular-nums text-xs">
+                          <p className="truncate">Est: {formatPHP(t.estimated_cost_php)}</p>
+                          <p className="font-semibold truncate">
                             Final: {t.final_cost_php !== null ? formatPHP(t.final_cost_php) : '—'}
                           </p>
-                          <p className="text-emerald-700">Paid: {formatPHP(t.verified_paid_php)}</p>
+                          <p className="text-emerald-700 truncate">Paid: {formatPHP(t.verified_paid_php)}</p>
                         </TableCell>
-                        <TableCell className="px-2.5 py-3 text-right whitespace-nowrap">
+                        <TableCell className="px-2 py-2.5 text-right">
                           <div className="inline-flex items-center justify-end gap-1">
                             <Button
                               type="button"
                               size="sm"
                               variant="outline"
-                              onClick={() => openDrawer(t.ticket_id, 'dispatch')}
+                              onClick={() => void openDrawer(t.ticket_id, 'dispatch')}
+                              className="h-8 px-2 text-xs"
                             >
                               <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
                               <span>Manage</span>
@@ -966,6 +914,7 @@ export function AdminRepairsPanel({
                                     type="button"
                                     size="sm"
                                     variant="ghost"
+                                    className="h-8 w-8 p-0"
                                     aria-label={`Cancel ${t.ticket_id}`}
                                   >
                                     <XCircle className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
@@ -986,6 +935,15 @@ export function AdminRepairsPanel({
                 </TableBody>
               </Table>
             </div>
+
+            <PaginationControls
+              page={page}
+              pageSize={PAGE_SIZE}
+              totalCount={totalCount}
+              onPageChange={(next) => void runSearch(next)}
+              isLoading={isFetching}
+              itemLabel="tickets"
+            />
           </>
         )}
       </CardContent>
@@ -1056,7 +1014,9 @@ export function AdminRepairsPanel({
                       id="adm-r-cust"
                       options={customerOptions}
                       value={field.value}
-                      onValueChange={handleCustomerSelect}
+                      onValueChange={(val) => void handleCustomerSelect(val)}
+                      onSearchChange={handleCustomerSearch}
+                      isLoading={isSearchingCustomers}
                       placeholder="Search & select customer..."
                       searchPlaceholder="Search name, email, phone, or ID..."
                       emptyMessage="No active customers matched."
@@ -1083,13 +1043,16 @@ export function AdminRepairsPanel({
                       options={applianceOptions}
                       value={field.value}
                       onValueChange={field.onChange}
-                      disabled={!selectedCustomerId}
+                      isLoading={isLoadingAppliances}
+                      disabled={!selectedCustomerId || isLoadingAppliances}
                       placeholder={
-                        selectedCustomerId
-                          ? customerAppliances.length > 0
-                            ? 'Search & select appliance...'
-                            : 'No registered appliances'
-                          : 'Select a customer first'
+                        !selectedCustomerId
+                          ? 'Select a customer first'
+                          : isLoadingAppliances
+                            ? 'Loading appliances...'
+                            : customerAppliances.length > 0
+                              ? 'Search & select appliance...'
+                              : 'No registered appliances'
                       }
                       searchPlaceholder="Search brand, model, or serial..."
                       emptyMessage="No appliances registered for this customer."
@@ -1495,16 +1458,17 @@ export function AdminRepairsPanel({
 
       {/* Unified Dispatch, Ticket, and Billing Slide-over Drawer */}
       <TicketDispatchDrawer
-        ticket={activeDrawerTicket}
-        appointment={activeDrawerAppointment}
-        payments={activeDrawerPayments}
+        ticket={drawerContext?.ticket ?? null}
+        appointment={drawerContext?.appointment ?? null}
+        payments={drawerContext?.payments ?? []}
         technicians={technicians}
-        allAppointments={appointments}
-        open={Boolean(activeDrawerTicket)}
+        bookedSlots={drawerContext?.bookedSlots ?? []}
+        open={Boolean(drawerContext?.ticket)}
         initialTab={drawerTab}
         onOpenChange={(open) => {
-          if (!open) setDrawerTicketId(null)
+          if (!open) setDrawerContext(null)
         }}
+        onMutated={() => void handleDrawerMutated()}
       />
     </Card>
   )

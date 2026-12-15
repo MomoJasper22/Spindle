@@ -80,6 +80,7 @@ import {
   adminUpdateRepairAction,
   adminVerifyPaymentAction,
 } from '../actions/admin-actions'
+import { getBookedSlotsForDateAction } from '../actions/admin-query-actions'
 import {
   adminRecordPaymentSchema,
   adminUpdateRepairSchema,
@@ -89,15 +90,22 @@ import {
 
 export type AdminDrawerTab = 'dispatch' | 'repair' | 'billing'
 
+export interface BookedSlotItem {
+  technician_id: string
+  time_slot: string
+  ticket_id: string
+}
+
 interface TicketDispatchDrawerProps {
   ticket: RepairDetailView | null
   appointment: AppointmentDetailView | null
   payments: PaymentDetailView[]
   technicians: UserWithRole[]
-  allAppointments: AppointmentDetailView[]
+  bookedSlots: BookedSlotItem[]
   open: boolean
   initialTab?: AdminDrawerTab
   onOpenChange: (open: boolean) => void
+  onMutated?: () => void
 }
 
 export function TicketDispatchDrawer(props: TicketDispatchDrawerProps) {
@@ -120,13 +128,15 @@ function TicketDispatchDrawerBody({
   appointment,
   payments,
   technicians,
-  allAppointments,
+  bookedSlots,
   open,
   initialTab = 'dispatch',
   onOpenChange,
+  onMutated,
 }: TicketDispatchDrawerBodyProps) {
   const [activeTab, setActiveTab] = React.useState<AdminDrawerTab>(initialTab)
   const [isPending, startTransition] = React.useTransition()
+  const [dateBookedSlots, setDateBookedSlots] = React.useState<BookedSlotItem[]>(bookedSlots)
 
   // Dispatch form local state initialized directly from props
   const [selectedTechId, setSelectedTechId] = React.useState(
@@ -202,14 +212,22 @@ function TicketDispatchDrawerBody({
   const isClosed = ticket.status === 'completed' || ticket.status === 'cancelled'
   const activeAppointmentId = appointment?.appointment_id ?? ticket.appointment_id ?? null
 
-  function getTechDailyLoad(techId: string, date: string): number {
-    return allAppointments.filter(
-      (a) =>
-        a.technician_id === techId &&
-        a.scheduled_date === date &&
-        a.appointment_status !== 'cancelled' &&
-        a.ticket_id !== ticket?.ticket_id
+  function getTechDailyLoad(techId: string): number {
+    return dateBookedSlots.filter(
+      (a) => a.technician_id === techId && a.ticket_id !== ticket?.ticket_id
     ).length
+  }
+
+  async function handleDateChange(nextDate: string) {
+    setSelectedDate(nextDate)
+    if (/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+      try {
+        const slots = await getBookedSlotsForDateAction(nextDate)
+        setDateBookedSlots(slots)
+      } catch {
+        setDateBookedSlots([])
+      }
+    }
   }
 
   function handleDispatchSubmit(e: React.FormEvent) {
@@ -224,6 +242,7 @@ function TicketDispatchDrawerBody({
       })
       if (result.success) {
         toast.success(result.message)
+        onMutated?.()
       } else {
         toast.error(result.error)
       }
@@ -242,6 +261,7 @@ function TicketDispatchDrawerBody({
       })
       if (result.success) {
         toast.success(result.message)
+        onMutated?.()
       } else {
         toast.error(result.error)
       }
@@ -253,6 +273,7 @@ function TicketDispatchDrawerBody({
       const result = await adminUpdateRepairAction(values)
       if (result.success) {
         toast.success(result.message)
+        onMutated?.()
       } else {
         toast.error(result.error)
       }
@@ -274,6 +295,7 @@ function TicketDispatchDrawerBody({
       })
       if (result.success) {
         toast.success(`Cancelled ticket ${ticket.ticket_id}.`)
+        onMutated?.()
       } else {
         toast.error(result.error)
       }
@@ -294,6 +316,7 @@ function TicketDispatchDrawerBody({
           remarks: '',
           verify_immediately: true,
         })
+        onMutated?.()
       } else {
         toast.error(result.error)
       }
@@ -306,6 +329,7 @@ function TicketDispatchDrawerBody({
       const result = await adminVerifyPaymentAction(ticket.ticket_id, paymentId)
       if (result.success) {
         toast.success(result.message)
+        onMutated?.()
       } else {
         toast.error(result.error)
       }
@@ -317,6 +341,7 @@ function TicketDispatchDrawerBody({
       const result = await adminCancelPaymentAction(paymentId)
       if (result.success) {
         toast.success(result.message)
+        onMutated?.()
       } else {
         toast.error(result.error)
       }
@@ -329,6 +354,7 @@ function TicketDispatchDrawerBody({
       const result = await adminRequestRefundAction(ticket.ticket_id)
       if (result.success) {
         toast.success(result.message)
+        onMutated?.()
       } else {
         toast.error(result.error)
       }
@@ -434,7 +460,7 @@ function TicketDispatchDrawerBody({
                     </SelectTrigger>
                     <SelectContent>
                       {technicians.map((tech) => {
-                        const load = getTechDailyLoad(tech.user_id, selectedDate)
+                        const load = getTechDailyLoad(tech.user_id)
                         return (
                           <SelectItem key={tech.user_id} value={tech.user_id}>
                             {formatFullName(tech)} — {tech.branch_location || 'Unassigned'} ({load} visit{load === 1 ? '' : 's'} that day)
@@ -454,7 +480,7 @@ function TicketDispatchDrawerBody({
                       min={getManilaTodayISO()}
                       value={selectedDate}
                       disabled={isClosed}
-                      onChange={(e) => setSelectedDate(e.target.value)}
+                      onChange={(e) => void handleDateChange(e.target.value)}
                     />
                   </div>
                   <div className="space-y-1.5">

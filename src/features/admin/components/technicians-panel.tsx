@@ -38,7 +38,8 @@ import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
 import { toast } from '@/lib/toast'
 import { EmptyState } from '@/components/shared/empty-state'
 import { MultiSelectFilter } from '@/components/shared/multi-select-filter'
-import { ScrollableList } from '@/components/shared/scrollable-list'
+import { PaginationControls } from '@/components/shared/pagination-controls'
+import { SearchableCombobox, type ComboboxOption } from '@/components/shared/searchable-combobox'
 import { StatusBadge } from '@/components/shared/status-badge'
 import { UserAvatar } from '@/components/shared/user-avatar'
 import {
@@ -61,11 +62,20 @@ import {
   adminUpdateTechProfileAction,
 } from '../actions/admin-actions'
 import {
+  getTechnicianProductivityAction,
+  lookupActiveTechniciansAction,
+  lookupAssignableRepairsAction,
+  searchAdminTechniciansAction,
+  type TechnicianRosterStats,
+} from '../actions/admin-query-actions'
+import {
   adminAssignTechSchema,
   adminTechProfileSchema,
   type AdminAssignTechInput,
   type AdminTechProfileInput,
 } from '../schemas/admin-schemas'
+
+const PAGE_SIZE = 10
 
 const TechnicianProductivitySheet = dynamic(
   () =>
@@ -75,56 +85,108 @@ const TechnicianProductivitySheet = dynamic(
   { ssr: false }
 )
 
-interface TechniciansPanelProps {
-  users: UserWithRole[]
-  repairs: RepairDetailView[]
-  appointments: AppointmentDetailView[]
-  payments: PaymentDetailView[]
-}
-
-export function TechniciansPanel({
-  users,
-  repairs,
-  appointments,
-  payments,
-}: TechniciansPanelProps) {
+export function TechniciansPanel() {
   const [search, setSearch] = React.useState('')
   const [specializationFilters, setSpecializationFilters] = React.useState<string[]>([])
+  const [rows, setRows] = React.useState<UserWithRole[]>([])
+  const [statsByTechId, setStatsByTechId] = React.useState<Record<string, TechnicianRosterStats>>({})
+  const [totalCount, setTotalCount] = React.useState(0)
+  const [page, setPage] = React.useState(1)
+  const [hasSearched, setHasSearched] = React.useState(false)
+  const [isFetching, setIsFetching] = React.useState(false)
+
   const [selectedTechForTracker, setSelectedTechForTracker] = React.useState<UserWithRole | null>(
     null
   )
+  const [productivityData, setProductivityData] = React.useState<{
+    repairs: RepairDetailView[]
+    appointments: AppointmentDetailView[]
+    payments: PaymentDetailView[]
+  }>({ repairs: [], appointments: [], payments: [] })
+  const [isLoadingProductivity, setIsLoadingProductivity] = React.useState(false)
+
+  const [ticketOptions, setTicketOptions] = React.useState<ComboboxOption[]>([])
+  const [isSearchingTickets, setIsSearchingTickets] = React.useState(false)
+  const [techOptions, setTechOptions] = React.useState<ComboboxOption[]>([])
+  const [isSearchingTechs, setIsSearchingTechs] = React.useState(false)
+  const [selectedTechFallback, setSelectedTechFallback] = React.useState<ComboboxOption | null>(null)
+
   const [editingTech, setEditingTech] = React.useState<UserWithRole | null>(null)
   const [assignOpen, setAssignOpen] = React.useState(false)
   const [isPending, startTransition] = React.useTransition()
 
-  const techUsers = React.useMemo(
-    () => users.filter((u) => u.user_type_id === 'UTP-TECH'),
-    [users]
-  )
-  const filteredTechs = React.useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return techUsers.filter((tech) => {
-      const specs = tech.specializations ?? []
-      if (
-        specializationFilters.length > 0 &&
-        !specializationFilters.some((s) => specs.includes(s))
-      ) {
-        return false
-      }
-      if (!q) return true
-      return (
-        formatFullName(tech).toLowerCase().includes(q) ||
-        (tech.nickname ?? '').toLowerCase().includes(q) ||
-        tech.user_id.toLowerCase().includes(q) ||
-        (tech.branch_location ?? '').toLowerCase().includes(q) ||
-        (tech.certification_no ?? '').toLowerCase().includes(q) ||
-        specs.some((s) => s.toLowerCase().includes(q))
-      )
-    })
-  }, [techUsers, search, specializationFilters])
-
-  const assignableRepairs = repairs.filter((r) => !['completed', 'cancelled'].includes(r.status))
   const todayISO = getManilaTodayISO()
+
+  async function runSearch(nextPage = 1) {
+    setIsFetching(true)
+    try {
+      const res = await searchAdminTechniciansAction({
+        query: search,
+        specializations: specializationFilters,
+        page: nextPage,
+        pageSize: PAGE_SIZE,
+      })
+      setRows(res.rows)
+      setStatsByTechId(res.statsByTechId)
+      setTotalCount(res.totalCount)
+      setPage(res.page)
+      setHasSearched(true)
+    } catch {
+      toast.error('Failed to search technicians.')
+    } finally {
+      setIsFetching(false)
+    }
+  }
+
+  async function openProductivitySheet(tech: UserWithRole) {
+    setSelectedTechForTracker(tech)
+    setProductivityData({ repairs: [], appointments: [], payments: [] })
+    setIsLoadingProductivity(true)
+    try {
+      const data = await getTechnicianProductivityAction(tech.user_id)
+      setProductivityData(data)
+    } catch {
+      toast.error('Failed to load technician productivity.')
+    } finally {
+      setIsLoadingProductivity(false)
+    }
+  }
+
+  const handleTicketSearch = React.useCallback(async (query: string) => {
+    setIsSearchingTickets(true)
+    try {
+      const list = await lookupAssignableRepairsAction(query)
+      setTicketOptions(
+        list.map((r) => ({
+          value: r.ticket_id,
+          label: `${r.ticket_id} — ${r.customer_first_name} ${r.customer_last_name}`,
+          sublabel: `${getApplianceDisplayName(r)} · ${r.scheduled_date}`,
+        }))
+      )
+    } catch {
+      setTicketOptions([])
+    } finally {
+      setIsSearchingTickets(false)
+    }
+  }, [])
+
+  const handleTechSearch = React.useCallback(async (query: string) => {
+    setIsSearchingTechs(true)
+    try {
+      const list = await lookupActiveTechniciansAction(query)
+      setTechOptions(
+        list.map((t) => ({
+          value: t.user_id,
+          label: `${formatFullName(t)}${t.nickname ? ` (${t.nickname})` : ''}`,
+          sublabel: `${t.user_id} · ${t.branch_location || 'Unassigned'}`,
+        }))
+      )
+    } catch {
+      setTechOptions([])
+    } finally {
+      setIsSearchingTechs(false)
+    }
+  }, [])
 
   const editForm = useForm<AdminTechProfileInput>({
     resolver: zodResolver(adminTechProfileSchema),
@@ -141,8 +203,8 @@ export function TechniciansPanel({
     resolver: zodResolver(adminAssignTechSchema),
     mode: 'onBlur',
     defaultValues: {
-      ticket_id: assignableRepairs[0]?.ticket_id ?? '',
-      technician_id: techUsers.find((t) => t.is_active)?.user_id ?? '',
+      ticket_id: '',
+      technician_id: '',
       scheduled_date: todayISO,
       time_slot: TIME_SLOTS[0],
     },
@@ -158,12 +220,20 @@ export function TechniciansPanel({
     })
   }
 
-  function openAssignModal(defaultTechId?: string) {
-    const firstTicket = assignableRepairs[0]
+  function openAssignModal(defaultTech?: UserWithRole) {
+    setSelectedTechFallback(
+      defaultTech
+        ? {
+            value: defaultTech.user_id,
+            label: formatFullName(defaultTech),
+            sublabel: `${defaultTech.user_id} · ${defaultTech.branch_location || 'Unassigned'}`,
+          }
+        : null
+    )
     assignForm.reset({
-      ticket_id: firstTicket?.ticket_id ?? '',
-      technician_id: defaultTechId ?? techUsers.find((t) => t.is_active)?.user_id ?? '',
-      scheduled_date: firstTicket?.scheduled_date ?? todayISO,
+      ticket_id: '',
+      technician_id: defaultTech?.user_id ?? '',
+      scheduled_date: todayISO,
       time_slot: TIME_SLOTS[0],
     })
     setAssignOpen(true)
@@ -175,6 +245,7 @@ export function TechniciansPanel({
       if (result.success) {
         setEditingTech(null)
         toast.success(result.message)
+        if (hasSearched) await runSearch(page)
       } else {
         toast.error(result.error)
       }
@@ -187,6 +258,7 @@ export function TechniciansPanel({
       if (result.success) {
         setAssignOpen(false)
         toast.success(result.message)
+        if (hasSearched) await runSearch(page)
       } else {
         toast.error(result.error)
       }
@@ -198,6 +270,7 @@ export function TechniciansPanel({
       const result = await adminToggleUserActiveAction(userId, nextActive)
       if (result.success) {
         toast.success(result.message)
+        if (hasSearched) await runSearch(page)
       } else {
         toast.error(result.error)
       }
@@ -216,17 +289,20 @@ export function TechniciansPanel({
             Click any technician to open their productivity tracker, manage branch &amp; specializations, or dispatch tickets.
           </CardDescription>
         </div>
-        <Button
-          onClick={() => openAssignModal()}
-          disabled={techUsers.length === 0 || assignableRepairs.length === 0}
-        >
+        <Button onClick={() => openAssignModal()}>
           <UserCheck className="h-4 w-4" aria-hidden="true" />
           <span>Assign Technician to Ticket</span>
         </Button>
       </CardHeader>
 
       <CardContent className="space-y-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            void runSearch(1)
+          }}
+          className="flex flex-col gap-2.5 sm:flex-row sm:items-center"
+        >
           <div className="relative flex-1 max-w-sm">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
@@ -248,18 +324,27 @@ export function TechniciansPanel({
             options={APPLIANCE_CATEGORIES.map((cat) => ({ value: cat, label: cat }))}
             selected={specializationFilters}
             onChange={setSpecializationFilters}
-            className="w-full sm:w-64"
+            className="w-full sm:w-60"
             ariaLabel="Filter by specializations"
           />
-        </div>
 
-        {techUsers.length === 0 ? (
+          <Button type="submit" disabled={isFetching} className="w-full sm:w-auto shrink-0">
+            {isFetching ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Search className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span>Search</span>
+          </Button>
+        </form>
+
+        {!hasSearched ? (
           <EmptyState
             icon={Wrench}
-            title="No technicians onboarded yet"
-            description="Create a Technician user in the Users module to manage specializations and dispatch assignments."
+            title="Search the technician roster"
+            description="Enter a technician name, branch, or certification — or select specialization filters — then click Search."
           />
-        ) : filteredTechs.length === 0 ? (
+        ) : rows.length === 0 ? (
           <EmptyState
             icon={Search}
             title="No matching technicians"
@@ -267,14 +352,9 @@ export function TechniciansPanel({
           />
         ) : (
           <>
-            <ScrollableList regionLabel="Technician roster list" className="md:hidden p-0.5 pr-1">
-              <div className="space-y-3">
-                {filteredTechs.map((tech) => {
-                const activeJobs = repairs.filter(
-                  (r) =>
-                    r.technician_id === tech.user_id &&
-                    !['completed', 'cancelled'].includes(r.status)
-                ).length
+            <div className="space-y-3 md:hidden">
+              {rows.map((tech) => {
+                const activeJobs = statsByTechId[tech.user_id]?.activeCount ?? 0
                 const fullName = formatFullName(tech)
                 const specs = tech.specializations ?? []
                 const proposedCount = tech.proposed_specializations?.length ?? 0
@@ -284,11 +364,11 @@ export function TechniciansPanel({
                     key={tech.user_id}
                     role="button"
                     tabIndex={0}
-                    onClick={() => setSelectedTechForTracker(tech)}
+                    onClick={() => void openProductivitySheet(tech)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault()
-                        setSelectedTechForTracker(tech)
+                        void openProductivitySheet(tech)
                       }
                     }}
                     className="rounded-xl border border-border bg-card p-4 space-y-3 cursor-pointer transition-colors hover:border-primary/50"
@@ -341,13 +421,13 @@ export function TechniciansPanel({
                         type="button"
                         size="sm"
                         variant="outline"
-                        onClick={() => setSelectedTechForTracker(tech)}
+                        onClick={() => void openProductivitySheet(tech)}
                       >
                         <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>Tracker</span>
                       </Button>
-                      {tech.is_active && assignableRepairs.length > 0 && (
-                        <Button type="button" size="sm" variant="outline" onClick={() => openAssignModal(tech.user_id)}>
+                      {tech.is_active && (
+                        <Button type="button" size="sm" variant="outline" onClick={() => openAssignModal(tech)}>
                           Dispatch
                         </Button>
                       )}
@@ -358,29 +438,24 @@ export function TechniciansPanel({
                     </div>
                   </div>
                 )
-                })}
-              </div>
-            </ScrollableList>
+              })}
+            </div>
 
             <div className="hidden md:block">
-              <Table regionLabel="Technician roster and workload">
+              <Table regionLabel="Technician roster and workload" className="table-fixed w-full">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Technician</TableHead>
-                    <TableHead>Branch &amp; Cert</TableHead>
-                    <TableHead>Specializations</TableHead>
-                    <TableHead>Active Load</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
+                    <TableHead className="w-[24%]">Technician</TableHead>
+                    <TableHead className="w-[18%]">Branch &amp; Cert</TableHead>
+                    <TableHead className="w-[24%]">Specializations</TableHead>
+                    <TableHead className="w-[10%]">Active Load</TableHead>
+                    <TableHead className="w-[9%]">Status</TableHead>
+                    <TableHead className="w-[15%] text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filteredTechs.map((tech) => {
-                    const activeJobs = repairs.filter(
-                      (r) =>
-                        r.technician_id === tech.user_id &&
-                        !['completed', 'cancelled'].includes(r.status)
-                    ).length
+                  {rows.map((tech) => {
+                    const activeJobs = statsByTechId[tech.user_id]?.activeCount ?? 0
                     const fullName = formatFullName(tech)
                     const specs = tech.specializations ?? []
                     const proposedCount = tech.proposed_specializations?.length ?? 0
@@ -388,42 +463,39 @@ export function TechniciansPanel({
                     return (
                       <TableRow
                         key={tech.user_id}
-                        onClick={() => setSelectedTechForTracker(tech)}
+                        onClick={() => void openProductivitySheet(tech)}
                         className="cursor-pointer transition-colors hover:bg-muted/40"
                       >
-                        <TableCell>
-                          <div className="flex items-center gap-3">
+                        <TableCell className="min-w-0">
+                          <div className="flex items-center gap-2.5 min-w-0">
                             <UserAvatar
                               avatarUrl={tech.avatar_url}
                               avatarPosition={tech.avatar_position}
                               name={fullName}
                               size="sm"
                             />
-                            <div className="min-w-0">
-                              <p className="font-semibold text-foreground">
+                            <div className="min-w-0 flex-1">
+                              <p className="font-semibold text-foreground truncate" title={fullName}>
                                 {fullName}
-                                {tech.nickname && (
-                                  <span className="ml-1.5 text-xs font-medium text-primary">
-                                    ({tech.nickname})
-                                  </span>
-                                )}
                               </p>
-                              <p className="font-mono text-xs text-muted-foreground">
+                              <p className="font-mono text-xs text-muted-foreground truncate">
                                 {tech.user_id} &middot; {formatPHPhone(tech.phone)}
                               </p>
                             </div>
                           </div>
                         </TableCell>
-                        <TableCell>
-                          <p className="text-xs font-medium">{tech.branch_location || 'Unassigned'}</p>
-                          <p className="font-mono text-xs text-muted-foreground">
+                        <TableCell className="min-w-0">
+                          <p className="text-xs font-medium truncate" title={tech.branch_location || 'Unassigned'}>
+                            {tech.branch_location || 'Unassigned'}
+                          </p>
+                          <p className="font-mono text-xs text-muted-foreground truncate" title={tech.certification_no || 'No cert on file'}>
                             {tech.certification_no || 'No cert on file'}
                           </p>
                         </TableCell>
-                        <TableCell className="max-w-xs">
+                        <TableCell>
                           <div className="flex flex-wrap gap-1">
                             {specs.length > 0 ? (
-                              specs.slice(0, 3).map((spec) => (
+                              specs.slice(0, 2).map((spec) => (
                                 <Badge key={spec} variant="outline" className="text-[11px]">
                                   {spec}
                                 </Badge>
@@ -431,9 +503,9 @@ export function TechniciansPanel({
                             ) : (
                               <span className="text-xs text-muted-foreground">None assigned</span>
                             )}
-                            {specs.length > 3 && (
+                            {specs.length > 2 && (
                               <Badge variant="slate" className="text-[11px]">
-                                +{specs.length - 3}
+                                +{specs.length - 2}
                               </Badge>
                             )}
                             {proposedCount > 0 && (
@@ -451,22 +523,22 @@ export function TechniciansPanel({
                           <StatusBadge status={tech.is_active ? 'active' : 'inactive'} />
                         </TableCell>
                         <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
-                          <div className="inline-flex items-center justify-end gap-1.5">
+                          <div className="inline-flex items-center justify-end gap-1">
                             <Button
                               type="button"
                               size="sm"
                               variant="ghost"
-                              onClick={() => setSelectedTechForTracker(tech)}
+                              onClick={() => void openProductivitySheet(tech)}
                               aria-label={`View productivity for ${tech.user_id}`}
                             >
                               <BarChart3 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                             </Button>
-                            {tech.is_active && assignableRepairs.length > 0 && (
+                            {tech.is_active && (
                               <Button
                                 type="button"
                                 size="sm"
                                 variant="outline"
-                                onClick={() => openAssignModal(tech.user_id)}
+                                onClick={() => openAssignModal(tech)}
                               >
                                 Dispatch
                               </Button>
@@ -507,23 +579,35 @@ export function TechniciansPanel({
                 </TableBody>
               </Table>
             </div>
+
+            <PaginationControls
+              page={page}
+              pageSize={PAGE_SIZE}
+              totalCount={totalCount}
+              onPageChange={(next) => void runSearch(next)}
+              isLoading={isFetching}
+              itemLabel="technicians"
+            />
           </>
         )}
       </CardContent>
 
-      {/* Productivity Tracker Sheet (shown only when a specific technician is clicked) */}
       <TechnicianProductivitySheet
         technician={selectedTechForTracker}
-        repairs={repairs}
-        appointments={appointments}
-        payments={payments}
+        repairs={productivityData.repairs}
+        appointments={productivityData.appointments}
+        payments={productivityData.payments}
+        isLoading={isLoadingProductivity}
         open={Boolean(selectedTechForTracker)}
         onOpenChange={(open) => {
           if (!open) setSelectedTechForTracker(null)
         }}
         onEditCredentials={(tech) => openEditTech(tech)}
-        onDispatchTicket={(techId) => openAssignModal(techId)}
-        canDispatch={assignableRepairs.length > 0}
+        onDispatchTicket={(techId) => {
+          const found = rows.find((r) => r.user_id === techId)
+          openAssignModal(found)
+        }}
+        canDispatch={true}
       />
 
       {/* Edit Technician Credentials Modal */}
@@ -676,18 +760,18 @@ export function TechniciansPanel({
                 name="ticket_id"
                 control={assignForm.control}
                 render={({ field }) => (
-                  <Select value={field.value} onValueChange={field.onChange}>
-                    <SelectTrigger id="assign-ticket">
-                      <SelectValue placeholder="Select repair ticket" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {assignableRepairs.map((r) => (
-                        <SelectItem key={r.ticket_id} value={r.ticket_id}>
-                          {r.ticket_id} — {r.customer_first_name} {r.customer_last_name} ({getApplianceDisplayName(r)})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <SearchableCombobox
+                    id="assign-ticket"
+                    options={ticketOptions}
+                    value={field.value}
+                    onValueChange={field.onChange}
+                    onSearchChange={handleTicketSearch}
+                    isLoading={isSearchingTickets}
+                    placeholder="Search repair ticket..."
+                    searchPlaceholder="Type ticket ID, customer, or appliance..."
+                    emptyMessage="No active tickets match."
+                    ariaLabel="Repair Ticket"
+                  />
                 )}
               />
             </div>
@@ -698,20 +782,19 @@ export function TechniciansPanel({
                 name="technician_id"
                 control={assignForm.control}
                 render={({ field }) => (
-                  <Select value={field.value} onValueChange={field.onChange}>
-                    <SelectTrigger id="assign-tech">
-                      <SelectValue placeholder="Select active technician" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {techUsers
-                        .filter((t) => t.is_active)
-                        .map((t) => (
-                          <SelectItem key={t.user_id} value={t.user_id}>
-                            {formatFullName(t)} ({t.branch_location || 'Unassigned'})
-                          </SelectItem>
-                        ))}
-                    </SelectContent>
-                  </Select>
+                  <SearchableCombobox
+                    id="assign-tech"
+                    options={techOptions}
+                    value={field.value}
+                    onValueChange={field.onChange}
+                    onSearchChange={handleTechSearch}
+                    isLoading={isSearchingTechs}
+                    selectedOptionFallback={selectedTechFallback}
+                    placeholder="Search active technician..."
+                    searchPlaceholder="Type technician name, ID, or branch..."
+                    emptyMessage="No active technicians match."
+                    ariaLabel="Technician"
+                  />
                 )}
               />
             </div>

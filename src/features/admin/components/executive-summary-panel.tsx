@@ -7,81 +7,54 @@ import { StatusBadge } from '@/components/shared/status-badge'
 import { NotificationsFeed } from '@/features/notifications/components/notifications-feed'
 import { REPAIR_STATUSES } from '@/lib/constants'
 import { formatPHP, humanizeLabel } from '@/lib/formatters'
-import type {
-  CustomerApplianceRow,
-  NotificationRow,
-  PaymentDetailView,
-  RepairDetailView,
-  UserWithRole,
-} from '@/types/database'
+import type { AdminDashboardSummary } from '@/lib/data/portal-data'
+import type { NotificationRow } from '@/types/database'
 
 interface ExecutiveSummaryPanelProps {
-  users: UserWithRole[]
-  appliances: CustomerApplianceRow[]
-  repairs: RepairDetailView[]
-  payments: PaymentDetailView[]
+  summary: AdminDashboardSummary
   notifications: NotificationRow[]
 }
 
 export function ExecutiveSummaryPanel({
-  users,
-  appliances,
-  repairs,
-  payments,
+  summary,
   notifications,
 }: ExecutiveSummaryPanelProps) {
-  const settledPayments = payments.filter((p) =>
-    ['verified', 'refund_requested', 'refunded'].includes(p.payment_status)
-  )
-  const verifiedRevenue = settledPayments.reduce(
-    (sum, p) =>
-      sum +
-      Number(p.amount_php) -
-      (p.payment_status === 'refunded' ? Number(p.refund_amount_php ?? 0) : 0),
-    0
-  )
-
-  const activeRepairs = repairs.filter((r) => !['completed', 'cancelled'].includes(r.status)).length
-  const pendingAppliances = appliances.filter(
-    (a) => a.registration_status === 'pending_verification'
-  ).length
-  const pendingPayments = payments.filter((p) => p.payment_status === 'pending_verification').length
-  const totalPendingVerifications = pendingAppliances + pendingPayments
-
-  const activeTechUsers = users.filter(
-    (u) => u.user_type_id === 'UTP-TECH' && u.is_active
-  ).length
+  const totalPendingVerifications =
+    summary.pending_appliances_count + summary.pending_payments_count
 
   const kpis = [
     {
       label: 'Revenue Collected',
       href: '/admin/revenue',
-      value: formatPHP(verifiedRevenue),
-      sub: `${settledPayments.length} settled payments`,
+      value: formatPHP(summary.verified_revenue_php),
+      sub: `${summary.settled_payment_count} settled payments`,
       icon: CreditCard,
       accent: 'text-emerald-700 bg-emerald-50',
     },
     {
       label: 'Active Repair Tickets',
       href: '/admin/repairs',
-      value: String(activeRepairs),
-      sub: `${repairs.length} total tickets logged`,
+      value: String(summary.active_repairs_count),
+      sub: `${summary.total_repairs_count} total tickets logged`,
       icon: Wrench,
       accent: 'text-primary bg-primary-tint',
     },
     {
       label: 'Active Technicians',
       href: '/admin/technicians',
-      value: String(activeTechUsers),
+      value: String(summary.active_technicians_count),
       sub: 'Registered field roster',
       icon: Users,
       accent: 'text-teal-700 bg-teal-50',
     },
     {
       label: 'Pending Verifications',
-      href: pendingPayments > 0 ? '/admin/payments' : '/admin/appliances',
+      href:
+        summary.pending_payments_count > 0
+          ? '/admin/payments?status=pending_verification'
+          : '/admin/appliances?status=pending_verification',
       value: String(totalPendingVerifications),
-      sub: `${pendingAppliances} appliances · ${pendingPayments} payments`,
+      sub: `${summary.pending_appliances_count} appliances · ${summary.pending_payments_count} payments`,
       icon: ShieldCheck,
       accent: 'text-amber-700 bg-amber-50',
     },
@@ -117,34 +90,36 @@ export function ExecutiveSummaryPanel({
         })}
       </div>
 
-      {(pendingAppliances > 0 || pendingPayments > 0 || activeRepairs > 0) && (
+      {(summary.pending_appliances_count > 0 ||
+        summary.pending_payments_count > 0 ||
+        summary.active_repairs_count > 0) && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-4 py-3 text-sm">
           <span className="font-semibold text-foreground mr-2">Quick dispatch queues:</span>
-          {pendingPayments > 0 && (
+          {summary.pending_payments_count > 0 && (
             <Button asChild size="sm" variant="outline">
-              <Link href="/admin/payments" prefetch={true}>
-                <span>Verify Payments ({pendingPayments})</span>
+              <Link href="/admin/payments?status=pending_verification" prefetch={true}>
+                <span>Verify Payments ({summary.pending_payments_count})</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
             </Button>
           )}
-          {pendingAppliances > 0 && (
+          {summary.pending_appliances_count > 0 && (
             <Button asChild size="sm" variant="outline">
-              <Link href="/admin/appliances" prefetch={true}>
-                <span>Verify Appliances ({pendingAppliances})</span>
+              <Link href="/admin/appliances?status=pending_verification" prefetch={true}>
+                <span>Verify Appliances ({summary.pending_appliances_count})</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
             </Button>
           )}
           <Button asChild size="sm" variant="ghost">
             <Link href="/admin/repairs?view=unassigned" prefetch={true}>
-              <span>Needs Dispatch ({repairs.filter((r) => !['completed', 'cancelled'].includes(r.status) && !r.technician_id).length})</span>
+              <span>Needs Dispatch ({summary.unassigned_repairs_count})</span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
           </Button>
           <Button asChild size="sm" variant="ghost">
             <Link href="/admin/repairs" prefetch={true}>
-              <span>Manage Repairs ({activeRepairs} active)</span>
+              <span>Manage Repairs ({summary.active_repairs_count} active)</span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
           </Button>
@@ -162,8 +137,11 @@ export function ExecutiveSummaryPanel({
           </CardHeader>
           <CardContent className="space-y-3">
             {REPAIR_STATUSES.map((status) => {
-              const count = repairs.filter((r) => r.status === status).length
-              const pct = repairs.length > 0 ? Math.round((count / repairs.length) * 100) : 0
+              const count = Number(summary.status_counts[status] ?? 0)
+              const pct =
+                summary.total_repairs_count > 0
+                  ? Math.round((count / summary.total_repairs_count) * 100)
+                  : 0
               return (
                 <Link
                   key={status}

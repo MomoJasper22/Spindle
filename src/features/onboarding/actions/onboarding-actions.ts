@@ -3,6 +3,7 @@
 import { updateTag } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { getRoleHomePath, requireAuthenticatedUser } from '@/lib/auth/session'
 import { normalizePHPhone } from '@/lib/formatters'
 import { formatAppError, logServerError } from '@/lib/errors'
@@ -10,13 +11,123 @@ import { notifyAdminsServer } from '@/lib/notifications'
 import { getOnboardingSchema, type OnboardingInput } from '../schemas/onboarding-schemas'
 
 export type OnboardingActionResult =
-  | { success: true }
+  | { success: true; message?: string }
   | { success: false; error: string }
+
+export async function sendOnboardingEmailOtpAction(): Promise<OnboardingActionResult> {
+  const profile = await requireAuthenticatedUser({ allowUnonboarded: true })
+  if (profile.role === 'admin') {
+    return { success: true, message: 'Admin accounts do not require email verification.' }
+  }
+
+  const supabase = await createClient()
+  const { error } = await supabase.auth.signInWithOtp({
+    email: profile.email,
+    options: { shouldCreateUser: false },
+  })
+
+  if (error) {
+    const msg = error.message?.toLowerCase() ?? ''
+    if (msg.includes('rate') || msg.includes('seconds') || msg.includes('limit')) {
+      return {
+        success: false,
+        error: 'Please wait a moment before requesting another verification code.',
+      }
+    }
+    await logServerError({
+      source: 'sendOnboardingEmailOtpAction',
+      error,
+      userId: profile.user_id,
+    })
+    return {
+      success: false,
+      error: error.message || 'Unable to send verification code right now.',
+    }
+  }
+
+  return {
+    success: true,
+    message: `We sent an 8-digit verification code to ${profile.email}.`,
+  }
+}
+
+export async function verifyOnboardingEmailOtpAction(
+  code: string
+): Promise<OnboardingActionResult> {
+  const profile = await requireAuthenticatedUser({ allowUnonboarded: true })
+  if (profile.role === 'admin') {
+    return { success: true, message: 'Verified.' }
+  }
+
+  const cleanCode = code.trim()
+  if (!/^\d{8}$/.test(cleanCode)) {
+    return {
+      success: false,
+      error: 'Enter the 8-digit verification code sent to your email.',
+    }
+  }
+
+  const supabase = await createClient()
+  const { data, error } = await supabase.auth.verifyOtp({
+    email: profile.email,
+    token: cleanCode,
+    type: 'email',
+  })
+
+  if (error || !data.user) {
+    return {
+      success: false,
+      error: 'Invalid or expired 8-digit code. Please check your inbox or resend a new code.',
+    }
+  }
+
+  const admin = createAdminClient()
+  const existingMeta =
+    (data.user.user_metadata as Record<string, unknown> | undefined) ?? {}
+  const { error: metaError } = await admin.auth.admin.updateUserById(data.user.id, {
+    user_metadata: {
+      ...existingMeta,
+      spindle_email_verified: true,
+    },
+  })
+
+  if (metaError) {
+    await logServerError({
+      source: 'verifyOnboardingEmailOtpAction.metadata',
+      error: metaError,
+      userId: profile.user_id,
+    })
+    return {
+      success: false,
+      error: 'Code verified, but we could not save your verification status. Please try again.',
+    }
+  }
+
+  return {
+    success: true,
+    message: 'Email verified! Complete the remaining details below.',
+  }
+}
 
 export async function completeOnboardingAction(
   input: OnboardingInput
 ): Promise<OnboardingActionResult> {
   const profile = await requireAuthenticatedUser({ allowUnonboarded: true })
+  const supabase = await createClient()
+
+  if (profile.role !== 'admin') {
+    const {
+      data: { user: authUser },
+    } = await supabase.auth.getUser()
+    const isVerified = Boolean(authUser?.user_metadata?.spindle_email_verified)
+    if (!isVerified) {
+      return {
+        success: false,
+        error: 'Please verify your email address with the 8-digit code in Step 1 before finishing setup.',
+      }
+    }
+  }
+
   const parsed = getOnboardingSchema(profile.role).safeParse(input)
 
   if (!parsed.success) {
@@ -26,7 +137,6 @@ export async function completeOnboardingAction(
     }
   }
 
-  const supabase = await createClient()
   const normalizedPhone = normalizePHPhone(parsed.data.phone)
 
   const { error: updateUserError } = await supabase

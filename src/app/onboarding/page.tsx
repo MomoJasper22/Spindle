@@ -1,6 +1,7 @@
 import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
+import { createClient } from '@/lib/supabase/server'
 import { getRoleHomePath, requireAuthenticatedUser } from '@/lib/auth/session'
 import { formatFullName } from '@/lib/formatters'
 import { SpindleLogo } from '@/components/shared/spindle-logo'
@@ -20,10 +21,19 @@ async function OnboardingContent() {
     redirect(getRoleHomePath(profile.role, profile))
   }
 
+  let initialEmailVerified = profile.role === 'admin'
+  if (!initialEmailVerified) {
+    const supabase = await createClient()
+    const {
+      data: { user: authUser },
+    } = await supabase.auth.getUser()
+    initialEmailVerified = Boolean(authUser?.user_metadata?.spindle_email_verified)
+  }
+
   return (
     <div className="min-h-dvh flex flex-col bg-background">
-      <header className="border-b border-border bg-card">
-        <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-4 sm:px-6">
+      <header className="border-b border-border bg-card/95 backdrop-blur-xs">
+        <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-3.5 sm:px-6">
           <SpindleLogo variant="dark" showTagline />
           <form action={signOutAction}>
             <Button type="submit" variant="ghost" size="sm">
@@ -36,12 +46,14 @@ async function OnboardingContent() {
       <main
         id="main-content"
         tabIndex={-1}
-        className="flex flex-1 items-center justify-center px-4 py-10 sm:px-6"
+        className="flex flex-1 items-center justify-center px-4 py-8 sm:px-6 sm:py-12"
       >
         <OnboardingForm
           firstName={profile.first_name}
           fullName={formatFullName(profile)}
+          email={profile.email}
           role={profile.role}
+          initialEmailVerified={initialEmailVerified}
           avatarUrl={profile.avatar_url}
           avatarPosition={profile.avatar_position}
           assignedSpecializations={profile.specializations ?? []}

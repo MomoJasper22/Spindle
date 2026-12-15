@@ -1,20 +1,15 @@
 import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { requireAdminFeature } from '@/lib/auth/session'
-import { getAdminPayments } from '@/lib/data/portal-data'
 import { AdminRevenuePanel } from '@/features/admin/components/revenue-panel'
-import {
-  AdminCacheSeeder,
-  AdminRevenueFallback,
-} from '@/features/admin/components/admin-cached-fallbacks'
+import { PortalContentSkeleton } from '@/components/shared/page-skeleton'
 
 export const metadata: Metadata = {
   title: 'Revenue Analytics',
 }
 
 async function AdminRevenueContent() {
-  const profile = await requireAdminFeature('revenue')
-  const payments = await getAdminPayments()
+  await requireAdminFeature('revenue')
 
   return (
     <div className="space-y-6">
@@ -23,26 +18,18 @@ async function AdminRevenueContent() {
           Revenue Analytics
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Analyze net revenue, gross collections, non-refundable service fees, and refunds by date range.
+          Generate period, payment channel, and service type revenue breakdowns by date range.
         </p>
       </div>
 
-      <AdminCacheSeeder
-        adminId={profile.user_id}
-        adminFirstName={profile.first_name}
-        adminPermissions={profile.admin_permissions}
-        adminIsSystemAdmin={profile.is_system_admin}
-        payments={payments}
-      />
-
-      <AdminRevenuePanel payments={payments} />
+      <AdminRevenuePanel />
     </div>
   )
 }
 
 export default function AdminRevenuePage() {
   return (
-    <Suspense fallback={<AdminRevenueFallback />}>
+    <Suspense fallback={<PortalContentSkeleton />}>
       <AdminRevenueContent />
     </Suspense>
   )

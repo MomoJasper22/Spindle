@@ -10,21 +10,25 @@ export const metadata: Metadata = {
 async function LoginContent({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>
+  searchParams: Promise<{ error?: string; reset?: string }>
 }) {
   const params = await searchParams
   const initialError =
     params.error === 'account_inactive'
       ? 'This account is currently paused. Please contact Spindle support to reopen it.'
       : null
+  const initialSuccess =
+    params.reset === '1'
+      ? 'Your password has been reset. Please sign in with your new password.'
+      : null
 
-  return <LoginForm initialError={initialError} />
+  return <LoginForm initialError={initialError} initialSuccess={initialSuccess} />
 }
 
 export default function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>
+  searchParams: Promise<{ error?: string; reset?: string }>
 }) {
   return (
     <Suspense
