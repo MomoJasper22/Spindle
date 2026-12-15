@@ -110,13 +110,12 @@ export async function logServerError(options: {
 
     const { data: adminRows } = await admin
       .from('users')
-      .select('user_id, admin_permissions(permission)')
-      .eq('user_type_id', 'UTP-ADMIN')
+      .select('user_id')
+      .eq('user_type', 'admin')
       .eq('is_active', true)
+      .is('admin_permissions', null)
 
-    const fullAdmins = (adminRows ?? []).filter(
-      (a) => !Array.isArray(a.admin_permissions) || a.admin_permissions.length === 0
-    )
+    const fullAdmins = adminRows ?? []
 
     if (fullAdmins.length === 0) return
 

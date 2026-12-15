@@ -60,34 +60,12 @@
 
 ## Database Schema & Normalization (ERD)
 
-Spindle uses **10 normalized core tables** with human-readable alphanumeric IDs (`USR-*`, `BRN-*`, `APL-*`, `TKT-*`, `APT-*`, `PAY-*`, `NTF-*`) generated via `public.generate_alphanumeric_id`.
+Spindle uses **6 consolidated core tables** with human-readable alphanumeric IDs (`USR-*`, `APL-*`, `TKT-*`, `APT-*`, `PAY-*`, `NTF-*`) generated via `public.generate_alphanumeric_id`.
 
 ### Entity Relationship Diagram
 
 ```mermaid
 erDiagram
-  USER_TYPES {
-    varchar user_type_id PK
-    varchar type_name UK
-    text description
-  }
-
-  SERVICE_BRANCHES {
-    varchar branch_id PK
-    varchar branch_name UK
-    varchar region
-    varchar walk_in_street
-    varchar walk_in_barangay
-    varchar walk_in_city
-    varchar walk_in_province
-    varchar contact_email
-    varchar contact_phone
-    varchar walk_in_days
-    time opens_at
-    time closes_at
-    boolean is_active
-  }
-
   USERS {
     varchar user_id PK
     uuid auth_user_id UK
@@ -98,8 +76,11 @@ erDiagram
     varchar email UK
     varchar password "bcrypt hash"
     varchar phone "PH mobile or landline"
-    varchar user_type_id FK "-> user_types"
-    varchar branch_id FK "-> service_branches"
+    varchar user_type "customer | technician | admin"
+    varchar branch_location "6 PH service hubs CHECK"
+    text_array specializations "13 appliance categories CHECK"
+    text_array proposed_specializations "13 appliance categories CHECK"
+    text_array admin_permissions "NULL = full admin; feature keys CHECK"
     numeric avatar_offset_x
     numeric avatar_offset_y
     numeric avatar_zoom
@@ -112,17 +93,6 @@ erDiagram
     boolean is_system_admin
     boolean is_onboarded
     boolean is_active
-  }
-
-  TECHNICIAN_SPECIALIZATIONS {
-    varchar technician_id PK "FK -> users"
-    varchar category PK "13 appliance categories CHECK"
-    varchar status "assigned | proposed"
-  }
-
-  ADMIN_PERMISSIONS {
-    varchar admin_id PK "FK -> users"
-    varchar permission PK "feature key CHECK"
   }
 
   CUSTOMER_APPLIANCES {
@@ -158,6 +128,17 @@ erDiagram
   APPOINTMENTS {
     varchar appointment_id PK
     varchar ticket_id UK "1:1 FK -> repair"
+    varchar branch_name "6 PH service hubs CHECK"
+    varchar branch_region
+    varchar branch_street "1NF atomic"
+    varchar branch_barangay "1NF atomic"
+    varchar branch_city "1NF atomic"
+    varchar branch_province "1NF atomic"
+    varchar branch_contact_email
+    varchar branch_contact_phone
+    varchar branch_walk_in_days
+    time branch_opens_at
+    time branch_closes_at
     varchar time_slot
     varchar appointment_status
     text remarks
@@ -195,10 +176,6 @@ erDiagram
     timestamptz resolved_at "NULL = unresolved"
   }
 
-  USER_TYPES ||--o{ USERS : "classifies"
-  SERVICE_BRANCHES ||--o{ USERS : "serves"
-  USERS ||--o{ TECHNICIAN_SPECIALIZATIONS : "specializes_in"
-  USERS ||--o{ ADMIN_PERMISSIONS : "granted"
   USERS ||--o{ CUSTOMER_APPLIANCES : "owns"
   USERS ||--o{ REPAIR : "requests"
   USERS ||--o{ REPAIR : "assigned_to"
@@ -210,14 +187,11 @@ erDiagram
 ```
 
 ### Normalization Summary (`users` & Domain Tables)
-- **1NF (Atomic Columns & Junctions)**:
-  - `users` stores atomic 5-part addresses (`address_street`, `address_barangay`, `address_city`, `address_province`, `address_zip_code`), normalized `phone`, lowercased `email`, synchronized `password` bcrypt hash, and atomic avatar crop fields (`avatar_offset_x`, `avatar_offset_y`, `avatar_zoom`).
-  - `service_branches` stores atomic walk-in addresses (`walk_in_street`, `walk_in_barangay`, `walk_in_city`, `walk_in_province`) and operating windows (`walk_in_days`, `opens_at`, `closes_at`).
-  - Array repeating groups were extracted into `public.technician_specializations` and `public.admin_permissions`.
-- **2NF / 3NF (Lookup Decomposition & Zero Derived Redundancy)**:
-  - `users.user_type_id` -> `public.user_types(user_type_id)` and `users.branch_id` -> `public.service_branches(branch_id)`.
-  - `repair` uses a composite ownership FK `(appliance_id, customer_id)` -> `customer_appliances(appliance_id, customer_id)` and triggers `'awaiting_deposit'` -> `'pending'` on PayMongo checkout completion (eliminating `booking_draft` JSONB and `payments.customer_id`).
-  - `appointments` enforces strict 1:1 `UNIQUE(ticket_id)` and reads `customer_id`, `technician_id`, `scheduled_date`, and `service_address` from `repair`/`users`.
+- **Consolidated `users` Model**:
+  - `users` stores protected identity fields (`first_name`, `middle_name`, `last_name`, `nickname`, `email`, `password` bcrypt hash, normalized `phone`, and 5-part atomic addresses `address_street`, `address_barangay`, `address_city`, `address_province`, `address_zip_code`), atomic avatar crop fields (`avatar_offset_x`, `avatar_offset_y`, `avatar_zoom`), plus consolidated `user_type` (`customer | technician | admin` `CHECK`), `branch_location` (`CHECK`), `specializations` / `proposed_specializations` (`TEXT[]` with 13-category `CHECK` + GIN index), and `admin_permissions` (`TEXT[] NULL`).
+- **Consolidated `appointments` & Domain Tables**:
+  - `appointments` enforces strict 1:1 `UNIQUE(ticket_id)`, consolidates atomic service branch details (`branch_name`, `branch_region`, `branch_street`, `branch_barangay`, `branch_city`, `branch_province`, `branch_contact_email`, `branch_contact_phone`, `branch_walk_in_days`, `branch_opens_at`, `branch_closes_at` auto-populated via `trg_appointments_populate_branch`), and reads `customer_id`, `technician_id`, `scheduled_date`, and `service_address` from `repair`/`users`.
+  - `repair` uses a composite ownership FK `(appliance_id, customer_id)` -> `customer_appliances(appliance_id, customer_id)` and transitions `'awaiting_deposit'` -> `'pending'` on PayMongo checkout completion.
   - `payments` requires `ticket_id NOT NULL`, unifies classification into `payment_type` (`service_fee | full_payment | balance`), and relies on `repair.service_fee_php` as single source of truth.
   - `notifications` derives read/resolved state directly from `read_at` and `resolved_at` timestamps.
 - **Views (`security_invoker = true`)**: `v_repair_details`, `v_appointment_details`, `v_payment_details`.
@@ -235,9 +209,7 @@ erDiagram
   - `rpc_process_ticket_refund`
   - `rpc_admin_dashboard_summary`
   - `rpc_admin_revenue_breakdown`
-  - `rpc_set_admin_permissions`
-  - `rpc_set_technician_specializations`
-- **Scalability Indexes (`pg_trgm` + Composite B-Tree)**: GIN trigram search indexes on `users`, `customer_appliances`, `repair`, and `payments`, plus composite B-tree pagination/range indexes across scheduling, status, and payment ledgers.
+- **Scalability Indexes (`pg_trgm` + GIN + Composite B-Tree)**: GIN trigram search indexes on `users`, `customer_appliances`, `repair`, and `payments`, GIN index on `users.specializations`, plus composite B-tree pagination/range indexes across scheduling, status, and payment ledgers.
 - **Security Triggers & Storage**: `enforce_user_field_locks`, `enforce_user_delete_locks`, and `sync_repair_and_appointment`; public `avatars` bucket (2 MB limit, JPEG/PNG/WebP) with owner-scoped RLS.
 
 ---
@@ -290,12 +262,13 @@ src/
 
 supabase/
 └── migrations/
-    ├── 001_spindle_schema.sql                       # Full baseline schema (synced through 006)
+    ├── 001_spindle_schema.sql                       # Full baseline schema (synced through 007)
     ├── 002_refactor_operations_notifications.sql    # Unified dispatch, priority, notifications, error handling
     ├── 003_consolidate_schema_and_refunds.sql       # Consolidation, revenue RBAC, System Admin, synced refunds
     ├── 004_normalize_users_and_branches.sql         # 3NF service_branches lookup + users normalization constraints
     ├── 005_scalability_indexes_and_rpcs.sql         # pg_trgm + composite indexes & SQL-side admin summary/revenue RPCs
-    └── 006_erd_normalization_and_atomicity.sql      # 10-table 1NF/3NF normalization, junctions, awaiting_deposit & atomic columns
+    ├── 006_erd_normalization_and_atomicity.sql      # 10-table 1NF/3NF normalization, junctions, awaiting_deposit & atomic columns
+    └── 007_consolidate_lookup_tables.sql            # Consolidates user_types/specs/permissions -> users & service_branches -> appointments
 ```
 
 Design tokens, typography, floating toast specifications, and responsive rules are documented in [DESIGN.md](./DESIGN.md). Agent engineering rules live in [AGENTS.md](./AGENTS.md).
@@ -326,7 +299,7 @@ In your Supabase Dashboard:
 
 ### 3. Apply Supabase Schema
 - **Fresh database**: Run [supabase/migrations/001_spindle_schema.sql](./supabase/migrations/001_spindle_schema.sql) in your Supabase SQL Editor or via Supabase CLI.
-- **Existing database**: Run migrations `002`, `003`, `004`, `005`, and `006` in sequential order (`002` -> `003` -> `004` -> `005` -> `006`).
+- **Existing database**: Run migrations `002`, `003`, `004`, `005`, `006`, and `007` in sequential order (`002` -> `003` -> `004` -> `005` -> `006` -> `007`).
 
 ### 4. Install & Run Locally
 

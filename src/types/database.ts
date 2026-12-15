@@ -16,23 +16,6 @@ import type {
   UserRole,
 } from '@/lib/constants'
 
-export interface ServiceBranchRow {
-  branch_id: string
-  branch_name: string
-  region: string
-  walk_in_street: string
-  walk_in_barangay: string
-  walk_in_city: string
-  walk_in_province: string
-  contact_email: string
-  contact_phone: string
-  walk_in_days: string
-  opens_at: string
-  closes_at: string
-  is_active: boolean
-  created_at: string
-}
-
 export interface UserRow {
   user_id: string
   auth_user_id: string | null
@@ -42,8 +25,7 @@ export interface UserRow {
   nickname?: string | null
   email: string
   phone: string | null
-  user_type_id: string
-  branch_id: string | null
+  user_type: UserRole
   branch_location: string | null
   avatar_url?: string | null
   avatar_offset_x?: number
@@ -66,12 +48,7 @@ export interface UserRow {
   updated_at: string
 }
 
-export interface UserWithRole extends UserRow {
-  user_types: {
-    type_name: UserRole
-    description: string | null
-  } | null
-}
+export type UserWithRole = UserRow
 
 export interface CustomerApplianceRow {
   appliance_id: string
@@ -160,6 +137,8 @@ export interface RepairDetailView {
   service_address?: string | null
   appointment_status?: AppointmentStatus | null
   appointment_remarks?: string | null
+  service_branch?: string | null
+  branch_region?: string | null
 }
 
 export interface AppointmentDetailView {
@@ -195,6 +174,17 @@ export interface AppointmentDetailView {
   estimated_cost_php?: number
   final_cost_php?: number | null
   service_fee_php?: number
+  branch_name?: string | null
+  branch_region?: string | null
+  branch_street?: string | null
+  branch_barangay?: string | null
+  branch_city?: string | null
+  branch_province?: string | null
+  branch_contact_email?: string | null
+  branch_contact_phone?: string | null
+  branch_walk_in_days?: string | null
+  branch_opens_at?: string | null
+  branch_closes_at?: string | null
 }
 
 export interface PaymentDetailView {

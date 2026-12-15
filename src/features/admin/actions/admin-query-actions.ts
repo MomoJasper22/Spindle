@@ -4,11 +4,10 @@ import { createClient } from '@/lib/supabase/server'
 import { requireAdminFeature, requireRole } from '@/lib/auth/session'
 import { hasAdminPermission } from '@/lib/auth/session'
 import {
-  SERVICE_BRANCH_DETAILS,
-  USER_TYPE_IDS,
-  getBranchNameById,
+  USER_ROLES,
   type AdminFeatureKey,
   type RevenueGranularity,
+  type UserRole,
 } from '@/lib/constants'
 import { normalizeAvatarPosition } from '@/lib/avatar'
 import { getManilaTodayISO } from '@/lib/formatters'
@@ -22,26 +21,9 @@ import type {
 } from '@/types/database'
 
 const USER_PUBLIC_COLUMNS =
-  'user_id, auth_user_id, first_name, last_name, middle_name, nickname, email, phone, user_type_id, branch_id, avatar_url, avatar_offset_x, avatar_offset_y, avatar_zoom, certification_no, is_system_admin, address_street, address_barangay, address_city, address_province, address_zip_code, is_onboarded, is_active, created_at, updated_at, user_types(type_name, description), service_branches(branch_name), admin_permissions(permission), technician_specializations(category, status)'
+  'user_id, auth_user_id, first_name, last_name, middle_name, nickname, email, phone, user_type, branch_location, specializations, proposed_specializations, admin_permissions, avatar_url, avatar_offset_x, avatar_offset_y, avatar_zoom, certification_no, is_system_admin, address_street, address_barangay, address_city, address_province, address_zip_code, is_onboarded, is_active, created_at, updated_at'
 
 const DEFAULT_PAGE_SIZE = 10
-
-function findMatchingBranchIds(token: string): string[] {
-  const lower = token.toLowerCase()
-  return SERVICE_BRANCH_DETAILS.filter(
-    (b) =>
-      b.branch_name.toLowerCase().includes(lower) ||
-      b.branch_id.toLowerCase().includes(lower) ||
-      b.region.toLowerCase().includes(lower)
-  ).map((b) => b.branch_id)
-}
-
-function extractBranchName(rel: unknown, branchId: unknown): string | null {
-  const branchName = Array.isArray(rel)
-    ? (rel[0] as { branch_name?: string | null } | undefined)?.branch_name
-    : (rel as { branch_name?: string | null } | null)?.branch_name
-  return branchName ?? getBranchNameById(typeof branchId === 'string' ? branchId : null) ?? null
-}
 
 function clampPage(page?: number): number {
   return Math.max(1, Math.floor(Number(page) || 1))
@@ -66,37 +48,32 @@ function tokenizeSearch(raw?: string | null): string[] {
 }
 
 function normalizeUserRow(row: Record<string, unknown>): UserWithRole {
-  const userTypes = row.user_types
-  const permRows = Array.isArray(row.admin_permissions)
-    ? (row.admin_permissions as Array<{ permission?: string }>)
-        .map((p) => p.permission)
-        .filter((p): p is AdminFeatureKey => Boolean(p))
-    : []
-  const specRows = Array.isArray(row.technician_specializations)
-    ? (row.technician_specializations as Array<{ category?: string; status?: string }>)
-    : []
-
   const avatarPosition = normalizeAvatarPosition({
     x: Number(row.avatar_offset_x ?? 50),
     y: Number(row.avatar_offset_y ?? 50),
     zoom: Number(row.avatar_zoom ?? 1),
   })
 
+  const rawRole = (USER_ROLES as readonly string[]).includes(String(row.user_type))
+    ? (row.user_type as UserRole)
+    : 'customer'
+
   return {
     ...(row as unknown as UserWithRole),
-    branch_location: extractBranchName(row.service_branches, row.branch_id),
+    user_type: rawRole,
+    branch_location: typeof row.branch_location === 'string' ? row.branch_location : null,
     avatar_position: avatarPosition,
-    admin_permissions: permRows.length > 0 ? permRows : null,
-    specializations: specRows
-      .filter((s) => s.status === 'assigned' && s.category)
-      .map((s) => s.category as string),
-    proposed_specializations: specRows
-      .filter((s) => s.status === 'proposed' && s.category)
-      .map((s) => s.category as string),
+    admin_permissions:
+      Array.isArray(row.admin_permissions) && row.admin_permissions.length > 0
+        ? (row.admin_permissions as AdminFeatureKey[])
+        : null,
+    specializations: Array.isArray(row.specializations)
+      ? (row.specializations as string[])
+      : [],
+    proposed_specializations: Array.isArray(row.proposed_specializations)
+      ? (row.proposed_specializations as string[])
+      : [],
     is_system_admin: Boolean(row.is_system_admin),
-    user_types: Array.isArray(userTypes)
-      ? (userTypes[0] ?? null)
-      : ((userTypes as UserWithRole['user_types']) ?? null),
   }
 }
 
@@ -130,30 +107,17 @@ export async function searchAdminUsersAction(
 
   let builder = supabase.from('users').select(USER_PUBLIC_COLUMNS, { count: 'exact' })
 
-  const roles = (params.roles ?? []).filter(
-    (r): r is keyof typeof USER_TYPE_IDS => r in USER_TYPE_IDS
+  const roles = (params.roles ?? []).filter((r): r is UserRole =>
+    (USER_ROLES as readonly string[]).includes(r)
   )
   if (roles.length > 0) {
-    builder = builder.in(
-      'user_type_id',
-      roles.map((r) => USER_TYPE_IDS[r])
-    )
+    builder = builder.in('user_type', roles)
   }
 
   for (const token of tokenizeSearch(params.query)) {
-    const matchedBranches = findMatchingBranchIds(token)
-    const orParts = [
-      `user_id.ilike.%${token}%`,
-      `first_name.ilike.%${token}%`,
-      `last_name.ilike.%${token}%`,
-      `email.ilike.%${token}%`,
-      `phone.ilike.%${token}%`,
-      `address_city.ilike.%${token}%`,
-    ]
-    if (matchedBranches.length > 0) {
-      orParts.push(`branch_id.in.(${matchedBranches.join(',')})`)
-    }
-    builder = builder.or(orParts.join(','))
+    builder = builder.or(
+      `user_id.ilike.%${token}%,first_name.ilike.%${token}%,last_name.ilike.%${token}%,email.ilike.%${token}%,phone.ilike.%${token}%,address_city.ilike.%${token}%,branch_location.ilike.%${token}%`
+    )
   }
 
   const { data, count } = await builder
@@ -220,7 +184,7 @@ export async function searchAdminAppliancesAction(
     let userLookup = supabase
       .from('users')
       .select('user_id')
-      .eq('user_type_id', USER_TYPE_IDS.customer)
+      .eq('user_type', 'customer')
       .limit(100)
 
     for (const token of tokens) {
@@ -259,7 +223,7 @@ export async function searchAdminAppliancesAction(
   if (customerIds.length > 0) {
     const { data: owners } = await supabase
       .from('users')
-      .select('user_id, first_name, last_name, email, branch_id, service_branches(branch_name)')
+      .select('user_id, first_name, last_name, email, branch_location')
       .in('user_id', customerIds)
 
     for (const owner of owners ?? []) {
@@ -269,7 +233,7 @@ export async function searchAdminAppliancesAction(
         first_name: String(o.first_name ?? ''),
         last_name: String(o.last_name ?? ''),
         email: String(o.email ?? ''),
-        branch_location: extractBranchName(o.service_branches, o.branch_id),
+        branch_location: typeof o.branch_location === 'string' ? o.branch_location : null,
       }
     }
   }
@@ -321,37 +285,16 @@ export async function searchAdminTechniciansAction(
   let builder = supabase
     .from('users')
     .select(USER_PUBLIC_COLUMNS, { count: 'exact' })
-    .eq('user_type_id', USER_TYPE_IDS.technician)
+    .eq('user_type', 'technician')
 
   if (params.specializations && params.specializations.length > 0) {
-    const { data: specMatches } = await supabase
-      .from('technician_specializations')
-      .select('technician_id')
-      .eq('status', 'assigned')
-      .in('category', params.specializations)
-
-    const matchingTechIds = Array.from(
-      new Set((specMatches ?? []).map((s) => s.technician_id as string).filter(Boolean))
-    )
-    if (matchingTechIds.length === 0) {
-      return { rows: [], statsByTechId: {}, totalCount: 0, page, pageSize }
-    }
-    builder = builder.in('user_id', matchingTechIds)
+    builder = builder.overlaps('specializations', params.specializations)
   }
 
   for (const token of tokenizeSearch(params.query)) {
-    const matchedBranches = findMatchingBranchIds(token)
-    const orParts = [
-      `user_id.ilike.%${token}%`,
-      `first_name.ilike.%${token}%`,
-      `last_name.ilike.%${token}%`,
-      `nickname.ilike.%${token}%`,
-      `certification_no.ilike.%${token}%`,
-    ]
-    if (matchedBranches.length > 0) {
-      orParts.push(`branch_id.in.(${matchedBranches.join(',')})`)
-    }
-    builder = builder.or(orParts.join(','))
+    builder = builder.or(
+      `user_id.ilike.%${token}%,first_name.ilike.%${token}%,last_name.ilike.%${token}%,nickname.ilike.%${token}%,certification_no.ilike.%${token}%,branch_location.ilike.%${token}%`
+    )
   }
 
   const { data, count } = await builder
@@ -537,7 +480,9 @@ export async function searchAdminRepairsAction(
   }
   if (params.branches && params.branches.length > 0) {
     const branchList = params.branches.map((b) => `"${b.replace(/"/g, '')}"`).join(',')
-    builder = builder.or(`customer_branch.in.(${branchList}),technician_branch.in.(${branchList})`)
+    builder = builder.or(
+      `customer_branch.in.(${branchList}),technician_branch.in.(${branchList}),service_branch.in.(${branchList})`
+    )
   }
   if (params.dateFrom) {
     builder = builder.gte('scheduled_date', params.dateFrom)
@@ -1070,9 +1015,9 @@ export async function lookupCustomersAction(query = ''): Promise<ComboboxOption[
   let builder = supabase
     .from('users')
     .select(
-      'user_id, first_name, last_name, email, phone, branch_id, service_branches(branch_name), address_street, address_barangay, address_city, address_province, address_zip_code'
+      'user_id, first_name, last_name, email, phone, branch_location, address_street, address_barangay, address_city, address_province, address_zip_code'
     )
-    .eq('user_type_id', USER_TYPE_IDS.customer)
+    .eq('user_type', 'customer')
     .eq('is_active', true)
     .limit(25)
 
@@ -1084,13 +1029,11 @@ export async function lookupCustomersAction(query = ''): Promise<ComboboxOption[
 
   const { data } = await builder.order('created_at', { ascending: false })
   return (data ?? []).map((u) => {
-    const row = u as Record<string, unknown>
-    const branchLocation = extractBranchName(row.service_branches, row.branch_id)
     return {
       value: u.user_id,
       label: `${u.first_name} ${u.last_name}`.trim(),
       sublabel: `${u.user_id} · ${u.email}${u.phone ? ` · ${u.phone}` : ''}`,
-      keywords: [branchLocation ?? '', u.address_city ?? '', u.address_street ?? ''].join(' '),
+      keywords: [u.branch_location ?? '', u.address_city ?? '', u.address_street ?? ''].join(' '),
     }
   })
 }
@@ -1152,22 +1095,14 @@ export async function lookupActiveTechniciansAction(query = ''): Promise<UserWit
   let builder = supabase
     .from('users')
     .select(USER_PUBLIC_COLUMNS)
-    .eq('user_type_id', USER_TYPE_IDS.technician)
+    .eq('user_type', 'technician')
     .eq('is_active', true)
     .limit(30)
 
   for (const token of tokenizeSearch(query)) {
-    const matchedBranches = findMatchingBranchIds(token)
-    const orParts = [
-      `user_id.ilike.%${token}%`,
-      `first_name.ilike.%${token}%`,
-      `last_name.ilike.%${token}%`,
-      `nickname.ilike.%${token}%`,
-    ]
-    if (matchedBranches.length > 0) {
-      orParts.push(`branch_id.in.(${matchedBranches.join(',')})`)
-    }
-    builder = builder.or(orParts.join(','))
+    builder = builder.or(
+      `user_id.ilike.%${token}%,first_name.ilike.%${token}%,last_name.ilike.%${token}%,nickname.ilike.%${token}%,branch_location.ilike.%${token}%`
+    )
   }
 
   const { data } = await builder.order('first_name', { ascending: true })

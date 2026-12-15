@@ -44,6 +44,7 @@ import {
   PAYMENT_METHODS,
   REPAIR_PRIORITIES,
   REPAIR_STATUSES,
+  SERVICE_BRANCHES,
   SERVICE_TYPES,
   TICKET_SOURCES,
   TICKET_SOURCE_LABELS,
@@ -154,6 +155,13 @@ function TicketDispatchDrawerBody({
   const [aptRemarks, setAptRemarks] = React.useState(
     () => appointment?.remarks ?? ticket.appointment_remarks ?? ''
   )
+  const [aptBranch, setAptBranch] = React.useState(
+    () =>
+      appointment?.branch_name ??
+      ticket.service_branch ??
+      ticket.customer_branch ??
+      SERVICE_BRANCHES[0]
+  )
 
   const initialSummary = getTicketPaymentSummary(ticket)
 
@@ -257,6 +265,9 @@ function TicketDispatchDrawerBody({
         appointment_status: nextStatus ?? aptStatus,
         scheduled_date: selectedDate,
         time_slot: selectedSlot,
+        branch_name: (SERVICE_BRANCHES as readonly string[]).includes(aptBranch)
+          ? (aptBranch as (typeof SERVICE_BRANCHES)[number])
+          : undefined,
         remarks: aptRemarks,
       })
       if (result.success) {
@@ -541,6 +552,25 @@ function TicketDispatchDrawerBody({
                       </Select>
                     </div>
                     <div className="space-y-1.5">
+                      <Label htmlFor="drawer-apt-branch">Service Branch</Label>
+                      <Select
+                        value={aptBranch}
+                        disabled={isClosed}
+                        onValueChange={(v) => setAptBranch(v)}
+                      >
+                        <SelectTrigger id="drawer-apt-branch">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {SERVICE_BRANCHES.map((branch) => (
+                            <SelectItem key={branch} value={branch}>
+                              {branch}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1.5 sm:col-span-2">
                       <Label htmlFor="drawer-apt-remarks">Gate / Arrival Remarks</Label>
                       <Input
                         id="drawer-apt-remarks"

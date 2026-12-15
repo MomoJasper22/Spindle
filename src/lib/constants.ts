@@ -103,18 +103,6 @@ export const SERVICE_BRANCH_DETAILS: readonly ServiceBranchDetail[] = [
   },
 ] as const
 
-export function getBranchIdByName(branchName?: string | null): string | null {
-  if (!branchName) return null
-  const match = SERVICE_BRANCH_DETAILS.find((b) => b.branch_name === branchName.trim())
-  return match?.branch_id ?? null
-}
-
-export function getBranchNameById(branchId?: string | null): string | null {
-  if (!branchId) return null
-  const match = SERVICE_BRANCH_DETAILS.find((b) => b.branch_id === branchId.trim())
-  return match?.branch_name ?? null
-}
-
 export function formatBranchWalkInAddress(branch: {
   walk_in_street: string
   walk_in_barangay: string
@@ -380,13 +368,9 @@ export function getApplianceDisplayName(input: {
   return `${brand} ${category}`.trim() || 'Registered Appliance'
 }
 
-export const USER_TYPE_IDS = {
-  customer: 'UTP-CUST',
-  technician: 'UTP-TECH',
-  admin: 'UTP-ADMIN',
-} as const
+export const USER_ROLES = ['customer', 'technician', 'admin'] as const
 
-export type UserRole = keyof typeof USER_TYPE_IDS
+export type UserRole = (typeof USER_ROLES)[number]
 
 export const ADMIN_FEATURES = [
   {

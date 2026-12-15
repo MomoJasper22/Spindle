@@ -9,8 +9,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { requireRole } from '@/lib/auth/session'
 import { getManilaTodayISO, normalizePHPhone } from '@/lib/formatters'
 import {
+  SERVICE_BRANCHES,
   getApplianceDisplayName,
-  getBranchIdByName,
   getDefaultApplianceIcon,
   getServiceBookingFeePhp,
   getServiceFullPricePhp,
@@ -446,6 +446,7 @@ export async function createBookingCheckoutAction(
 
     const { error: aptInsertErr } = await admin.from('appointments').insert({
       ticket_id: createdTicketId,
+      branch_name: profile.branch_location ?? SERVICE_BRANCHES[1],
       time_slot: parsed.data.time_slot,
       appointment_status: 'requested',
       remarks: parsed.data.remarks?.trim() || null,
@@ -895,7 +896,7 @@ export async function updateCustomerProfileAction(
       middle_name: parsed.data.middle_name?.trim() || null,
       last_name: parsed.data.last_name.trim(),
       phone: normalizePHPhone(parsed.data.phone),
-      branch_id: getBranchIdByName(parsed.data.branch_location),
+      branch_location: parsed.data.branch_location,
       address_street: parsed.data.address_street.trim(),
       address_barangay: parsed.data.address_barangay.trim(),
       address_city: parsed.data.address_city.trim(),

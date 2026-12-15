@@ -74,7 +74,7 @@ interface UsersPanelProps {
 const PAGE_SIZE = 10
 
 function getAdminScopeBadge(user: UserWithRole) {
-  const role = user.user_types?.type_name
+  const role = user.user_type
   if (role !== 'admin') return null
   if (user.is_system_admin) {
     return (
@@ -221,7 +221,7 @@ export function UsersPanel({
   }
 
   function openEdit(user: UserWithRole) {
-    const role = user.user_types?.type_name ?? 'customer'
+    const role = user.user_type ?? 'customer'
     const isLimited = role === 'admin' && Array.isArray(user.admin_permissions)
     setEditAccessMode(isLimited ? 'limited' : 'full')
     setShowEditPassword(false)
@@ -275,7 +275,7 @@ export function UsersPanel({
 
   function onEditSubmit(values: AdminUpdateUserInput) {
     const isSelf = editingUser?.user_id === currentAdminId
-    const lockedRole = editingUser?.user_types?.type_name ?? 'customer'
+    const lockedRole = editingUser?.user_type ?? 'customer'
     const keepCritical = !isActingFullAdmin || Boolean(editingUser?.is_system_admin) || isSelf
 
     const payload: AdminUpdateUserInput = keepCritical
@@ -523,11 +523,11 @@ export function UsersPanel({
           <>
             <div className="space-y-3 md:hidden">
               {rows.map((user) => {
-                const role = user.user_types?.type_name ?? 'customer'
+                const role = user.user_type ?? 'customer'
                 const isSelf = user.user_id === currentAdminId
                 const isTargetSystemAdmin = Boolean(user.is_system_admin)
-                const isTargetFullAdmin = user.user_type_id === 'UTP-ADMIN' && !user.admin_permissions
-                const isTargetAnyAdmin = user.user_type_id === 'UTP-ADMIN'
+                const isTargetFullAdmin = user.user_type === 'admin' && !user.admin_permissions
+                const isTargetAnyAdmin = user.user_type === 'admin'
                 const canEditRow = isActingFullAdmin
                   ? !(isTargetSystemAdmin && !currentAdminIsSystemAdmin)
                   : !isTargetSystemAdmin && !isTargetFullAdmin && !isSelf
@@ -611,11 +611,11 @@ export function UsersPanel({
                 </TableHeader>
                 <TableBody>
                   {rows.map((user) => {
-                    const role = user.user_types?.type_name ?? 'customer'
+                    const role = user.user_type ?? 'customer'
                     const isSelf = user.user_id === currentAdminId
                     const isTargetSystemAdmin = Boolean(user.is_system_admin)
-                    const isTargetFullAdmin = user.user_type_id === 'UTP-ADMIN' && !user.admin_permissions
-                    const isTargetAnyAdmin = user.user_type_id === 'UTP-ADMIN'
+                    const isTargetFullAdmin = user.user_type === 'admin' && !user.admin_permissions
+                    const isTargetAnyAdmin = user.user_type === 'admin'
                     const canEditRow = isActingFullAdmin
                       ? !(isTargetSystemAdmin && !currentAdminIsSystemAdmin)
                       : !isTargetSystemAdmin && !isTargetFullAdmin && !isSelf

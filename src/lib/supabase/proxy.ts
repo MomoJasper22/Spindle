@@ -1,6 +1,6 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
-import { ADMIN_FEATURES, type AdminFeatureKey, type UserRole } from '@/lib/constants'
+import { ADMIN_FEATURES, USER_ROLES, type AdminFeatureKey, type UserRole } from '@/lib/constants'
 
 function getAdminDefaultPath(permissions: AdminFeatureKey[] | null | undefined): string {
   if (!permissions) return '/admin/dashboard'
@@ -108,14 +108,13 @@ export async function updateSession(request: NextRequest): Promise<NextResponse>
 
   const { data: profile } = await supabase
     .from('users')
-    .select('user_id, is_onboarded, is_active, user_types(type_name), admin_permissions(permission)')
+    .select('user_id, is_onboarded, is_active, user_type, admin_permissions')
     .eq('auth_user_id', authUserId)
     .maybeSingle()
 
-  const rawUserTypes = profile?.user_types as unknown
-  const rawRole = Array.isArray(rawUserTypes)
-    ? (rawUserTypes[0] as { type_name?: UserRole } | undefined)?.type_name
-    : (rawUserTypes as { type_name?: UserRole } | null)?.type_name
+  const rawRole = (USER_ROLES as readonly string[]).includes(String(profile?.user_type))
+    ? (profile?.user_type as UserRole)
+    : null
 
   // Inactive or unlinked users are signed out and blocked
   if (!profile || !profile.is_active || !rawRole) {
@@ -135,12 +134,10 @@ export async function updateSession(request: NextRequest): Promise<NextResponse>
     return supabaseResponse
   }
 
-  const permRows = Array.isArray(profile.admin_permissions)
-    ? (profile.admin_permissions as Array<{ permission?: string }>)
-        .map((p) => p.permission)
-        .filter((p): p is AdminFeatureKey => Boolean(p))
-    : []
-  const adminPermissions = permRows.length > 0 ? permRows : null
+  const adminPermissions =
+    Array.isArray(profile.admin_permissions) && profile.admin_permissions.length > 0
+      ? (profile.admin_permissions as AdminFeatureKey[])
+      : null
   const roleHome = getRoleHomePath(rawRole, adminPermissions)
 
   if (isOnboardingRoute || isAuthRoute) {

@@ -748,7 +748,7 @@ export function AdminRepairsPanel({
                           {t.customer_first_name} {t.customer_last_name}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                          {getApplianceDisplayName(t)} &middot; {t.customer_branch || '—'}
+                          {getApplianceDisplayName(t)} &middot; {t.service_branch || t.customer_branch || '—'}
                         </p>
                       </div>
                       <div className="flex flex-col items-end gap-1">
@@ -813,7 +813,7 @@ export function AdminRepairsPanel({
                     const visitDate = apt?.scheduled_date ?? t.scheduled_date
                     const timeSlot = apt?.time_slot ?? t.time_slot
                     const aptStatus = apt?.appointment_status ?? t.appointment_status
-                    const address = apt?.service_address ?? t.service_address ?? t.customer_branch
+                    const address = apt?.service_address ?? t.service_address ?? t.service_branch ?? t.customer_branch
                     return (
                       <TableRow key={t.ticket_id}>
                         <TableCell className="px-2 py-2.5 min-w-0">

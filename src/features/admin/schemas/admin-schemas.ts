@@ -117,6 +117,7 @@ export const adminUpdateAppointmentSchema = z.object({
   appointment_status: z.enum(APPOINTMENT_STATUSES),
   scheduled_date: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Select a valid date.'),
   time_slot: z.enum(TIME_SLOTS),
+  branch_name: z.enum(SERVICE_BRANCHES).optional(),
   remarks: z.string().trim().max(500).optional().or(z.literal('')),
 })
 
@@ -153,6 +154,7 @@ export const adminCreateRepairSchema = z
       .max(1000),
     scheduled_date: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Select a valid scheduled date.'),
     time_slot: z.enum(TIME_SLOTS),
+    branch_name: z.enum(SERVICE_BRANCHES).optional(),
     remarks: z.string().trim().max(500).optional().or(z.literal('')),
     technician_id: z.string().trim().optional().or(z.literal('')),
     estimated_cost_php: z.number().min(0, 'Estimated cost cannot be negative.').max(1000000),

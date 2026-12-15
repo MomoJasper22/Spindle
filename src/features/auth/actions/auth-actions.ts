@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getRoleHomePath } from '@/lib/auth/session'
-import { USER_TYPE_IDS, type AdminFeatureKey, type UserRole } from '@/lib/constants'
+import { USER_ROLES, type AdminFeatureKey, type UserRole } from '@/lib/constants'
 import { formatAppError, logServerError } from '@/lib/errors'
 import { loginSchema, signupSchema, type LoginInput, type SignupInput } from '../schemas/auth-schemas'
 
@@ -40,7 +40,7 @@ export async function signInAction(input: LoginInput): Promise<AuthActionResult>
   const admin = createAdminClient()
   const { data: profile, error: profileError } = await admin
     .from('users')
-    .select('user_id, is_onboarded, is_active, user_types(type_name), admin_permissions(permission)')
+    .select('user_id, is_onboarded, is_active, user_type, admin_permissions')
     .eq('auth_user_id', authData.user.id)
     .maybeSingle()
 
@@ -60,9 +60,9 @@ export async function signInAction(input: LoginInput): Promise<AuthActionResult>
     }
   }
 
-  const role = Array.isArray(profile.user_types)
-    ? profile.user_types[0]?.type_name
-    : (profile.user_types as { type_name?: UserRole } | null)?.type_name
+  const resolvedRole: UserRole = (USER_ROLES as readonly string[]).includes(String(profile.user_type))
+    ? (profile.user_type as UserRole)
+    : 'customer'
 
   updateTag(`user-profile:${authData.user.id}`)
 
@@ -70,13 +70,10 @@ export async function signInAction(input: LoginInput): Promise<AuthActionResult>
     redirect('/onboarding')
   }
 
-  const resolvedRole: UserRole = role ?? 'customer'
-  const permRows = Array.isArray(profile.admin_permissions)
-    ? (profile.admin_permissions as Array<{ permission?: string }>)
-        .map((p) => p.permission)
-        .filter((p): p is AdminFeatureKey => Boolean(p))
-    : []
-  const adminPermissions = permRows.length > 0 ? permRows : null
+  const adminPermissions =
+    Array.isArray(profile.admin_permissions) && profile.admin_permissions.length > 0
+      ? (profile.admin_permissions as AdminFeatureKey[])
+      : null
   redirect(getRoleHomePath(resolvedRole, { role: resolvedRole, admin_permissions: adminPermissions }))
 }
 
@@ -145,7 +142,7 @@ export async function signUpAction(input: SignupInput): Promise<AuthActionResult
       last_name: parsed.data.last_name.trim(),
       email,
       password: hashedPassword,
-      user_type_id: USER_TYPE_IDS.customer,
+      user_type: 'customer',
       is_onboarded: false,
       is_active: true,
     })

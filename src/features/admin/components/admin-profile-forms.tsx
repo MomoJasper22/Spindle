@@ -93,8 +93,8 @@ export function AdminProfileForms({ profile, canEditProfileDetails }: AdminProfi
               <span>Administrator Profile &amp; Managed Branch</span>
             </CardTitle>
             <div className="flex flex-wrap gap-2">
-              <Badge variant="default" className="font-mono">
-                {profile.user_type_id}
+              <Badge variant="default" className="font-mono uppercase">
+                {profile.user_type}
               </Badge>
               {profile.branch_location && (
                 <Badge variant="secondary">{profile.branch_location}</Badge>

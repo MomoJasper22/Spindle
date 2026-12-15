@@ -6,7 +6,7 @@ import { createClient } from '@/lib/supabase/server'
 import { normalizeAvatarPosition, type AvatarPosition } from '@/lib/avatar'
 import {
   ADMIN_FEATURES,
-  getBranchNameById,
+  USER_ROLES,
   type AdminFeatureKey,
   type UserRole,
 } from '@/lib/constants'
@@ -73,7 +73,7 @@ async function fetchUserProfileByAuthId(
   const { data: profile } = await supabase
     .from('users')
     .select(
-      'user_id, auth_user_id, first_name, last_name, middle_name, nickname, email, phone, user_type_id, branch_id, avatar_url, avatar_offset_x, avatar_offset_y, avatar_zoom, certification_no, is_system_admin, address_street, address_barangay, address_city, address_province, address_zip_code, is_onboarded, is_active, created_at, updated_at, user_types(type_name), service_branches(branch_name), admin_permissions(permission), technician_specializations(category, status)'
+      'user_id, auth_user_id, first_name, last_name, middle_name, nickname, email, phone, user_type, branch_location, specializations, proposed_specializations, admin_permissions, avatar_url, avatar_offset_x, avatar_offset_y, avatar_zoom, certification_no, is_system_admin, address_street, address_barangay, address_city, address_province, address_zip_code, is_onboarded, is_active, created_at, updated_at'
     )
     .eq('auth_user_id', authUserId)
     .maybeSingle()
@@ -82,34 +82,17 @@ async function fetchUserProfileByAuthId(
     return null
   }
 
-  const rawRole = Array.isArray(profile.user_types)
-    ? profile.user_types[0]?.type_name
-    : (profile.user_types as { type_name?: UserRole } | null)?.type_name
+  const rawRole = (USER_ROLES as readonly string[]).includes(String(profile.user_type))
+    ? (profile.user_type as UserRole)
+    : null
 
   if (!rawRole) {
     return null
   }
 
-  const {
-    user_types: _ignoredTypes,
-    service_branches: rawBranches,
-    admin_permissions: rawAdminPerms,
-    technician_specializations: rawTechSpecs,
-    ...rest
-  } = profile as unknown as Omit<
-    UserRow,
-    'branch_location' | 'admin_permissions' | 'specializations' | 'proposed_specializations'
-  > & {
-    user_types: unknown
-    service_branches: unknown
-    admin_permissions: unknown
-    technician_specializations: unknown
-  }
-  void _ignoredTypes
-
   let fallbackMetaPosition: unknown = null
   if (
-    (rest.avatar_offset_x === undefined || rest.avatar_offset_x === null) &&
+    (profile.avatar_offset_x === undefined || profile.avatar_offset_x === null) &&
     metaAvatarPositionJson
   ) {
     try {
@@ -120,49 +103,40 @@ async function fetchUserProfileByAuthId(
   }
 
   const rawAvatarPos =
-    rest.avatar_offset_x !== undefined &&
-    rest.avatar_offset_x !== null &&
-    Number.isFinite(Number(rest.avatar_offset_x))
+    profile.avatar_offset_x !== undefined &&
+    profile.avatar_offset_x !== null &&
+    Number.isFinite(Number(profile.avatar_offset_x))
       ? {
-          x: Number(rest.avatar_offset_x),
-          y: Number(rest.avatar_offset_y ?? 50),
-          zoom: Number(rest.avatar_zoom ?? 1),
+          x: Number(profile.avatar_offset_x),
+          y: Number(profile.avatar_offset_y ?? 50),
+          zoom: Number(profile.avatar_zoom ?? 1),
         }
       : fallbackMetaPosition
 
   const avatarPosition = normalizeAvatarPosition(rawAvatarPos)
 
-  const branchName = Array.isArray(rawBranches)
-    ? (rawBranches[0] as { branch_name?: string } | undefined)?.branch_name
-    : (rawBranches as { branch_name?: string } | null)?.branch_name
-  const branchLocation = branchName ?? getBranchNameById(rest.branch_id) ?? null
+  const adminPermissions =
+    Array.isArray(profile.admin_permissions) && profile.admin_permissions.length > 0
+      ? (profile.admin_permissions as AdminFeatureKey[])
+      : null
 
-  const permRows = Array.isArray(rawAdminPerms)
-    ? (rawAdminPerms as Array<{ permission?: string }>)
-        .map((p) => p.permission)
-        .filter((p): p is AdminFeatureKey => Boolean(p))
+  const specializations = Array.isArray(profile.specializations)
+    ? (profile.specializations as string[])
     : []
-  const adminPermissions = permRows.length > 0 ? permRows : null
-
-  const specRows = Array.isArray(rawTechSpecs)
-    ? (rawTechSpecs as Array<{ category?: string; status?: string }>)
+  const proposedSpecializations = Array.isArray(profile.proposed_specializations)
+    ? (profile.proposed_specializations as string[])
     : []
-  const specializations = specRows
-    .filter((s) => s.status === 'assigned' && s.category)
-    .map((s) => s.category as string)
-  const proposedSpecializations = specRows
-    .filter((s) => s.status === 'proposed' && s.category)
-    .map((s) => s.category as string)
 
   return {
-    ...rest,
-    branch_location: branchLocation,
+    ...(profile as unknown as UserRow),
+    user_type: rawRole,
+    branch_location: profile.branch_location ?? null,
     role: rawRole,
     avatar_position: avatarPosition,
     admin_permissions: adminPermissions,
     specializations,
     proposed_specializations: proposedSpecializations,
-    is_system_admin: Boolean(rest.is_system_admin),
+    is_system_admin: Boolean(profile.is_system_admin),
   }
 }
 

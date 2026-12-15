@@ -267,7 +267,7 @@ export async function getAdminDashboardSummary(): Promise<AdminDashboardSummary>
     supabase
       .from('users')
       .select('user_id', { count: 'exact', head: true })
-      .eq('user_type_id', 'UTP-TECH')
+      .eq('user_type', 'technician')
       .eq('is_active', true),
     supabase
       .from('customer_appliances')

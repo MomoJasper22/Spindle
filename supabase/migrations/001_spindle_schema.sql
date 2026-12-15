@@ -100,67 +100,10 @@ REVOKE ALL ON FUNCTION public.hash_password_bcrypt(TEXT) FROM PUBLIC, anon, auth
 GRANT EXECUTE ON FUNCTION public.hash_password_bcrypt(TEXT) TO service_role;
 
 -- ----------------------------------------------------------------------------
--- 3. Core Tables & Seed Lookup Data
+-- 3. Core Tables
 -- ----------------------------------------------------------------------------
 
--- 3.1 user_types
-CREATE TABLE public.user_types (
-  user_type_id VARCHAR(20) PRIMARY KEY,
-  type_name VARCHAR(30) UNIQUE NOT NULL CHECK (type_name IN ('customer', 'technician', 'admin')),
-  description TEXT,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-INSERT INTO public.user_types (user_type_id, type_name, description)
-VALUES
-  ('UTP-CUST', 'customer', 'Appliance owner and service customer'),
-  ('UTP-TECH', 'technician', 'Certified field service repair technician'),
-  ('UTP-ADMIN', 'admin', 'Operations administrator and dispatch manager')
-ON CONFLICT (user_type_id) DO NOTHING;
-
--- 3.1b service_branches (3NF branch lookup catalog with 1NF atomic address & hours)
-CREATE TABLE public.service_branches (
-  branch_id VARCHAR(20) PRIMARY KEY,
-  branch_name VARCHAR(100) UNIQUE NOT NULL,
-  region VARCHAR(60) NOT NULL,
-  walk_in_street VARCHAR(150) NOT NULL,
-  walk_in_barangay VARCHAR(100) NOT NULL,
-  walk_in_city VARCHAR(100) NOT NULL,
-  walk_in_province VARCHAR(100) NOT NULL,
-  contact_email VARCHAR(255) NOT NULL DEFAULT 'customersupport@spindle.com',
-  contact_phone VARCHAR(25) NOT NULL DEFAULT '09123456789',
-  walk_in_days VARCHAR(30) NOT NULL DEFAULT 'Mon-Sat',
-  opens_at TIME NOT NULL DEFAULT '08:00:00',
-  closes_at TIME NOT NULL DEFAULT '17:00:00',
-  is_active BOOLEAN NOT NULL DEFAULT TRUE,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  CONSTRAINT chk_service_branches_hours CHECK (opens_at < closes_at)
-);
-
-INSERT INTO public.service_branches (
-  branch_id,
-  branch_name,
-  region,
-  walk_in_street,
-  walk_in_barangay,
-  walk_in_city,
-  walk_in_province,
-  contact_email,
-  contact_phone,
-  walk_in_days,
-  opens_at,
-  closes_at
-)
-VALUES
-  ('BRN-MMN', 'Metro Manila - North (Quezon City)', 'Metro Manila', 'Timog Ave.', 'Sacred Heart', 'Quezon City', 'Metro Manila', 'customersupport@spindle.com', '09123456789', 'Mon-Sat', '08:00:00', '17:00:00'),
-  ('BRN-MMC', 'Metro Manila - Central (Makati / Pasig)', 'Metro Manila', 'Shaw Blvd.', 'Kapitolyo', 'Pasig City', 'Metro Manila', 'customersupport@spindle.com', '09123456789', 'Mon-Sat', '08:00:00', '17:00:00'),
-  ('BRN-MMS', 'Metro Manila - South (Alabang / Paranaque)', 'Metro Manila', 'Alabang-Zapote Rd.', 'Alabang', 'Muntinlupa City', 'Metro Manila', 'customersupport@spindle.com', '09123456789', 'Mon-Sat', '08:00:00', '17:00:00'),
-  ('BRN-CAL', 'CALABARZON Hub (Sta. Rosa, Laguna)', 'CALABARZON', 'Sta. Rosa - Tagaytay Rd.', 'Pulong Sta. Cruz', 'Sta. Rosa', 'Laguna', 'customersupport@spindle.com', '09123456789', 'Mon-Sat', '08:00:00', '17:00:00'),
-  ('BRN-CEB', 'Central Visayas Hub (Cebu City)', 'Central Visayas', 'Gorordo Ave.', 'Lahug', 'Cebu City', 'Cebu', 'customersupport@spindle.com', '09123456789', 'Mon-Sat', '08:00:00', '17:00:00'),
-  ('BRN-DAV', 'Southern Mindanao Hub (Davao City)', 'Davao Region', 'J.P. Laurel Ave.', 'Bajada', 'Davao City', 'Davao del Sur', 'customersupport@spindle.com', '09123456789', 'Mon-Sat', '08:00:00', '17:00:00')
-ON CONFLICT (branch_name) DO NOTHING;
-
--- 3.2 users (retains protected identity/password/phone/user_type_id/address_* + atomic avatar & branch_id FK)
+-- 3.1 users (retains protected identity/password/phone/address_* + consolidated role, branch, specializations & admin_permissions)
 CREATE TABLE public.users (
   user_id VARCHAR(20) PRIMARY KEY DEFAULT public.generate_alphanumeric_id('USR'),
   auth_user_id UUID UNIQUE REFERENCES auth.users(id) ON DELETE CASCADE,
@@ -171,8 +114,11 @@ CREATE TABLE public.users (
   email VARCHAR(255) UNIQUE NOT NULL,
   password VARCHAR(255) NOT NULL,
   phone VARCHAR(25),
-  user_type_id VARCHAR(20) NOT NULL REFERENCES public.user_types(user_type_id),
-  branch_id VARCHAR(20) CONSTRAINT fk_users_branch_id REFERENCES public.service_branches(branch_id) ON UPDATE CASCADE ON DELETE RESTRICT,
+  user_type VARCHAR(20) NOT NULL DEFAULT 'customer',
+  branch_location VARCHAR(100) NULL,
+  specializations TEXT[] NOT NULL DEFAULT '{}'::TEXT[],
+  proposed_specializations TEXT[] NOT NULL DEFAULT '{}'::TEXT[],
+  admin_permissions TEXT[] NULL,
   avatar_url TEXT NULL,
   avatar_offset_x NUMERIC(5,2) NOT NULL DEFAULT 50.00,
   avatar_offset_y NUMERIC(5,2) NOT NULL DEFAULT 50.00,
@@ -190,6 +136,70 @@ CREATE TABLE public.users (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT chk_users_password_nonempty CHECK (LENGTH(TRIM(password)) > 0),
   CONSTRAINT chk_users_email_normalized CHECK (email = LOWER(TRIM(email)) AND POSITION('@' IN email) > 1),
+  CONSTRAINT chk_users_user_type CHECK (user_type IN ('customer', 'technician', 'admin')),
+  CONSTRAINT chk_users_branch_location CHECK (
+    branch_location IS NULL
+    OR branch_location IN (
+      'Metro Manila - North (Quezon City)',
+      'Metro Manila - Central (Makati / Pasig)',
+      'Metro Manila - South (Alabang / Paranaque)',
+      'CALABARZON Hub (Sta. Rosa, Laguna)',
+      'Central Visayas Hub (Cebu City)',
+      'Southern Mindanao Hub (Davao City)'
+    )
+  ),
+  CONSTRAINT chk_users_specializations_valid CHECK (
+    specializations <@ ARRAY[
+      'Split-Type Aircon',
+      'Window-Type Aircon',
+      'Inverter Refrigerator',
+      'Front-Load Washing Machine',
+      'Top-Load Washing Machine',
+      'Gas / Induction Range',
+      'Commercial Chiller / Freezer',
+      'Microwave Oven',
+      'Water Dispenser',
+      'Television',
+      'Clothes Dryer',
+      'Electric Fan',
+      'Water Heater'
+    ]::TEXT[]
+  ),
+  CONSTRAINT chk_users_proposed_specializations_valid CHECK (
+    proposed_specializations <@ ARRAY[
+      'Split-Type Aircon',
+      'Window-Type Aircon',
+      'Inverter Refrigerator',
+      'Front-Load Washing Machine',
+      'Top-Load Washing Machine',
+      'Gas / Induction Range',
+      'Commercial Chiller / Freezer',
+      'Microwave Oven',
+      'Water Dispenser',
+      'Television',
+      'Clothes Dryer',
+      'Electric Fan',
+      'Water Heater'
+    ]::TEXT[]
+  ),
+  CONSTRAINT chk_users_admin_permissions_valid CHECK (
+    admin_permissions IS NULL
+    OR (
+      cardinality(admin_permissions) > 0
+      AND admin_permissions <@ ARRAY[
+        'dashboard',
+        'repairs',
+        'payments',
+        'revenue',
+        'technicians',
+        'appliances',
+        'users'
+      ]::TEXT[]
+    )
+  ),
+  CONSTRAINT chk_users_admin_permissions_role CHECK (
+    (user_type = 'admin' AND NOT is_system_admin) OR admin_permissions IS NULL
+  ),
   CONSTRAINT chk_users_phone_ph_format CHECK (
     phone IS NULL
     OR phone ~ '^(\+63\s?9\d{2}[\s-]?\d{3}[\s-]?\d{4}|09\d{2}[\s-]?\d{3}[\s-]?\d{4}|\+63\s?2[\s-]?\d{4}[\s-]?\d{4})$'
@@ -205,53 +215,7 @@ CREATE TRIGGER trg_users_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION public.set_updated_at();
 
--- 3.2b technician_specializations (1NF junction table)
-CREATE TABLE public.technician_specializations (
-  technician_id VARCHAR(20) NOT NULL REFERENCES public.users(user_id) ON DELETE CASCADE,
-  category VARCHAR(50) NOT NULL,
-  status VARCHAR(20) NOT NULL DEFAULT 'assigned',
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  PRIMARY KEY (technician_id, category),
-  CONSTRAINT chk_tech_spec_category CHECK (
-    category IN (
-      'Split-Type Aircon',
-      'Window-Type Aircon',
-      'Inverter Refrigerator',
-      'Front-Load Washing Machine',
-      'Top-Load Washing Machine',
-      'Gas / Induction Range',
-      'Commercial Chiller / Freezer',
-      'Microwave Oven',
-      'Water Dispenser',
-      'Television',
-      'Clothes Dryer',
-      'Electric Fan',
-      'Water Heater'
-    )
-  ),
-  CONSTRAINT chk_tech_spec_status CHECK (status IN ('assigned', 'proposed'))
-);
-
--- 3.2c admin_permissions (1NF junction table; 0 rows = full admin)
-CREATE TABLE public.admin_permissions (
-  admin_id VARCHAR(20) NOT NULL REFERENCES public.users(user_id) ON DELETE CASCADE,
-  permission VARCHAR(30) NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  PRIMARY KEY (admin_id, permission),
-  CONSTRAINT chk_admin_permissions_valid CHECK (
-    permission IN (
-      'dashboard',
-      'repairs',
-      'payments',
-      'revenue',
-      'technicians',
-      'appliances',
-      'users'
-    )
-  )
-);
-
--- 3.3 customer_appliances
+-- 3.2 customer_appliances
 CREATE TABLE public.customer_appliances (
   appliance_id VARCHAR(20) PRIMARY KEY DEFAULT public.generate_alphanumeric_id('APL'),
   customer_id VARCHAR(20) NOT NULL REFERENCES public.users(user_id) ON DELETE RESTRICT,
@@ -348,10 +312,21 @@ CREATE TRIGGER trg_repair_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION public.set_updated_at();
 
--- 3.7 appointments (strict 1:1 with repair; customer_id, technician_id, scheduled_date, and address read from repair/users)
+-- 3.4 appointments (strict 1:1 with repair + consolidated atomic service branch details)
 CREATE TABLE public.appointments (
   appointment_id VARCHAR(20) PRIMARY KEY DEFAULT public.generate_alphanumeric_id('APT'),
   ticket_id VARCHAR(20) NOT NULL REFERENCES public.repair(ticket_id) ON DELETE CASCADE,
+  branch_name VARCHAR(100) NOT NULL DEFAULT 'Metro Manila - Central (Makati / Pasig)',
+  branch_region VARCHAR(60) NOT NULL DEFAULT 'Metro Manila',
+  branch_street VARCHAR(150) NOT NULL DEFAULT 'Shaw Blvd.',
+  branch_barangay VARCHAR(100) NOT NULL DEFAULT 'Kapitolyo',
+  branch_city VARCHAR(100) NOT NULL DEFAULT 'Pasig City',
+  branch_province VARCHAR(100) NOT NULL DEFAULT 'Metro Manila',
+  branch_contact_email VARCHAR(255) NOT NULL DEFAULT 'customersupport@spindle.com',
+  branch_contact_phone VARCHAR(25) NOT NULL DEFAULT '09123456789',
+  branch_walk_in_days VARCHAR(30) NOT NULL DEFAULT 'Mon-Sat',
+  branch_opens_at TIME NOT NULL DEFAULT '08:00:00',
+  branch_closes_at TIME NOT NULL DEFAULT '17:00:00',
   time_slot VARCHAR(30) NOT NULL
     CHECK (time_slot IN ('08:00 AM - 10:00 AM', '10:00 AM - 12:00 PM', '01:00 PM - 03:00 PM', '03:00 PM - 05:00 PM')),
   appointment_status VARCHAR(30) NOT NULL DEFAULT 'requested'
@@ -359,13 +334,109 @@ CREATE TABLE public.appointments (
   remarks TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  CONSTRAINT uq_appointments_ticket_id UNIQUE (ticket_id)
+  CONSTRAINT uq_appointments_ticket_id UNIQUE (ticket_id),
+  CONSTRAINT chk_appointments_branch_name CHECK (
+    branch_name IN (
+      'Metro Manila - North (Quezon City)',
+      'Metro Manila - Central (Makati / Pasig)',
+      'Metro Manila - South (Alabang / Paranaque)',
+      'CALABARZON Hub (Sta. Rosa, Laguna)',
+      'Central Visayas Hub (Cebu City)',
+      'Southern Mindanao Hub (Davao City)'
+    )
+  ),
+  CONSTRAINT chk_appointments_branch_region CHECK (
+    branch_region IN ('Metro Manila', 'CALABARZON', 'Central Visayas', 'Davao Region')
+  ),
+  CONSTRAINT chk_appointments_branch_hours CHECK (branch_opens_at < branch_closes_at)
 );
 
 CREATE TRIGGER trg_appointments_updated_at
   BEFORE UPDATE ON public.appointments
   FOR EACH ROW
   EXECUTE FUNCTION public.set_updated_at();
+
+CREATE OR REPLACE FUNCTION public.populate_appointment_branch_details()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_branch_name VARCHAR(100);
+BEGIN
+  v_branch_name := NULLIF(TRIM(COALESCE(NEW.branch_name, '')), '');
+
+  IF v_branch_name IS NULL AND NEW.ticket_id IS NOT NULL THEN
+    SELECT u.branch_location
+    INTO v_branch_name
+    FROM public.repair r
+    JOIN public.users u ON u.user_id = r.customer_id
+    WHERE r.ticket_id = NEW.ticket_id;
+  END IF;
+
+  IF v_branch_name IS NULL OR v_branch_name NOT IN (
+    'Metro Manila - North (Quezon City)',
+    'Metro Manila - Central (Makati / Pasig)',
+    'Metro Manila - South (Alabang / Paranaque)',
+    'CALABARZON Hub (Sta. Rosa, Laguna)',
+    'Central Visayas Hub (Cebu City)',
+    'Southern Mindanao Hub (Davao City)'
+  ) THEN
+    v_branch_name := 'Metro Manila - Central (Makati / Pasig)';
+  END IF;
+
+  NEW.branch_name := v_branch_name;
+  NEW.branch_region := CASE v_branch_name
+    WHEN 'CALABARZON Hub (Sta. Rosa, Laguna)' THEN 'CALABARZON'
+    WHEN 'Central Visayas Hub (Cebu City)' THEN 'Central Visayas'
+    WHEN 'Southern Mindanao Hub (Davao City)' THEN 'Davao Region'
+    ELSE 'Metro Manila'
+  END;
+  NEW.branch_street := CASE v_branch_name
+    WHEN 'Metro Manila - North (Quezon City)' THEN 'Timog Ave.'
+    WHEN 'Metro Manila - South (Alabang / Paranaque)' THEN 'Alabang-Zapote Rd.'
+    WHEN 'CALABARZON Hub (Sta. Rosa, Laguna)' THEN 'Sta. Rosa - Tagaytay Rd.'
+    WHEN 'Central Visayas Hub (Cebu City)' THEN 'Gorordo Ave.'
+    WHEN 'Southern Mindanao Hub (Davao City)' THEN 'J.P. Laurel Ave.'
+    ELSE 'Shaw Blvd.'
+  END;
+  NEW.branch_barangay := CASE v_branch_name
+    WHEN 'Metro Manila - North (Quezon City)' THEN 'Sacred Heart'
+    WHEN 'Metro Manila - South (Alabang / Paranaque)' THEN 'Alabang'
+    WHEN 'CALABARZON Hub (Sta. Rosa, Laguna)' THEN 'Pulong Sta. Cruz'
+    WHEN 'Central Visayas Hub (Cebu City)' THEN 'Lahug'
+    WHEN 'Southern Mindanao Hub (Davao City)' THEN 'Bajada'
+    ELSE 'Kapitolyo'
+  END;
+  NEW.branch_city := CASE v_branch_name
+    WHEN 'Metro Manila - North (Quezon City)' THEN 'Quezon City'
+    WHEN 'Metro Manila - South (Alabang / Paranaque)' THEN 'Muntinlupa City'
+    WHEN 'CALABARZON Hub (Sta. Rosa, Laguna)' THEN 'Sta. Rosa'
+    WHEN 'Central Visayas Hub (Cebu City)' THEN 'Cebu City'
+    WHEN 'Southern Mindanao Hub (Davao City)' THEN 'Davao City'
+    ELSE 'Pasig City'
+  END;
+  NEW.branch_province := CASE v_branch_name
+    WHEN 'CALABARZON Hub (Sta. Rosa, Laguna)' THEN 'Laguna'
+    WHEN 'Central Visayas Hub (Cebu City)' THEN 'Cebu'
+    WHEN 'Southern Mindanao Hub (Davao City)' THEN 'Davao del Sur'
+    ELSE 'Metro Manila'
+  END;
+  NEW.branch_contact_email := COALESCE(NULLIF(TRIM(COALESCE(NEW.branch_contact_email, '')), ''), 'customersupport@spindle.com');
+  NEW.branch_contact_phone := COALESCE(NULLIF(TRIM(COALESCE(NEW.branch_contact_phone, '')), ''), '09123456789');
+  NEW.branch_walk_in_days := COALESCE(NULLIF(TRIM(COALESCE(NEW.branch_walk_in_days, '')), ''), 'Mon-Sat');
+  NEW.branch_opens_at := COALESCE(NEW.branch_opens_at, '08:00:00'::TIME);
+  NEW.branch_closes_at := COALESCE(NEW.branch_closes_at, '17:00:00'::TIME);
+
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_appointments_populate_branch
+  BEFORE INSERT OR UPDATE OF branch_name, ticket_id ON public.appointments
+  FOR EACH ROW
+  EXECUTE FUNCTION public.populate_appointment_branch_details();
 
 -- 3.8 payments (always linked to a repair ticket; online vs manual derived from paymongo_checkout_id IS NULL)
 CREATE TABLE public.payments (
@@ -431,9 +502,10 @@ CREATE TABLE public.notifications (
 -- ----------------------------------------------------------------------------
 
 -- users (auth_user_id and email already have implicit UNIQUE indexes)
-CREATE INDEX idx_users_user_type_active ON public.users (user_type_id, is_active);
-CREATE INDEX idx_users_type_active_created ON public.users (user_type_id, is_active, created_at DESC);
-CREATE INDEX idx_users_branch_id ON public.users (branch_id);
+CREATE INDEX idx_users_user_type_active ON public.users (user_type, is_active);
+CREATE INDEX idx_users_type_active_created ON public.users (user_type, is_active, created_at DESC);
+CREATE INDEX idx_users_branch_location ON public.users (branch_location);
+CREATE INDEX idx_users_specializations_gin ON public.users USING gin (specializations);
 CREATE INDEX idx_users_search_trgm
   ON public.users
   USING gin (
@@ -442,13 +514,10 @@ CREATE INDEX idx_users_search_trgm
       COALESCE(first_name, '') || ' ' ||
       COALESCE(last_name, '') || ' ' ||
       COALESCE(email, '') || ' ' ||
-      COALESCE(phone, '')
+      COALESCE(phone, '') || ' ' ||
+      COALESCE(branch_location, '')
     ) extensions.gin_trgm_ops
   );
-
--- junction tables
-CREATE INDEX idx_tech_specs_category_status ON public.technician_specializations (category, status, technician_id);
-CREATE INDEX idx_admin_permissions_permission ON public.admin_permissions (permission, admin_id);
 
 -- customer_appliances
 CREATE INDEX idx_customer_appliances_customer_id ON public.customer_appliances (customer_id);
@@ -487,6 +556,7 @@ CREATE INDEX idx_repair_search_trgm
 
 -- appointments (uq_appointments_ticket_id provides unique index on ticket_id)
 CREATE INDEX idx_appointments_status_slot ON public.appointments (appointment_status, time_slot);
+CREATE INDEX idx_appointments_branch_name ON public.appointments (branch_name);
 
 -- payments
 CREATE INDEX idx_payments_ticket_status ON public.payments (ticket_id, payment_status);
@@ -569,7 +639,7 @@ SELECT
   c.last_name AS customer_last_name,
   c.email AS customer_email,
   c.phone AS customer_phone,
-  cb.branch_name AS customer_branch,
+  c.branch_location AS customer_branch,
   c.address_street AS customer_address_street,
   c.address_barangay AS customer_address_barangay,
   c.address_city AS customer_address_city,
@@ -578,7 +648,7 @@ SELECT
   t.first_name AS technician_first_name,
   t.last_name AS technician_last_name,
   t.phone AS technician_phone,
-  tb.branch_name AS technician_branch,
+  t.branch_location AS technician_branch,
   a.brand AS appliance_brand,
   a.category AS appliance_category,
   a.model_number AS appliance_model_number,
@@ -613,12 +683,12 @@ SELECT
   a.purchase_date_unknown,
   r.service_fee_php,
   COALESCE(pay_agg.refund_requested_php, 0.00) AS refund_requested_php,
-  COALESCE(pay_agg.refunded_php, 0.00) AS refunded_php
+  COALESCE(pay_agg.refunded_php, 0.00) AS refunded_php,
+  ap.branch_name AS service_branch,
+  ap.branch_region AS branch_region
 FROM public.repair r
 JOIN public.users c ON c.user_id = r.customer_id
-LEFT JOIN public.service_branches cb ON cb.branch_id = c.branch_id
 LEFT JOIN public.users t ON t.user_id = r.technician_id
-LEFT JOIN public.service_branches tb ON tb.branch_id = t.branch_id
 JOIN public.customer_appliances a ON a.appliance_id = r.appliance_id
 LEFT JOIN public.appointments ap ON ap.ticket_id = r.ticket_id
 LEFT JOIN LATERAL (
@@ -668,7 +738,7 @@ SELECT
   c.first_name AS customer_first_name,
   c.last_name AS customer_last_name,
   c.phone AS customer_phone,
-  cb.branch_name AS customer_branch,
+  c.branch_location AS customer_branch,
   t.first_name AS technician_first_name,
   t.last_name AS technician_last_name,
   a.brand AS appliance_brand,
@@ -681,11 +751,21 @@ SELECT
   r.final_cost_php,
   a.appliance_name,
   a.purchase_date_unknown,
-  r.service_fee_php
+  r.service_fee_php,
+  ap.branch_name,
+  ap.branch_region,
+  ap.branch_street,
+  ap.branch_barangay,
+  ap.branch_city,
+  ap.branch_province,
+  ap.branch_contact_email,
+  ap.branch_contact_phone,
+  ap.branch_walk_in_days,
+  ap.branch_opens_at,
+  ap.branch_closes_at
 FROM public.appointments ap
 JOIN public.repair r ON r.ticket_id = ap.ticket_id
 JOIN public.users c ON c.user_id = r.customer_id
-LEFT JOIN public.service_branches cb ON cb.branch_id = c.branch_id
 LEFT JOIN public.users t ON t.user_id = r.technician_id
 JOIN public.customer_appliances a ON a.appliance_id = r.appliance_id;
 
@@ -709,7 +789,7 @@ SELECT
   r.final_cost_php,
   c.first_name AS customer_first_name,
   c.last_name AS customer_last_name,
-  cb.branch_name AS customer_branch,
+  c.branch_location AS customer_branch,
   rb.first_name AS received_by_first_name,
   rb.last_name AS received_by_last_name,
   a.brand AS appliance_brand,
@@ -731,11 +811,14 @@ SELECT
 FROM public.payments p
 JOIN public.repair r ON r.ticket_id = p.ticket_id
 JOIN public.users c ON c.user_id = r.customer_id
-LEFT JOIN public.service_branches cb ON cb.branch_id = c.branch_id
 LEFT JOIN public.users rb ON rb.user_id = p.received_by
 JOIN public.customer_appliances a ON a.appliance_id = r.appliance_id
 WHERE p.payment_status NOT IN ('awaiting_payment', 'expired')
   AND r.status <> 'awaiting_deposit';
+
+GRANT SELECT ON public.v_repair_details TO authenticated;
+GRANT SELECT ON public.v_appointment_details TO authenticated;
+GRANT SELECT ON public.v_payment_details TO authenticated;
 
 -- ----------------------------------------------------------------------------
 -- 6. Private RBAC & Ownership Helpers (SECURITY DEFINER, search_path = '')
@@ -762,22 +845,7 @@ STABLE
 SECURITY DEFINER
 SET search_path = ''
 AS $$
-  SELECT ut.type_name
-  FROM public.users u
-  JOIN public.user_types ut ON ut.user_type_id = u.user_type_id
-  WHERE u.auth_user_id = (select auth.uid())
-    AND u.is_active = TRUE
-  LIMIT 1;
-$$;
-
-CREATE OR REPLACE FUNCTION private.current_user_type_id()
-RETURNS VARCHAR(20)
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-  SELECT u.user_type_id
+  SELECT u.user_type
   FROM public.users u
   WHERE u.auth_user_id = (select auth.uid())
     AND u.is_active = TRUE
@@ -805,13 +873,9 @@ AS $$
     SELECT 1
     FROM public.users u
     WHERE u.user_id = COALESCE(p_user_id, private.current_user_id())
-      AND u.user_type_id = 'UTP-ADMIN'
+      AND u.user_type = 'admin'
       AND u.is_active = TRUE
-  )
-  AND NOT EXISTS (
-    SELECT 1
-    FROM public.admin_permissions ap
-    WHERE ap.admin_id = COALESCE(p_user_id, private.current_user_id())
+      AND u.admin_permissions IS NULL
   );
 $$;
 
@@ -829,24 +893,12 @@ AS $$
     SELECT 1
     FROM public.users u
     WHERE u.user_id = COALESCE(p_user_id, private.current_user_id())
-      AND u.user_type_id = 'UTP-ADMIN'
+      AND u.user_type = 'admin'
       AND u.is_active = TRUE
-  )
-  AND (
-    NOT EXISTS (
-      SELECT 1
-      FROM public.admin_permissions ap
-      WHERE ap.admin_id = COALESCE(p_user_id, private.current_user_id())
-    )
-    OR (
-      p_feature IS NOT NULL
-      AND EXISTS (
-        SELECT 1
-        FROM public.admin_permissions ap
-        WHERE ap.admin_id = COALESCE(p_user_id, private.current_user_id())
-          AND ap.permission = p_feature
+      AND (
+        u.admin_permissions IS NULL
+        OR (p_feature IS NOT NULL AND p_feature = ANY(u.admin_permissions))
       )
-    )
   );
 $$;
 
@@ -970,12 +1022,9 @@ BEGIN
   FOR v_admin IN
     SELECT u.user_id
     FROM public.users u
-    WHERE u.user_type_id = 'UTP-ADMIN'
+    WHERE u.user_type = 'admin'
       AND u.is_active = TRUE
-      AND NOT EXISTS (
-        SELECT 1 FROM public.admin_permissions ap
-        WHERE ap.admin_id = u.user_id
-      )
+      AND u.admin_permissions IS NULL
   LOOP
     INSERT INTO public.notifications (
       recipient_id,
@@ -1087,20 +1136,13 @@ BEGIN
   FOR v_admin IN
     SELECT u.user_id
     FROM public.users u
-    WHERE u.user_type_id = 'UTP-ADMIN'
+    WHERE u.user_type = 'admin'
       AND u.is_active = TRUE
       AND u.user_id <> COALESCE(p_actor_id, '')
       AND (
         p_required_feature IS NULL
-        OR NOT EXISTS (
-          SELECT 1 FROM public.admin_permissions ap
-          WHERE ap.admin_id = u.user_id
-        )
-        OR EXISTS (
-          SELECT 1 FROM public.admin_permissions ap
-          WHERE ap.admin_id = u.user_id
-            AND ap.permission = p_required_feature
-        )
+        OR u.admin_permissions IS NULL
+        OR p_required_feature = ANY(u.admin_permissions)
       )
   LOOP
     PERFORM private.create_notification(
@@ -1128,7 +1170,6 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION private.current_user_id() FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION private.current_user_role() FROM PUBLIC, anon;
-REVOKE EXECUTE ON FUNCTION private.current_user_type_id() FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION private.is_admin() FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION private.is_full_admin(VARCHAR) FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION private.has_admin_permission(TEXT, VARCHAR) FROM PUBLIC, anon;
@@ -1139,7 +1180,6 @@ REVOKE ALL ON FUNCTION private.notify_admins(VARCHAR, TEXT, VARCHAR, VARCHAR, VA
 
 GRANT EXECUTE ON FUNCTION private.current_user_id() TO authenticated;
 GRANT EXECUTE ON FUNCTION private.current_user_role() TO authenticated;
-GRANT EXECUTE ON FUNCTION private.current_user_type_id() TO authenticated;
 GRANT EXECUTE ON FUNCTION private.is_admin() TO authenticated;
 GRANT EXECUTE ON FUNCTION private.is_full_admin(VARCHAR) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION private.has_admin_permission(TEXT, VARCHAR) TO authenticated, service_role;
@@ -1176,34 +1216,48 @@ BEGIN
     IF NEW.user_id IS DISTINCT FROM OLD.user_id
        OR NEW.auth_user_id IS DISTINCT FROM OLD.auth_user_id
        OR NEW.email IS DISTINCT FROM OLD.email
-       OR NEW.user_type_id IS DISTINCT FROM OLD.user_type_id
+       OR NEW.user_type IS DISTINCT FROM OLD.user_type
        OR NEW.is_system_admin IS DISTINCT FROM OLD.is_system_admin
+       OR NEW.admin_permissions IS DISTINCT FROM OLD.admin_permissions
+       OR NEW.specializations IS DISTINCT FROM OLD.specializations
+       OR NEW.proposed_specializations IS DISTINCT FROM OLD.proposed_specializations
        OR NEW.certification_no IS DISTINCT FROM OLD.certification_no THEN
       RAISE EXCEPTION 'Forbidden: customers cannot modify account identity, role, or privileges.';
     END IF;
   END IF;
 
   IF v_role = 'technician' THEN
-    IF OLD.is_onboarded = TRUE AND (
-       NEW.user_id IS DISTINCT FROM OLD.user_id
+    IF OLD.is_onboarded = FALSE THEN
+      IF NEW.user_id IS DISTINCT FROM OLD.user_id
+         OR NEW.auth_user_id IS DISTINCT FROM OLD.auth_user_id
+         OR NEW.email IS DISTINCT FROM OLD.email
+         OR NEW.user_type IS DISTINCT FROM OLD.user_type
+         OR NEW.is_system_admin IS DISTINCT FROM OLD.is_system_admin
+         OR NEW.admin_permissions IS DISTINCT FROM OLD.admin_permissions
+         OR NEW.specializations IS DISTINCT FROM OLD.specializations THEN
+        RAISE EXCEPTION 'Forbidden: technicians cannot modify account identity, role, or assigned specializations during onboarding.';
+      END IF;
+    ELSIF NEW.user_id IS DISTINCT FROM OLD.user_id
        OR NEW.auth_user_id IS DISTINCT FROM OLD.auth_user_id
        OR NEW.first_name IS DISTINCT FROM OLD.first_name
        OR NEW.middle_name IS DISTINCT FROM OLD.middle_name
        OR NEW.last_name IS DISTINCT FROM OLD.last_name
        OR NEW.email IS DISTINCT FROM OLD.email
        OR NEW.phone IS DISTINCT FROM OLD.phone
-       OR NEW.branch_id IS DISTINCT FROM OLD.branch_id
+       OR NEW.branch_location IS DISTINCT FROM OLD.branch_location
        OR NEW.address_street IS DISTINCT FROM OLD.address_street
        OR NEW.address_barangay IS DISTINCT FROM OLD.address_barangay
        OR NEW.address_city IS DISTINCT FROM OLD.address_city
        OR NEW.address_province IS DISTINCT FROM OLD.address_province
        OR NEW.address_zip_code IS DISTINCT FROM OLD.address_zip_code
-       OR NEW.user_type_id IS DISTINCT FROM OLD.user_type_id
+       OR NEW.user_type IS DISTINCT FROM OLD.user_type
        OR NEW.is_onboarded IS DISTINCT FROM OLD.is_onboarded
        OR NEW.is_active IS DISTINCT FROM OLD.is_active
        OR NEW.is_system_admin IS DISTINCT FROM OLD.is_system_admin
-       OR NEW.certification_no IS DISTINCT FROM OLD.certification_no
-    ) THEN
+       OR NEW.admin_permissions IS DISTINCT FROM OLD.admin_permissions
+       OR NEW.specializations IS DISTINCT FROM OLD.specializations
+       OR NEW.proposed_specializations IS DISTINCT FROM OLD.proposed_specializations
+       OR NEW.certification_no IS DISTINCT FROM OLD.certification_no THEN
       RAISE EXCEPTION 'Forbidden: technicians may only edit their nickname and profile photo.';
     END IF;
   END IF;
@@ -1215,17 +1269,22 @@ BEGIN
     WHERE u.user_id = v_caller_id;
 
     v_caller_is_full := private.is_full_admin(v_caller_id);
-    v_target_is_full := (OLD.user_type_id = 'UTP-ADMIN' AND private.is_full_admin(OLD.user_id));
+    v_target_is_full := (OLD.user_type = 'admin' AND OLD.admin_permissions IS NULL);
 
     IF OLD.is_system_admin = TRUE AND NEW.is_system_admin = FALSE THEN
       RAISE EXCEPTION 'Forbidden: primary System Admin status cannot be revoked.';
     END IF;
 
+    IF OLD.is_system_admin = TRUE AND NEW.admin_permissions IS NOT NULL THEN
+      RAISE EXCEPTION 'Forbidden: the primary System Admin privileges cannot be restricted.';
+    END IF;
+
     IF OLD.is_system_admin = TRUE AND v_caller_id <> OLD.user_id AND NOT COALESCE(v_caller.is_system_admin, FALSE) THEN
       IF NEW.is_active IS DISTINCT FROM OLD.is_active
-         OR NEW.user_type_id IS DISTINCT FROM OLD.user_type_id
+         OR NEW.user_type IS DISTINCT FROM OLD.user_type
          OR NEW.email IS DISTINCT FROM OLD.email
-         OR NEW.password IS DISTINCT FROM OLD.password THEN
+         OR NEW.password IS DISTINCT FROM OLD.password
+         OR NEW.admin_permissions IS DISTINCT FROM OLD.admin_permissions THEN
         RAISE EXCEPTION 'Forbidden: critical fields of the primary System Admin cannot be modified.';
       END IF;
     END IF;
@@ -1239,13 +1298,16 @@ BEGIN
            OR NEW.last_name IS DISTINCT FROM OLD.last_name
            OR NEW.email IS DISTINCT FROM OLD.email
            OR NEW.phone IS DISTINCT FROM OLD.phone
-           OR NEW.branch_id IS DISTINCT FROM OLD.branch_id
+           OR NEW.branch_location IS DISTINCT FROM OLD.branch_location
            OR NEW.address_street IS DISTINCT FROM OLD.address_street
            OR NEW.address_barangay IS DISTINCT FROM OLD.address_barangay
            OR NEW.address_city IS DISTINCT FROM OLD.address_city
            OR NEW.address_province IS DISTINCT FROM OLD.address_province
            OR NEW.address_zip_code IS DISTINCT FROM OLD.address_zip_code
-           OR NEW.user_type_id IS DISTINCT FROM OLD.user_type_id
+           OR NEW.user_type IS DISTINCT FROM OLD.user_type
+           OR NEW.admin_permissions IS DISTINCT FROM OLD.admin_permissions
+           OR NEW.specializations IS DISTINCT FROM OLD.specializations
+           OR NEW.proposed_specializations IS DISTINCT FROM OLD.proposed_specializations
            OR NEW.is_onboarded IS DISTINCT FROM OLD.is_onboarded
            OR NEW.is_active IS DISTINCT FROM OLD.is_active
            OR NEW.is_system_admin IS DISTINCT FROM OLD.is_system_admin THEN
@@ -1260,8 +1322,9 @@ BEGIN
            OR NEW.auth_user_id IS DISTINCT FROM OLD.auth_user_id
            OR NEW.email IS DISTINCT FROM OLD.email
            OR NEW.password IS DISTINCT FROM OLD.password
-           OR NEW.user_type_id IS DISTINCT FROM OLD.user_type_id
+           OR NEW.user_type IS DISTINCT FROM OLD.user_type
            OR NEW.is_system_admin IS DISTINCT FROM OLD.is_system_admin
+           OR NEW.admin_permissions IS DISTINCT FROM OLD.admin_permissions
            OR NEW.is_active IS DISTINCT FROM OLD.is_active THEN
           RAISE EXCEPTION 'Forbidden: limited administrators cannot edit critical account, role, email, or status fields.';
         END IF;
@@ -1362,30 +1425,12 @@ CREATE TRIGGER trg_repair_sync_appointment
 -- 8. Row-Level Security (RLS)
 -- ----------------------------------------------------------------------------
 
-ALTER TABLE public.user_types ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.service_branches ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.technician_specializations ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.admin_permissions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.customer_appliances ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.repair ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.appointments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.payments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
-
--- user_types
-CREATE POLICY user_types_select_authenticated
-  ON public.user_types
-  FOR SELECT
-  TO authenticated
-  USING (TRUE);
-
--- service_branches
-CREATE POLICY service_branches_select_public
-  ON public.service_branches
-  FOR SELECT
-  TO anon, authenticated
-  USING (TRUE);
 
 -- users
 CREATE POLICY users_select_authorized
@@ -1402,7 +1447,7 @@ CREATE POLICY users_insert_admin
     (select private.is_admin())
     AND is_system_admin = FALSE
     AND (
-      user_type_id <> 'UTP-ADMIN'
+      user_type <> 'admin'
       OR (select private.is_full_admin())
     )
   );
@@ -1419,7 +1464,7 @@ CREATE POLICY users_update_self_or_admin
     (select private.is_admin())
     OR (
       auth_user_id = (select auth.uid())
-      AND user_type_id = (select private.current_user_type_id())
+      AND user_type = (select private.current_user_role())
     )
   );
 
@@ -1431,23 +1476,6 @@ CREATE POLICY users_delete_admin
     (select private.is_admin())
     AND is_system_admin = FALSE
     AND (select private.is_full_admin())
-  );
-
--- technician_specializations
-CREATE POLICY tech_specs_select_authorized
-  ON public.technician_specializations
-  FOR SELECT
-  TO authenticated
-  USING ((select private.can_view_user(technician_id)));
-
--- admin_permissions
-CREATE POLICY admin_permissions_select_authorized
-  ON public.admin_permissions
-  FOR SELECT
-  TO authenticated
-  USING (
-    (select private.is_admin())
-    OR admin_id = (select private.current_user_id())
   );
 
 -- customer_appliances
@@ -1730,7 +1758,8 @@ CREATE OR REPLACE FUNCTION public.rpc_create_repair_with_appointment(
   p_initial_payment_method VARCHAR(60) DEFAULT NULL,
   p_initial_payment_reference_no VARCHAR(100) DEFAULT NULL,
   p_initial_payment_remarks TEXT DEFAULT NULL,
-  p_verify_initial_payment BOOLEAN DEFAULT FALSE
+  p_verify_initial_payment BOOLEAN DEFAULT FALSE,
+  p_branch_name VARCHAR(100) DEFAULT NULL
 )
 RETURNS TABLE (
   ticket_id VARCHAR(20),
@@ -1761,6 +1790,7 @@ DECLARE
   v_slot_conflict_count INT;
   v_clean_ref VARCHAR(100);
   v_bill_cap NUMERIC(10,2);
+  v_branch_name VARCHAR(100);
 BEGIN
   v_caller_id := private.current_user_id();
   v_caller_role := private.current_user_role();
@@ -1793,7 +1823,7 @@ BEGIN
     RAISE EXCEPTION 'Validation error: scheduled date cannot be in the past.';
   END IF;
 
-  SELECT user_id, first_name, last_name, is_active
+  SELECT user_id, first_name, last_name, branch_location, is_active
   INTO v_customer
   FROM public.users
   WHERE user_id = p_customer_id
@@ -1854,14 +1884,13 @@ BEGIN
   v_final_cost := p_final_cost_php;
 
   IF p_technician_id IS NOT NULL AND TRIM(p_technician_id) <> '' THEN
-    SELECT u.user_id, u.first_name, u.last_name, u.is_active, ut.type_name
+    SELECT u.user_id, u.first_name, u.last_name, u.is_active, u.user_type
     INTO v_tech_user
     FROM public.users u
-    JOIN public.user_types ut ON ut.user_type_id = u.user_type_id
     WHERE u.user_id = p_technician_id
-    FOR UPDATE OF u;
+    FOR UPDATE;
 
-    IF NOT FOUND OR v_tech_user.is_active = FALSE OR v_tech_user.type_name <> 'technician' THEN
+    IF NOT FOUND OR v_tech_user.is_active = FALSE OR v_tech_user.user_type <> 'technician' THEN
       RAISE EXCEPTION 'Selected user % is not an active technician.', p_technician_id;
     END IF;
 
@@ -1925,13 +1954,21 @@ BEGIN
   )
   RETURNING public.repair.ticket_id INTO v_ticket_id;
 
+  v_branch_name := COALESCE(
+    NULLIF(TRIM(COALESCE(p_branch_name, '')), ''),
+    v_customer.branch_location,
+    'Metro Manila - Central (Makati / Pasig)'
+  );
+
   INSERT INTO public.appointments (
     ticket_id,
+    branch_name,
     time_slot,
     appointment_status,
     remarks
   ) VALUES (
     v_ticket_id,
+    v_branch_name,
     p_time_slot,
     v_apt_status,
     NULLIF(TRIM(COALESCE(p_remarks, '')), '')
@@ -2099,14 +2136,13 @@ BEGIN
 
   v_prev_tech_id := v_repair.technician_id;
 
-  SELECT u.user_id, u.first_name, u.last_name, u.is_active, ut.type_name
+  SELECT u.user_id, u.first_name, u.last_name, u.is_active, u.user_type
   INTO v_tech_user
   FROM public.users u
-  JOIN public.user_types ut ON ut.user_type_id = u.user_type_id
   WHERE u.user_id = p_technician_id
-  FOR UPDATE OF u;
+  FOR UPDATE;
 
-  IF NOT FOUND OR v_tech_user.is_active = FALSE OR v_tech_user.type_name <> 'technician' THEN
+  IF NOT FOUND OR v_tech_user.is_active = FALSE OR v_tech_user.user_type <> 'technician' THEN
     RAISE EXCEPTION 'Selected user % is not an active technician.', p_technician_id;
   END IF;
 
@@ -3495,7 +3531,7 @@ BEGIN
   SELECT COUNT(*)::INT
   INTO v_active_techs
   FROM public.users u
-  WHERE u.user_type_id = 'UTP-TECH'
+  WHERE u.user_type = 'technician'
     AND u.is_active = TRUE;
 
   SELECT COUNT(*)::INT
@@ -3732,219 +3768,9 @@ BEGIN
 END;
 $$;
 
--- 9.13 rpc_set_admin_permissions
-CREATE OR REPLACE FUNCTION public.rpc_set_admin_permissions(
-  p_admin_id VARCHAR(20),
-  p_permissions TEXT[] DEFAULT NULL
-)
-RETURNS INT
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public, extensions
-AS $$
-DECLARE
-  v_caller_id VARCHAR(20);
-  v_target RECORD;
-  v_valid_perms CONSTANT TEXT[] := ARRAY[
-    'dashboard',
-    'repairs',
-    'payments',
-    'revenue',
-    'technicians',
-    'appliances',
-    'users'
-  ];
-  v_clean TEXT[];
-  v_count INT := 0;
-BEGIN
-  IF (select auth.uid()) IS NOT NULL THEN
-    v_caller_id := private.current_user_id();
-    IF v_caller_id IS NULL OR NOT private.is_full_admin(v_caller_id) THEN
-      RAISE EXCEPTION 'Forbidden: only full-access administrators can update admin permissions.';
-    END IF;
-  END IF;
-
-  SELECT user_id, user_type_id, is_system_admin
-  INTO v_target
-  FROM public.users
-  WHERE user_id = p_admin_id
-  FOR UPDATE;
-
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'User % not found.', p_admin_id;
-  END IF;
-
-  IF v_target.user_type_id <> 'UTP-ADMIN' THEN
-    DELETE FROM public.admin_permissions WHERE admin_id = p_admin_id;
-    RETURN 0;
-  END IF;
-
-  v_clean := ARRAY(
-    SELECT DISTINCT TRIM(perm)
-    FROM UNNEST(COALESCE(p_permissions, '{}'::TEXT[])) AS perm
-    WHERE LENGTH(TRIM(perm)) > 0
-  );
-
-  IF v_target.is_system_admin = TRUE AND cardinality(v_clean) > 0 THEN
-    RAISE EXCEPTION 'Forbidden: the primary System Admin privileges cannot be restricted.';
-  END IF;
-
-  IF EXISTS (
-    SELECT 1 FROM UNNEST(v_clean) AS p
-    WHERE NOT (p = ANY(v_valid_perms))
-  ) THEN
-    RAISE EXCEPTION 'Validation error: invalid admin permission key supplied.';
-  END IF;
-
-  DELETE FROM public.admin_permissions WHERE admin_id = p_admin_id;
-
-  IF cardinality(v_clean) > 0 THEN
-    INSERT INTO public.admin_permissions (admin_id, permission)
-    SELECT p_admin_id, perm
-    FROM UNNEST(v_clean) AS perm
-    ON CONFLICT (admin_id, permission) DO NOTHING;
-    v_count := cardinality(v_clean);
-  END IF;
-
-  RETURN v_count;
-END;
-$$;
-
--- 9.14 rpc_set_technician_specializations
-CREATE OR REPLACE FUNCTION public.rpc_set_technician_specializations(
-  p_technician_id VARCHAR(20),
-  p_assigned TEXT[] DEFAULT NULL,
-  p_proposed TEXT[] DEFAULT NULL
-)
-RETURNS INT
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public, extensions
-AS $$
-DECLARE
-  v_caller_id VARCHAR(20);
-  v_caller_role VARCHAR(30);
-  v_target RECORD;
-  v_valid_cats CONSTANT TEXT[] := ARRAY[
-    'Split-Type Aircon',
-    'Window-Type Aircon',
-    'Inverter Refrigerator',
-    'Front-Load Washing Machine',
-    'Top-Load Washing Machine',
-    'Gas / Induction Range',
-    'Commercial Chiller / Freezer',
-    'Microwave Oven',
-    'Water Dispenser',
-    'Television',
-    'Clothes Dryer',
-    'Electric Fan',
-    'Water Heater'
-  ];
-  v_assigned_clean TEXT[];
-  v_proposed_clean TEXT[];
-  v_total INT := 0;
-BEGIN
-  SELECT user_id, user_type_id, is_onboarded
-  INTO v_target
-  FROM public.users
-  WHERE user_id = p_technician_id
-  FOR UPDATE;
-
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'User % not found.', p_technician_id;
-  END IF;
-
-  IF (select auth.uid()) IS NOT NULL THEN
-    v_caller_id := private.current_user_id();
-    v_caller_role := private.current_user_role();
-
-    IF v_caller_id IS NULL THEN
-      RAISE EXCEPTION 'Unauthorized: inactive or unauthenticated user.';
-    END IF;
-
-    IF v_caller_role = 'admin' THEN
-      IF NOT private.has_admin_permission('technicians', v_caller_id)
-         AND NOT private.has_admin_permission('users', v_caller_id) THEN
-        RAISE EXCEPTION 'Forbidden: you do not have permission to update technician specializations.';
-      END IF;
-    ELSIF v_caller_role = 'technician' AND v_caller_id = p_technician_id THEN
-      IF v_target.is_onboarded = TRUE OR p_assigned IS NOT NULL THEN
-        RAISE EXCEPTION 'Forbidden: appliance specializations are assigned by an administrator.';
-      END IF;
-    ELSE
-      RAISE EXCEPTION 'Forbidden: you cannot modify technician specializations.';
-    END IF;
-  END IF;
-
-  IF v_target.user_type_id <> 'UTP-TECH' THEN
-    DELETE FROM public.technician_specializations WHERE technician_id = p_technician_id;
-    RETURN 0;
-  END IF;
-
-  IF p_assigned IS NOT NULL THEN
-    v_assigned_clean := ARRAY(
-      SELECT DISTINCT TRIM(c)
-      FROM UNNEST(p_assigned) AS c
-      WHERE LENGTH(TRIM(c)) > 0
-    );
-
-    IF EXISTS (
-      SELECT 1 FROM UNNEST(v_assigned_clean) AS c
-      WHERE NOT (c = ANY(v_valid_cats))
-    ) THEN
-      RAISE EXCEPTION 'Validation error: invalid appliance specialization category.';
-    END IF;
-
-    DELETE FROM public.technician_specializations
-    WHERE technician_id = p_technician_id
-      AND status = 'assigned';
-
-    IF cardinality(v_assigned_clean) > 0 THEN
-      INSERT INTO public.technician_specializations (technician_id, category, status)
-      SELECT p_technician_id, c, 'assigned'
-      FROM UNNEST(v_assigned_clean) AS c
-      ON CONFLICT (technician_id, category) DO UPDATE
-      SET status = 'assigned';
-    END IF;
-  END IF;
-
-  IF p_proposed IS NOT NULL THEN
-    v_proposed_clean := ARRAY(
-      SELECT DISTINCT TRIM(c)
-      FROM UNNEST(p_proposed) AS c
-      WHERE LENGTH(TRIM(c)) > 0
-    );
-
-    IF EXISTS (
-      SELECT 1 FROM UNNEST(v_proposed_clean) AS c
-      WHERE NOT (c = ANY(v_valid_cats))
-    ) THEN
-      RAISE EXCEPTION 'Validation error: invalid proposed specialization category.';
-    END IF;
-
-    DELETE FROM public.technician_specializations
-    WHERE technician_id = p_technician_id
-      AND status = 'proposed';
-
-    IF cardinality(v_proposed_clean) > 0 THEN
-      INSERT INTO public.technician_specializations (technician_id, category, status)
-      SELECT p_technician_id, c, 'proposed'
-      FROM UNNEST(v_proposed_clean) AS c
-      ON CONFLICT (technician_id, category) DO NOTHING;
-    END IF;
-  END IF;
-
-  SELECT COUNT(*)::INT INTO v_total
-  FROM public.technician_specializations
-  WHERE technician_id = p_technician_id;
-
-  RETURN v_total;
-END;
-$$;
-
 REVOKE EXECUTE ON FUNCTION public.rpc_create_repair_with_appointment(
   VARCHAR, VARCHAR, VARCHAR, VARCHAR, TEXT, DATE, VARCHAR, TEXT,
-  VARCHAR, BOOLEAN, NUMERIC, NUMERIC, VARCHAR, NUMERIC, VARCHAR, VARCHAR, TEXT, BOOLEAN
+  VARCHAR, BOOLEAN, NUMERIC, NUMERIC, VARCHAR, NUMERIC, VARCHAR, VARCHAR, TEXT, BOOLEAN, VARCHAR
 ) FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.rpc_assign_technician_and_confirm_slot(VARCHAR, VARCHAR, DATE, VARCHAR) FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.rpc_record_and_verify_payment(VARCHAR, VARCHAR, VARCHAR, NUMERIC, INT, VARCHAR, TEXT, BOOLEAN) FROM PUBLIC, anon;
@@ -3957,12 +3783,10 @@ REVOKE EXECUTE ON FUNCTION public.rpc_admin_dashboard_summary() FROM PUBLIC, ano
 REVOKE EXECUTE ON FUNCTION public.rpc_admin_revenue_breakdown(
   DATE, DATE, TEXT, TEXT[], TEXT[], TEXT, TEXT, INT, INT
 ) FROM PUBLIC, anon;
-REVOKE EXECUTE ON FUNCTION public.rpc_set_admin_permissions(VARCHAR, TEXT[]) FROM PUBLIC, anon;
-REVOKE EXECUTE ON FUNCTION public.rpc_set_technician_specializations(VARCHAR, TEXT[], TEXT[]) FROM PUBLIC, anon;
 
 GRANT EXECUTE ON FUNCTION public.rpc_create_repair_with_appointment(
   VARCHAR, VARCHAR, VARCHAR, VARCHAR, TEXT, DATE, VARCHAR, TEXT,
-  VARCHAR, BOOLEAN, NUMERIC, NUMERIC, VARCHAR, NUMERIC, VARCHAR, VARCHAR, TEXT, BOOLEAN
+  VARCHAR, BOOLEAN, NUMERIC, NUMERIC, VARCHAR, NUMERIC, VARCHAR, VARCHAR, TEXT, BOOLEAN, VARCHAR
 ) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.rpc_assign_technician_and_confirm_slot(VARCHAR, VARCHAR, DATE, VARCHAR) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.rpc_record_and_verify_payment(VARCHAR, VARCHAR, VARCHAR, NUMERIC, INT, VARCHAR, TEXT, BOOLEAN) TO authenticated;
@@ -3975,8 +3799,6 @@ GRANT EXECUTE ON FUNCTION public.rpc_admin_dashboard_summary() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.rpc_admin_revenue_breakdown(
   DATE, DATE, TEXT, TEXT[], TEXT[], TEXT, TEXT, INT, INT
 ) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.rpc_set_admin_permissions(VARCHAR, TEXT[]) TO authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.rpc_set_technician_specializations(VARCHAR, TEXT[], TEXT[]) TO authenticated, service_role;
 
 REVOKE ALL ON FUNCTION public.rpc_finalize_paid_booking_checkout(VARCHAR, VARCHAR, VARCHAR) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.rpc_finalize_ticket_payment_checkout(VARCHAR, VARCHAR, VARCHAR, NUMERIC) FROM PUBLIC, anon, authenticated;
