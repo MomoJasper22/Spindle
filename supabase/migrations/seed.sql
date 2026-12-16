@@ -1,10 +1,10 @@
 BEGIN;
 DO $$
 DECLARE
-  v_customer_pw_hash TEXT := public.hash_password_bcrypt('@customer123');
-  v_tech_pw_hash TEXT := public.hash_password_bcrypt('@technician123');
-  v_admin_pw_hash TEXT := public.hash_password_bcrypt('@admin123');
-  v_sysadmin_pw_hash TEXT := public.hash_password_bcrypt('@systemadmin123');
+  v_customer_pw_hash TEXT := public.hash_password_bcrypt('@Customer123');
+  v_tech_pw_hash TEXT := public.hash_password_bcrypt('@Technician123');
+  v_admin_pw_hash TEXT := public.hash_password_bcrypt('@Admin123');
+  v_sysadmin_pw_hash TEXT := public.hash_password_bcrypt('@Systemadmin123');
 v_branches TEXT [] := ARRAY [
     'Metro Manila - North (Quezon City)',
     'Metro Manila - Central (Makati / Pasig)',
@@ -112,6 +112,8 @@ v_row_pw_hash TEXT;
 v_is_sys_admin BOOLEAN;
 v_main_admin_id VARCHAR(20);
 v_full_admin_id VARCHAR(20) := 'USR-0117SEED';
+v_instance_id UUID;
+v_auth_uid UUID;
 v_apl_id VARCHAR(20);
 v_cust_id VARCHAR(20);
 v_cat VARCHAR(50);
@@ -150,6 +152,15 @@ v_ntf_entity_id VARCHAR(20);
 v_ntf_read_at TIMESTAMPTZ;
 v_ntf_resolved_at TIMESTAMPTZ;
 BEGIN
+SELECT au.instance_id
+INTO v_instance_id
+FROM auth.users au
+LIMIT 1;
+
+IF v_instance_id IS NULL THEN
+  v_instance_id := '00000000-0000-0000-0000-000000000000'::UUID;
+END IF;
+
 SELECT u.user_id
 INTO v_main_admin_id
 FROM public.users u
@@ -161,7 +172,8 @@ IF v_main_admin_id IS NULL THEN
 END IF;
 
 -- --------------------------------------------------------------------------
--- 1. Seed 120 Users (95 customers, 20 technicians, 5 admins; auth_user_id = NULL)
+-- 1. Seed 120 Users in both auth.users (+ auth.identities) and public.users
+--    (95 customers, 20 technicians, 5 admins)
 -- --------------------------------------------------------------------------
 FOR i IN 1..120 LOOP
 v_user_id := 'USR-' || LPAD(i::TEXT, 4, '0') || 'SEED';
@@ -208,16 +220,39 @@ ELSE
   v_proposed_specs := '{}'::TEXT [];
   v_cert_no := NULL;
   IF i = 116 THEN
-    -- If systemadmin@spindle.com already exists under another user_id, keep it and skip duplicate insert
-    IF v_main_admin_id <> v_user_id THEN
-      CONTINUE;
-    END IF;
     v_first := 'System';
     v_last := 'Admin';
     v_admin_perms := NULL;
     v_is_sys_admin := TRUE;
     v_row_pw_hash := v_sysadmin_pw_hash;
     v_email := 'systemadmin@spindle.com';
+
+    -- If systemadmin@spindle.com already exists under a pre-existing user_id, update its auth + profile password
+    IF v_main_admin_id <> v_user_id THEN
+      SELECT u.auth_user_id
+      INTO v_auth_uid
+      FROM public.users u
+      WHERE u.user_id = v_main_admin_id;
+
+      IF v_auth_uid IS NOT NULL THEN
+        UPDATE auth.users
+        SET
+          encrypted_password = v_sysadmin_pw_hash,
+          email_confirmed_at = COALESCE(email_confirmed_at, NOW()),
+          updated_at = NOW()
+        WHERE id = v_auth_uid;
+      END IF;
+
+      UPDATE public.users
+      SET
+        password = v_sysadmin_pw_hash,
+        is_system_admin = TRUE,
+        admin_permissions = NULL,
+        updated_at = NOW()
+      WHERE user_id = v_main_admin_id;
+
+      CONTINUE;
+    END IF;
   ELSE
     v_is_sys_admin := FALSE;
     v_row_pw_hash := v_admin_pw_hash;
@@ -233,14 +268,137 @@ ELSE
   END IF;
 END IF;
 
--- Guard against email collision with any pre-existing non-seed accounts
-IF i <> 116 AND EXISTS (
-  SELECT 1
-  FROM public.users u
-  WHERE u.email = v_email
-    AND u.user_id <> v_user_id
+-- Guard against email collision with any pre-existing non-seed accounts in public.users or auth.users
+IF i <> 116 AND (
+  EXISTS (
+    SELECT 1
+    FROM public.users u
+    WHERE u.email = v_email
+      AND u.user_id <> v_user_id
+  )
+  OR EXISTS (
+    SELECT 1
+    FROM auth.users au
+    WHERE LOWER(au.email) = v_email
+      AND au.deleted_at IS NULL
+      AND NOT EXISTS (
+        SELECT 1
+        FROM public.users u2
+        WHERE u2.auth_user_id = au.id
+          AND u2.user_id = v_user_id
+      )
+  )
 ) THEN
   v_email := v_email_local || i::TEXT || '@' || v_email_domain;
+END IF;
+
+-- Resolve or create auth.users UUID so seeded users appear in Supabase Auth & can log in
+SELECT u.auth_user_id
+INTO v_auth_uid
+FROM public.users u
+WHERE u.user_id = v_user_id;
+
+IF v_auth_uid IS NULL THEN
+  SELECT au.id
+  INTO v_auth_uid
+  FROM auth.users au
+  WHERE LOWER(au.email) = v_email
+    AND au.deleted_at IS NULL
+  LIMIT 1;
+END IF;
+
+IF v_auth_uid IS NULL THEN
+  v_auth_uid := ('00000000-0000-4000-8000-' || LPAD(i::TEXT, 12, '0'))::UUID;
+  IF EXISTS (SELECT 1 FROM auth.users au WHERE au.id = v_auth_uid) THEN
+    v_auth_uid := gen_random_uuid();
+  END IF;
+
+  INSERT INTO auth.users (
+    instance_id,
+    id,
+    aud,
+    role,
+    email,
+    encrypted_password,
+    email_confirmed_at,
+    confirmation_token,
+    recovery_token,
+    email_change_token_new,
+    email_change,
+    raw_app_meta_data,
+    raw_user_meta_data,
+    created_at,
+    updated_at
+  ) VALUES (
+    v_instance_id,
+    v_auth_uid,
+    'authenticated',
+    'authenticated',
+    v_email,
+    v_row_pw_hash,
+    NOW(),
+    '',
+    '',
+    '',
+    '',
+    jsonb_build_object('provider', 'email', 'providers', jsonb_build_array('email')),
+    jsonb_build_object('first_name', v_first, 'last_name', v_last, 'user_type', v_user_type),
+    NOW(),
+    NOW()
+  );
+ELSE
+  UPDATE auth.users
+  SET
+    email = v_email,
+    encrypted_password = v_row_pw_hash,
+    email_confirmed_at = COALESCE(email_confirmed_at, NOW()),
+    raw_user_meta_data = jsonb_build_object('first_name', v_first, 'last_name', v_last, 'user_type', v_user_type),
+    updated_at = NOW()
+  WHERE id = v_auth_uid;
+END IF;
+
+IF EXISTS (
+  SELECT 1
+  FROM auth.identities ai
+  WHERE ai.user_id = v_auth_uid
+    AND ai.provider = 'email'
+) THEN
+  UPDATE auth.identities
+  SET
+    identity_data = jsonb_build_object(
+      'sub', v_auth_uid::TEXT,
+      'email', v_email,
+      'email_verified', TRUE,
+      'phone_verified', FALSE
+    ),
+    updated_at = NOW()
+  WHERE user_id = v_auth_uid
+    AND provider = 'email';
+ELSE
+  INSERT INTO auth.identities (
+    id,
+    user_id,
+    identity_data,
+    provider,
+    provider_id,
+    last_sign_in_at,
+    created_at,
+    updated_at
+  ) VALUES (
+    gen_random_uuid(),
+    v_auth_uid,
+    jsonb_build_object(
+      'sub', v_auth_uid::TEXT,
+      'email', v_email,
+      'email_verified', TRUE,
+      'phone_verified', FALSE
+    ),
+    'email',
+    v_auth_uid::TEXT,
+    NOW(),
+    NOW(),
+    NOW()
+  );
 END IF;
 
 INSERT INTO public.users (
@@ -271,7 +429,7 @@ INSERT INTO public.users (
     )
 VALUES (
         v_user_id,
-        NULL,
+        v_auth_uid,
         v_first,
         v_last,
         CASE
@@ -308,7 +466,18 @@ VALUES (
             ELSE TRUE
         END,
         NOW() - ((180 - (i % 150)) * INTERVAL '1 day')
-    ) ON CONFLICT (user_id) DO NOTHING;
+    ) ON CONFLICT (user_id) DO UPDATE SET
+        auth_user_id = COALESCE(public.users.auth_user_id, EXCLUDED.auth_user_id),
+        first_name = EXCLUDED.first_name,
+        last_name = EXCLUDED.last_name,
+        middle_name = EXCLUDED.middle_name,
+        nickname = EXCLUDED.nickname,
+        email = EXCLUDED.email,
+        password = EXCLUDED.password,
+        user_type = EXCLUDED.user_type,
+        admin_permissions = EXCLUDED.admin_permissions,
+        is_system_admin = EXCLUDED.is_system_admin,
+        updated_at = NOW();
 END LOOP;
 -- --------------------------------------------------------------------------
 -- 2. Seed 140 Appliances across the 95 seeded customers
@@ -1066,8 +1235,12 @@ END;
 $$;
 COMMIT;
 -- Verification Summary
-SELECT 'public.users (min 100)' AS table_name,
+SELECT 'auth.users (min 100)' AS table_name,
     COUNT(*) AS row_count
+FROM auth.users
+UNION ALL
+SELECT 'public.users (min 100)',
+    COUNT(*)
 FROM public.users
 UNION ALL
 SELECT 'public.appliances (min 100)',
