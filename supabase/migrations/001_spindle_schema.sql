@@ -345,7 +345,6 @@ CREATE TRIGGER trg_payments_updated_at
 CREATE TABLE public.notifications (
   notification_id VARCHAR(20) PRIMARY KEY DEFAULT public.generate_alphanumeric_id('NTF'),
   recipient_id VARCHAR(20) NOT NULL REFERENCES public.users(user_id) ON DELETE CASCADE,
-  actor_id VARCHAR(20) NULL REFERENCES public.users(user_id) ON DELETE SET NULL,
   type VARCHAR(50) NOT NULL,
   severity VARCHAR(20) NOT NULL DEFAULT 'info'
     CHECK (severity IN ('info', 'success', 'warning', 'error')),
@@ -796,8 +795,7 @@ CREATE OR REPLACE FUNCTION private.log_db_error(
   p_source TEXT,
   p_error_code TEXT,
   p_message TEXT,
-  p_context JSONB DEFAULT '{}'::jsonb,
-  p_user_id VARCHAR DEFAULT NULL
+  p_context JSONB DEFAULT '{}'::jsonb
 )
 RETURNS VOID
 LANGUAGE plpgsql
@@ -816,7 +814,6 @@ BEGIN
   LOOP
     INSERT INTO public.notifications (
       recipient_id,
-      actor_id,
       type,
       severity,
       title,
@@ -830,7 +827,6 @@ BEGIN
       resolved_at
     ) VALUES (
       v_admin.user_id,
-      p_user_id,
       'system_error',
       'error',
       LEFT('System Error: ' || COALESCE(p_source, 'database'), 160),
@@ -851,7 +847,6 @@ $$;
 
 CREATE OR REPLACE FUNCTION private.create_notification(
   p_recipient_id VARCHAR,
-  p_actor_id VARCHAR,
   p_type VARCHAR,
   p_severity VARCHAR,
   p_title VARCHAR,
@@ -872,7 +867,6 @@ BEGIN
 
   INSERT INTO public.notifications (
     recipient_id,
-    actor_id,
     type,
     severity,
     title,
@@ -882,7 +876,6 @@ BEGIN
     action_url
   ) VALUES (
     p_recipient_id,
-    p_actor_id,
     COALESCE(p_type, 'system_alert'),
     CASE WHEN p_severity IN ('info', 'success', 'warning', 'error') THEN p_severity ELSE 'info' END,
     LEFT(COALESCE(p_title, 'Notification'), 160),
@@ -896,14 +889,13 @@ EXCEPTION WHEN OTHERS THEN
     'private.create_notification',
     SQLSTATE,
     SQLERRM,
-    jsonb_build_object('recipient_id', p_recipient_id, 'type', p_type, 'entity_id', p_entity_id),
-    p_actor_id
+    jsonb_build_object('recipient_id', p_recipient_id, 'type', p_type, 'entity_id', p_entity_id)
   );
 END;
 $$;
 
 CREATE OR REPLACE FUNCTION private.notify_admins(
-  p_actor_id VARCHAR,
+  p_exclude_user_id VARCHAR,
   p_required_feature TEXT,
   p_type VARCHAR,
   p_severity VARCHAR,
@@ -926,7 +918,7 @@ BEGIN
     FROM public.users u
     WHERE u.user_type = 'admin'
       AND u.is_active = TRUE
-      AND u.user_id <> COALESCE(p_actor_id, '')
+      AND u.user_id <> COALESCE(p_exclude_user_id, '')
       AND (
         p_required_feature IS NULL
         OR u.admin_permissions IS NULL
@@ -935,7 +927,6 @@ BEGIN
   LOOP
     PERFORM private.create_notification(
       v_admin.user_id,
-      p_actor_id,
       p_type,
       p_severity,
       p_title,
@@ -950,8 +941,7 @@ EXCEPTION WHEN OTHERS THEN
     'private.notify_admins',
     SQLSTATE,
     SQLERRM,
-    jsonb_build_object('feature', p_required_feature, 'type', p_type, 'entity_id', p_entity_id),
-    p_actor_id
+    jsonb_build_object('feature', p_required_feature, 'type', p_type, 'entity_id', p_entity_id)
   );
 END;
 $$;
@@ -962,8 +952,8 @@ REVOKE EXECUTE ON FUNCTION private.is_admin() FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION private.is_full_admin(VARCHAR) FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION private.has_admin_permission(TEXT, VARCHAR) FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION private.can_view_user(VARCHAR) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION private.log_db_error(TEXT, TEXT, TEXT, JSONB, VARCHAR) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION private.create_notification(VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, TEXT, VARCHAR, VARCHAR, TEXT) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION private.log_db_error(TEXT, TEXT, TEXT, JSONB) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION private.create_notification(VARCHAR, VARCHAR, VARCHAR, VARCHAR, TEXT, VARCHAR, VARCHAR, TEXT) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION private.notify_admins(VARCHAR, TEXT, VARCHAR, VARCHAR, VARCHAR, TEXT, VARCHAR, VARCHAR, TEXT) FROM PUBLIC, anon, authenticated;
 
 GRANT EXECUTE ON FUNCTION private.current_user_id() TO authenticated;
@@ -972,8 +962,8 @@ GRANT EXECUTE ON FUNCTION private.is_admin() TO authenticated;
 GRANT EXECUTE ON FUNCTION private.is_full_admin(VARCHAR) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION private.has_admin_permission(TEXT, VARCHAR) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION private.can_view_user(VARCHAR) TO authenticated;
-GRANT EXECUTE ON FUNCTION private.log_db_error(TEXT, TEXT, TEXT, JSONB, VARCHAR) TO service_role;
-GRANT EXECUTE ON FUNCTION private.create_notification(VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, TEXT, VARCHAR, VARCHAR, TEXT) TO service_role;
+GRANT EXECUTE ON FUNCTION private.log_db_error(TEXT, TEXT, TEXT, JSONB) TO service_role;
+GRANT EXECUTE ON FUNCTION private.create_notification(VARCHAR, VARCHAR, VARCHAR, VARCHAR, TEXT, VARCHAR, VARCHAR, TEXT) TO service_role;
 GRANT EXECUTE ON FUNCTION private.notify_admins(VARCHAR, TEXT, VARCHAR, VARCHAR, VARCHAR, TEXT, VARCHAR, VARCHAR, TEXT) TO service_role;
 
 -- ----------------------------------------------------------------------------
@@ -1679,7 +1669,6 @@ BEGIN
 
   PERFORM private.create_notification(
     p_customer_id,
-    v_caller_id,
     'ticket_created',
     CASE WHEN v_priority = 'urgent' THEN 'warning' ELSE 'info' END,
     CASE
@@ -1702,7 +1691,6 @@ BEGIN
   IF p_technician_id IS NOT NULL AND TRIM(p_technician_id) <> '' THEN
     PERFORM private.create_notification(
       p_technician_id,
-      v_caller_id,
       'technician_assigned',
       CASE WHEN v_priority IN ('urgent', 'high') THEN 'warning' ELSE 'info' END,
       FORMAT('New %s Job Assigned (%s)', UPPER(v_priority), v_ticket_id),
@@ -1843,7 +1831,6 @@ BEGIN
 
   PERFORM private.create_notification(
     v_repair.customer_id,
-    v_caller_id,
     'technician_assigned',
     'info',
     FORMAT('Technician Assigned (%s)', p_ticket_id),
@@ -1861,7 +1848,6 @@ BEGIN
 
   PERFORM private.create_notification(
     p_technician_id,
-    v_caller_id,
     'technician_assigned',
     CASE WHEN v_repair.priority IN ('urgent', 'high') THEN 'warning' ELSE 'info' END,
     FORMAT('Job Dispatched: %s (%s)', p_ticket_id, UPPER(v_repair.priority)),
@@ -1878,7 +1864,6 @@ BEGIN
   IF v_prev_tech_id IS NOT NULL AND v_prev_tech_id <> p_technician_id THEN
     PERFORM private.create_notification(
       v_prev_tech_id,
-      v_caller_id,
       'technician_reassigned',
       'info',
       FORMAT('Job Reassigned (%s)', p_ticket_id),
@@ -2099,7 +2084,6 @@ BEGIN
   IF v_result_payment_status = 'verified' THEN
     PERFORM private.create_notification(
       v_repair.customer_id,
-      v_caller_id,
       'payment_verified',
       'success',
       CASE
@@ -2119,7 +2103,6 @@ BEGIN
     IF v_repair.technician_id IS NOT NULL THEN
       PERFORM private.create_notification(
         v_repair.technician_id,
-        v_caller_id,
         'payment_verified',
         'success',
         FORMAT('Payment Verified (%s)', p_ticket_id),
@@ -2155,7 +2138,6 @@ BEGIN
     IF v_caller_role = 'technician' THEN
       PERFORM private.create_notification(
         v_repair.customer_id,
-        v_caller_id,
         'payment_submitted',
         'info',
         FORMAT('Payment Recorded (%s)', p_ticket_id),
@@ -2285,7 +2267,6 @@ BEGIN
   WHERE public.payments.payment_id = p_payment_id;
 
   PERFORM private.create_notification(
-    v_repair.customer_id,
     v_repair.customer_id,
     'ticket_created',
     'success',
@@ -2442,7 +2423,6 @@ BEGIN
 
   PERFORM private.create_notification(
     v_repair.customer_id,
-    v_repair.customer_id,
     'payment_verified',
     'success',
     CASE
@@ -2458,7 +2438,6 @@ BEGIN
   IF v_repair.technician_id IS NOT NULL THEN
     PERFORM private.create_notification(
       v_repair.technician_id,
-      v_repair.customer_id,
       'payment_verified',
       'success',
       FORMAT('Customer Paid via PayMongo (%s)', v_payment.ticket_id),
@@ -2728,7 +2707,6 @@ BEGIN
 
   PERFORM private.create_notification(
     v_appliance.customer_id,
-    v_caller_id,
     'appliance_verified',
     'success',
     FORMAT('Appliance Verified (%s)', v_appliance_label),
@@ -2887,7 +2865,6 @@ BEGIN
   IF v_caller_role = 'admin' THEN
     PERFORM private.create_notification(
       v_repair.customer_id,
-      v_caller_id,
       'refund_requested',
       'info',
       FORMAT('Refund Initiated (%s)', p_ticket_id),
@@ -3017,7 +2994,6 @@ BEGIN
 
   PERFORM private.create_notification(
     v_repair.customer_id,
-    v_caller_id,
     'payment_refunded',
     'success',
     FORMAT('Refund Processed (%s)', v_payment.ticket_id),
@@ -3035,7 +3011,6 @@ BEGIN
   IF v_repair.technician_id IS NOT NULL THEN
     PERFORM private.create_notification(
       v_repair.technician_id,
-      v_caller_id,
       'payment_refunded',
       'info',
       FORMAT('Cancelled Job Refunded (%s)', v_payment.ticket_id),

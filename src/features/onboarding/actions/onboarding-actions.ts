@@ -174,7 +174,7 @@ export async function completeOnboardingAction(
 
   if (profile.role === 'technician') {
     await notifyAdminsServer({
-      actorId: profile.user_id,
+      excludeUserId: profile.user_id,
       requiredFeature: 'technicians',
       type: 'technician_onboarded',
       severity: 'info',

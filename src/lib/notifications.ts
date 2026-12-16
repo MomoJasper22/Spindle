@@ -6,7 +6,6 @@ import { logServerError } from '@/lib/errors'
 
 export interface NotificationDispatchItem {
   recipient_id: string
-  actor_id?: string | null
   type: string
   severity?: NotificationSeverity
   title: string
@@ -50,7 +49,6 @@ export async function dispatchNotifications(items: NotificationDispatchItem[]): 
     const admin = createAdminClient()
     const payload = valid.map((item) => ({
       recipient_id: item.recipient_id,
-      actor_id: item.actor_id ?? null,
       type: item.type,
       severity: item.severity ?? 'info',
       title: item.title.slice(0, 160),
@@ -82,10 +80,10 @@ export async function dispatchNotifications(items: NotificationDispatchItem[]): 
 }
 
 /**
- * Notifies all active administrators who have access to `requiredFeature` (excluding `actorId`).
+ * Notifies all active administrators who have access to `requiredFeature` (excluding `excludeUserId`).
  */
 export async function notifyAdminsServer(options: {
-  actorId?: string | null
+  excludeUserId?: string | null
   requiredFeature?: AdminFeatureKey
   type: string
   severity?: NotificationSeverity
@@ -112,7 +110,7 @@ export async function notifyAdminsServer(options: {
 
     const recipients = admins
       .filter((a) => {
-        if (options.actorId && a.user_id === options.actorId) return false
+        if (options.excludeUserId && a.user_id === options.excludeUserId) return false
         if (!options.requiredFeature) return true
         if (!Array.isArray(a.admin_permissions) || a.admin_permissions.length === 0) return true
         return (a.admin_permissions as AdminFeatureKey[]).includes(options.requiredFeature)
@@ -124,7 +122,6 @@ export async function notifyAdminsServer(options: {
     await dispatchNotifications(
       recipients.map((recipient_id) => ({
         recipient_id,
-        actor_id: options.actorId ?? null,
         type: options.type,
         severity: options.severity ?? 'info',
         title: options.title,

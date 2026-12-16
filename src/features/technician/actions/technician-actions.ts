@@ -214,7 +214,6 @@ export async function updateTechnicianRepairAction(
   await dispatchNotifications([
     {
       recipient_id: existingRepair.customer_id,
-      actor_id: profile.user_id,
       type: 'ticket_updated',
       severity:
         resolvedStatus === 'completed'
@@ -243,7 +242,7 @@ export async function updateTechnicianRepairAction(
 
   if (resolvedStatus === 'completed' || resolvedStatus === 'awaiting_payment') {
     await notifyAdminsServer({
-      actorId: profile.user_id,
+      excludeUserId: profile.user_id,
       requiredFeature: 'repairs',
       type: 'ticket_updated',
       severity: resolvedStatus === 'completed' ? 'success' : 'info',
@@ -665,7 +664,6 @@ export async function updateTechnicianAppointmentAction(
   await dispatchNotifications([
     {
       recipient_id: ticket.customer_id,
-      actor_id: profile.user_id,
       type: 'appointment_rescheduled',
       severity: 'warning',
       title: `Visit Rescheduled (${ticket.ticket_id})`,
@@ -677,7 +675,7 @@ export async function updateTechnicianAppointmentAction(
   ])
 
   await notifyAdminsServer({
-    actorId: profile.user_id,
+    excludeUserId: profile.user_id,
     requiredFeature: 'repairs',
     type: 'appointment_rescheduled',
     severity: 'info',

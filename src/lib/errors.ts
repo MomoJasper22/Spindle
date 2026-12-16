@@ -125,7 +125,6 @@ export async function logServerError(options: {
     const cleanMessage = message || 'Unknown server error'
     const rows = fullAdmins.map((a) => ({
       recipient_id: a.user_id,
-      actor_id: options.userId ?? null,
       type: 'system_error',
       severity: notifSeverity,
       title: `System Error: ${cleanSource}`.slice(0, 160),
@@ -135,7 +134,9 @@ export async function logServerError(options: {
       action_url: '/admin/notifications?tab=errors',
       error_source: cleanSource,
       error_code: cleanCode,
-      error_context: options.context ?? {},
+      error_context: options.userId
+        ? { ...(options.context ?? {}), user_id: options.userId }
+        : (options.context ?? {}),
       resolved_at: null,
     }))
 

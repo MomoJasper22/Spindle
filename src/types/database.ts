@@ -66,7 +66,6 @@ export interface CustomerApplianceRow {
 export interface NotificationRow {
   notification_id: string
   recipient_id: string
-  actor_id: string | null
   type: string
   severity: NotificationSeverity
   title: string

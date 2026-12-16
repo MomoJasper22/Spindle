@@ -142,7 +142,6 @@ erDiagram
   NOTIFICATIONS {
     varchar notification_id PK
     varchar recipient_id FK "-> users"
-    varchar actor_id FK "-> users"
     varchar type
     varchar severity
     varchar title
@@ -241,7 +240,7 @@ src/
 
 supabase/
 └── migrations/
-    ├── 001_spindle_schema.sql                                      # Full baseline schema (synced through 009)
+    ├── 001_spindle_schema.sql                                      # Full baseline schema (synced through 010)
     ├── 002_refactor_operations_notifications.sql                   # Unified dispatch, priority, notifications, error handling
     ├── 003_consolidate_schema_and_refunds.sql                      # Consolidation, revenue RBAC, System Admin, synced refunds
     ├── 004_normalize_users_and_branches.sql                        # 3NF service_branches lookup + users normalization constraints
@@ -249,7 +248,8 @@ supabase/
     ├── 006_erd_normalization_and_atomicity.sql                     # 10-table 1NF/3NF normalization, junctions, awaiting_deposit & atomic columns
     ├── 007_consolidate_lookup_tables.sql                           # Consolidates user_types/specs/permissions -> users & service_branches -> appointments
     ├── 008_rename_customer_appliances_to_appliances.sql            # Renames customer_appliances -> appliances & refreshes dependent objects
-    └── 009_consolidate_appointments_and_prune_columns.sql          # Consolidates appointments -> repair & prunes redundant/derived columns
+    ├── 009_consolidate_appointments_and_prune_columns.sql          # Consolidates appointments -> repair & prunes redundant/derived columns
+    └── 010_remove_notifications_actor_id.sql                       # Removes notifications.actor_id & refreshes notification helpers/RPCs
 ```
 
 Design tokens, typography, floating toast specifications, and responsive rules are documented in [DESIGN.md](./DESIGN.md). Agent engineering rules live in [AGENTS.md](./AGENTS.md).

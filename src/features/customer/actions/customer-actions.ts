@@ -111,7 +111,7 @@ export async function createApplianceAction(input: ApplianceInput): Promise<Acti
   }
 
   await notifyAdminsServer({
-    actorId: profile.user_id,
+    excludeUserId: profile.user_id,
     requiredFeature: 'appliances',
     type: 'appliance_registered',
     severity: 'info',
@@ -533,7 +533,6 @@ export async function rescheduleAppointmentAction(
     await dispatchNotifications([
       {
         recipient_id: repair.technician_id,
-        actor_id: profile.user_id,
         type: 'appointment_rescheduled',
         severity: 'warning',
         title: `Customer Rescheduled (${repair.ticket_id})`,
@@ -546,7 +545,7 @@ export async function rescheduleAppointmentAction(
   }
 
   await notifyAdminsServer({
-    actorId: profile.user_id,
+    excludeUserId: profile.user_id,
     requiredFeature: 'repairs',
     type: 'appointment_rescheduled',
     severity: 'info',
@@ -625,7 +624,6 @@ export async function cancelRepairTicketAction(ticketId: string): Promise<Action
     await dispatchNotifications([
       {
         recipient_id: repair.technician_id,
-        actor_id: profile.user_id,
         type: 'ticket_cancelled',
         severity: 'warning',
         title: `Booking Cancelled (${ticketId})`,
@@ -638,7 +636,7 @@ export async function cancelRepairTicketAction(ticketId: string): Promise<Action
   }
 
   await notifyAdminsServer({
-    actorId: profile.user_id,
+    excludeUserId: profile.user_id,
     requiredFeature: 'repairs',
     type: 'ticket_cancelled',
     severity: 'warning',

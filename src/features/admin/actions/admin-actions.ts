@@ -612,7 +612,6 @@ export async function adminUpdateTechProfileAction(
   await dispatchNotifications([
     {
       recipient_id: parsed.data.technician_id,
-      actor_id: adminProfile.user_id,
       type: 'technician_profile_updated',
       severity: 'info',
       title: 'Technician Profile Updated',
@@ -722,7 +721,6 @@ export async function adminUpsertApplianceAction(
     await dispatchNotifications([
       {
         recipient_id: parsed.data.customer_id,
-        actor_id: adminProfile.user_id,
         type: 'appliance_updated',
         severity: parsed.data.registration_status === 'verified' ? 'success' : 'info',
         title: `Appliance Updated (${displayName})`,
@@ -754,7 +752,6 @@ export async function adminUpsertApplianceAction(
   await dispatchNotifications([
     {
       recipient_id: parsed.data.customer_id,
-      actor_id: adminProfile.user_id,
       type: 'appliance_registered',
       severity: 'info',
       title: `Appliance Registered (${displayName})`,
@@ -792,7 +789,6 @@ export async function adminSetApplianceStatusAction(
     await dispatchNotifications([
       {
         recipient_id: updatedAppliance.customer_id,
-        actor_id: adminProfile.user_id,
         type: 'appliance_verified',
         severity: status === 'verified' ? 'success' : status === 'cancelled' ? 'warning' : 'info',
         title: `Appliance ${status === 'verified' ? 'Verified' : 'Status Updated'}`,
@@ -947,7 +943,6 @@ export async function adminUpdateRepairAction(
   if (existingRepair?.customer_id) {
     notificationsToSend.push({
       recipient_id: existingRepair.customer_id,
-      actor_id: adminProfile.user_id,
       type: 'ticket_updated',
       severity:
         resolvedStatus === 'completed'
@@ -965,7 +960,6 @@ export async function adminUpdateRepairAction(
   if (existingRepair?.technician_id) {
     notificationsToSend.push({
       recipient_id: existingRepair.technician_id,
-      actor_id: adminProfile.user_id,
       type: 'ticket_updated',
       severity: parsed.data.priority === 'urgent' ? ('warning' as const) : ('info' as const),
       title: `Ticket ${parsed.data.ticket_id} Updated`,
@@ -1056,7 +1050,6 @@ export async function adminUpdateAppointmentAction(
   const notificationsToSend = [
     {
       recipient_id: ticket.customer_id,
-      actor_id: adminProfile.user_id,
       type: 'appointment_updated',
       severity: 'info' as const,
       title: `Visit Schedule Updated (${ticket.ticket_id})`,
@@ -1069,7 +1062,6 @@ export async function adminUpdateAppointmentAction(
   if (ticket.technician_id) {
     notificationsToSend.push({
       recipient_id: ticket.technician_id,
-      actor_id: adminProfile.user_id,
       type: 'appointment_updated',
       severity: 'info' as const,
       title: `Schedule Updated (${ticket.ticket_id})`,
@@ -1246,7 +1238,6 @@ export async function adminCancelPaymentAction(
     await dispatchNotifications([
       {
         recipient_id: repairInfo.customer_id,
-        actor_id: adminProfile.user_id,
         type: 'payment_cancelled',
         severity: 'warning',
         title: `Payment Cancelled (${existingPayment.ticket_id})`,
