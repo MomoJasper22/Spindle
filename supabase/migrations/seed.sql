@@ -1,6 +1,10 @@
 BEGIN;
 DO $$
-DECLARE v_pw_hash TEXT := public.hash_password_bcrypt('SpindleSeed!2026');
+DECLARE
+  v_customer_pw_hash TEXT := public.hash_password_bcrypt('@customer123');
+  v_tech_pw_hash TEXT := public.hash_password_bcrypt('@technician123');
+  v_admin_pw_hash TEXT := public.hash_password_bcrypt('@admin123');
+  v_sysadmin_pw_hash TEXT := public.hash_password_bcrypt('@systemadmin123');
 v_branches TEXT [] := ARRAY [
     'Metro Manila - North (Quezon City)',
     'Metro Manila - Central (Makati / Pasig)',
@@ -101,6 +105,13 @@ v_proposed_specs TEXT [];
 v_cert_no VARCHAR(100);
 v_first VARCHAR(100);
 v_last VARCHAR(100);
+v_email VARCHAR(255);
+v_email_local TEXT;
+v_email_domain TEXT;
+v_row_pw_hash TEXT;
+v_is_sys_admin BOOLEAN;
+v_main_admin_id VARCHAR(20);
+v_full_admin_id VARCHAR(20) := 'USR-0117SEED';
 v_apl_id VARCHAR(20);
 v_cust_id VARCHAR(20);
 v_cat VARCHAR(50);
@@ -138,46 +149,100 @@ v_ntf_entity_type VARCHAR(30);
 v_ntf_entity_id VARCHAR(20);
 v_ntf_read_at TIMESTAMPTZ;
 v_ntf_resolved_at TIMESTAMPTZ;
-BEGIN -- --------------------------------------------------------------------------
+BEGIN
+SELECT u.user_id
+INTO v_main_admin_id
+FROM public.users u
+WHERE u.email = 'systemadmin@spindle.com'
+LIMIT 1;
+
+IF v_main_admin_id IS NULL THEN
+  v_main_admin_id := 'USR-0116SEED';
+END IF;
+
+-- --------------------------------------------------------------------------
 -- 1. Seed 120 Users (95 customers, 20 technicians, 5 admins; auth_user_id = NULL)
 -- --------------------------------------------------------------------------
-FOR i IN 1..120 LOOP v_user_id := 'USR-' || LPAD(i::TEXT, 4, '0') || 'SEED';
+FOR i IN 1..120 LOOP
+v_user_id := 'USR-' || LPAD(i::TEXT, 4, '0') || 'SEED';
 v_branch_idx := 1 + ((i - 1) % 6);
 v_first := INITCAP(
     v_first_names [1 + ((i - 1) % array_length(v_first_names, 1))]
 );
 v_last := v_last_names [1 + (((i - 1) / 3) % array_length(v_last_names, 1))];
-IF i <= 95 THEN v_user_type := 'customer';
-v_admin_perms := NULL;
-v_specs := '{}'::TEXT [];
-v_proposed_specs := '{}'::TEXT [];
-v_cert_no := NULL;
-ELSIF i <= 115 THEN v_user_type := 'technician';
-v_admin_perms := NULL;
-v_specs := ARRAY [
+IF i <= 95 THEN
+  v_user_type := 'customer';
+  v_admin_perms := NULL;
+  v_specs := '{}'::TEXT [];
+  v_proposed_specs := '{}'::TEXT [];
+  v_cert_no := NULL;
+  v_is_sys_admin := FALSE;
+  v_row_pw_hash := v_customer_pw_hash;
+  v_email_local := REGEXP_REPLACE(LOWER(v_first || v_last), '[^a-z0-9]', '', 'g');
+  v_email_domain := 'gmail.com';
+  v_email := v_email_local || '@' || v_email_domain;
+ELSIF i <= 115 THEN
+  v_user_type := 'technician';
+  v_admin_perms := NULL;
+  v_specs := ARRAY [
         v_categories[1 + ((i - 96) % 13)],
 v_categories [1 + ((i - 93) % 13)],
 v_categories [1 + ((i - 90) % 13)] ];
--- Give 4 technicians pending specialization proposals for admin review testing
-IF i IN (96, 97, 98, 99) THEN v_proposed_specs := ARRAY [
+  -- Give 4 technicians pending specialization proposals for admin review testing
+  IF i IN (96, 97, 98, 99) THEN v_proposed_specs := ARRAY [
           v_categories[1 + ((i - 96) % 13)],
 v_categories [1 + ((i - 93) % 13)],
 v_categories [1 + ((i - 90) % 13)],
 v_categories [1 + ((i - 87) % 13)] ];
-ELSE v_proposed_specs := '{}'::TEXT [];
+  ELSE v_proposed_specs := '{}'::TEXT [];
+  END IF;
+  v_cert_no := 'TESDA-RAC-' || LPAD(i::TEXT, 4, '0');
+  v_is_sys_admin := FALSE;
+  v_row_pw_hash := v_tech_pw_hash;
+  v_email_local := REGEXP_REPLACE(LOWER(v_first || v_last), '[^a-z0-9]', '', 'g');
+  v_email_domain := 'spindle.com';
+  v_email := v_email_local || '@' || v_email_domain;
+ELSE
+  v_user_type := 'admin';
+  v_specs := '{}'::TEXT [];
+  v_proposed_specs := '{}'::TEXT [];
+  v_cert_no := NULL;
+  IF i = 116 THEN
+    -- If systemadmin@spindle.com already exists under another user_id, keep it and skip duplicate insert
+    IF v_main_admin_id <> v_user_id THEN
+      CONTINUE;
+    END IF;
+    v_first := 'System';
+    v_last := 'Admin';
+    v_admin_perms := NULL;
+    v_is_sys_admin := TRUE;
+    v_row_pw_hash := v_sysadmin_pw_hash;
+    v_email := 'systemadmin@spindle.com';
+  ELSE
+    v_is_sys_admin := FALSE;
+    v_row_pw_hash := v_admin_pw_hash;
+    v_email_local := REGEXP_REPLACE(LOWER(v_first || v_last), '[^a-z0-9]', '', 'g');
+    v_email_domain := 'spindle.com';
+    v_email := v_email_local || '@' || v_email_domain;
+    -- 1 full-access regular admin (NULL), 3 limited-access admins
+    IF i = 117 THEN v_admin_perms := NULL;
+    ELSIF i = 118 THEN v_admin_perms := ARRAY ['dashboard', 'repairs', 'technicians', 'appliances'];
+    ELSIF i = 119 THEN v_admin_perms := ARRAY ['dashboard', 'payments', 'revenue'];
+    ELSE v_admin_perms := ARRAY ['dashboard', 'repairs', 'users'];
+    END IF;
+  END IF;
 END IF;
-v_cert_no := 'TESDA-RAC-' || LPAD(i::TEXT, 4, '0');
-ELSE v_user_type := 'admin';
-v_specs := '{}'::TEXT [];
-v_proposed_specs := '{}'::TEXT [];
-v_cert_no := NULL;
--- 2 full-access admins (NULL), 3 limited-access admins
-IF i <= 117 THEN v_admin_perms := NULL;
-ELSIF i = 118 THEN v_admin_perms := ARRAY ['dashboard', 'repairs', 'technicians', 'appliances'];
-ELSIF i = 119 THEN v_admin_perms := ARRAY ['dashboard', 'payments', 'revenue'];
-ELSE v_admin_perms := ARRAY ['dashboard', 'repairs', 'users'];
+
+-- Guard against email collision with any pre-existing non-seed accounts
+IF i <> 116 AND EXISTS (
+  SELECT 1
+  FROM public.users u
+  WHERE u.email = v_email
+    AND u.user_id <> v_user_id
+) THEN
+  v_email := v_email_local || i::TEXT || '@' || v_email_domain;
 END IF;
-END IF;
+
 INSERT INTO public.users (
         user_id,
         auth_user_id,
@@ -210,17 +275,17 @@ VALUES (
         v_first,
         v_last,
         CASE
+            WHEN i = 116 THEN NULL
             WHEN i % 3 = 0 THEN 'Bautista'
             ELSE NULL
         END,
         CASE
+            WHEN i = 116 THEN 'SysAdmin'
             WHEN i % 2 = 0 THEN v_first
             ELSE NULL
         END,
-        LOWER(
-            v_user_type || '.seed.' || LPAD(i::TEXT, 3, '0') || '@spindle-demo.ph'
-        ),
-        v_pw_hash,
+        v_email,
+        v_row_pw_hash,
         '+63 917 ' || LPAD((100 + i)::TEXT, 3, '0') || ' ' || LPAD((1000 + i)::TEXT, 4, '0'),
         v_user_type,
         v_branches [v_branch_idx],
@@ -228,7 +293,7 @@ VALUES (
         v_proposed_specs,
         v_admin_perms,
         v_cert_no,
-        FALSE,
+        v_is_sys_admin,
         v_streets [v_branch_idx] || ', Unit ' || i,
         v_barangays [v_branch_idx],
         v_cities [v_branch_idx],
@@ -427,7 +492,8 @@ v_pay_method := CASE
 END;
 v_receiver := CASE
     WHEN v_is_online THEN NULL
-    ELSE 'USR-' || LPAD((116 + (v_pay_seq % 2))::TEXT, 4, '0') || 'SEED'
+    WHEN v_pay_seq % 2 = 0 THEN v_main_admin_id
+    ELSE v_full_admin_id
 END;
 INSERT INTO public.payments (
         payment_id,
@@ -479,7 +545,8 @@ v_pay_method := CASE
 END;
 v_receiver := CASE
     WHEN v_is_online THEN NULL
-    ELSE 'USR-' || LPAD((116 + (v_pay_seq % 2))::TEXT, 4, '0') || 'SEED'
+    WHEN v_pay_seq % 2 = 0 THEN v_main_admin_id
+    ELSE v_full_admin_id
 END;
 INSERT INTO public.payments (
         payment_id,
@@ -626,7 +693,7 @@ INSERT INTO public.payments (
 VALUES (
         'PAY-' || LPAD(v_pay_seq::TEXT, 4, '0') || 'SEED',
         v_tkt_id,
-        'USR-0116SEED',
+        v_main_admin_id,
         v_manual_methods [1 + (v_pay_seq % 5)],
         v_balance,
         CURRENT_DATE,
@@ -645,7 +712,7 @@ v_pay_method := CASE
 END;
 v_receiver := CASE
     WHEN v_is_online THEN NULL
-    ELSE 'USR-0116SEED'
+    ELSE v_main_admin_id
 END;
 INSERT INTO public.payments (
         payment_id,
@@ -813,7 +880,7 @@ INSERT INTO public.payments (
 VALUES (
         'PAY-' || LPAD(v_pay_seq::TEXT, 4, '0') || 'SEED',
         v_tkt_id,
-        'USR-0116SEED',
+        v_main_admin_id,
         'Cash',
         v_fee,
         v_pay_date,
@@ -892,7 +959,10 @@ v_ntf_read_at := CASE
 END;
 v_ntf_resolved_at := NULL;
 ELSIF i <= 135 THEN -- Admin operational notifications (refund requests & appliance verifications)
-v_ntf_recipient := 'USR-' || LPAD((116 + ((i - 121) % 5))::TEXT, 4, '0') || 'SEED';
+v_ntf_recipient := CASE
+    WHEN ((i - 121) % 5) = 0 THEN v_main_admin_id
+    ELSE 'USR-' || LPAD((116 + ((i - 121) % 5))::TEXT, 4, '0') || 'SEED'
+END;
 v_ntf_type := CASE
     WHEN i % 2 = 0 THEN 'refund_requested'
     ELSE 'appliance_registered'
@@ -915,7 +985,10 @@ v_ntf_read_at := CASE
 END;
 v_ntf_resolved_at := NULL;
 ELSE -- Full-access admin system_error alerts (mix of unresolved and resolved)
-v_ntf_recipient := 'USR-' || LPAD((116 + (i % 2))::TEXT, 4, '0') || 'SEED';
+v_ntf_recipient := CASE
+    WHEN i % 2 = 0 THEN v_main_admin_id
+    ELSE v_full_admin_id
+END;
 v_ntf_type := 'system_error';
 v_ntf_severity := 'error';
 v_ntf_entity_type := 'system';
