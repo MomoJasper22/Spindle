@@ -95,7 +95,7 @@ erDiagram
     boolean is_active
   }
 
-  CUSTOMER_APPLIANCES {
+  APPLIANCES {
     varchar appliance_id PK
     varchar customer_id FK "-> users"
     varchar appliance_name
@@ -113,7 +113,7 @@ erDiagram
     varchar ticket_id PK
     varchar customer_id FK "-> users & composite FK"
     varchar technician_id FK "-> users"
-    varchar appliance_id FK "-> customer_appliances"
+    varchar appliance_id FK "-> appliances"
     varchar service_type
     varchar ticket_source "walk_in | phone | app"
     boolean is_urgent_safety
@@ -176,10 +176,10 @@ erDiagram
     timestamptz resolved_at "NULL = unresolved"
   }
 
-  USERS ||--o{ CUSTOMER_APPLIANCES : "owns"
+  USERS ||--o{ APPLIANCES : "owns"
   USERS ||--o{ REPAIR : "requests"
   USERS ||--o{ REPAIR : "assigned_to"
-  CUSTOMER_APPLIANCES ||--o{ REPAIR : "serviced_in"
+  APPLIANCES ||--o{ REPAIR : "serviced_in"
   REPAIR ||--|| APPOINTMENTS : "schedules"
   REPAIR ||--o{ PAYMENTS : "settles_or_refunds"
   USERS ||--o{ PAYMENTS : "collects_or_refunds"
@@ -191,7 +191,7 @@ erDiagram
   - `users` stores protected identity fields (`first_name`, `middle_name`, `last_name`, `nickname`, `email`, `password` bcrypt hash, normalized `phone`, and 5-part atomic addresses `address_street`, `address_barangay`, `address_city`, `address_province`, `address_zip_code`), atomic avatar crop fields (`avatar_offset_x`, `avatar_offset_y`, `avatar_zoom`), plus consolidated `user_type` (`customer | technician | admin` `CHECK`), `branch_location` (`CHECK`), `specializations` / `proposed_specializations` (`TEXT[]` with 13-category `CHECK` + GIN index), and `admin_permissions` (`TEXT[] NULL`).
 - **Consolidated `appointments` & Domain Tables**:
   - `appointments` enforces strict 1:1 `UNIQUE(ticket_id)`, consolidates atomic service branch details (`branch_name`, `branch_region`, `branch_street`, `branch_barangay`, `branch_city`, `branch_province`, `branch_contact_email`, `branch_contact_phone`, `branch_walk_in_days`, `branch_opens_at`, `branch_closes_at` auto-populated via `trg_appointments_populate_branch`), and reads `customer_id`, `technician_id`, `scheduled_date`, and `service_address` from `repair`/`users`.
-  - `repair` uses a composite ownership FK `(appliance_id, customer_id)` -> `customer_appliances(appliance_id, customer_id)` and transitions `'awaiting_deposit'` -> `'pending'` on PayMongo checkout completion.
+  - `repair` uses a composite ownership FK `(appliance_id, customer_id)` -> `appliances(appliance_id, customer_id)` and transitions `'awaiting_deposit'` -> `'pending'` on PayMongo checkout completion.
   - `payments` requires `ticket_id NOT NULL`, unifies classification into `payment_type` (`service_fee | full_payment | balance`), and relies on `repair.service_fee_php` as single source of truth.
   - `notifications` derives read/resolved state directly from `read_at` and `resolved_at` timestamps.
 - **Views (`security_invoker = true`)**: `v_repair_details`, `v_appointment_details`, `v_payment_details`.
@@ -209,7 +209,7 @@ erDiagram
   - `rpc_process_ticket_refund`
   - `rpc_admin_dashboard_summary`
   - `rpc_admin_revenue_breakdown`
-- **Scalability Indexes (`pg_trgm` + GIN + Composite B-Tree)**: GIN trigram search indexes on `users`, `customer_appliances`, `repair`, and `payments`, GIN index on `users.specializations`, plus composite B-tree pagination/range indexes across scheduling, status, and payment ledgers.
+- **Scalability Indexes (`pg_trgm` + GIN + Composite B-Tree)**: GIN trigram search indexes on `users`, `appliances`, `repair`, and `payments`, GIN index on `users.specializations`, plus composite B-tree pagination/range indexes across scheduling, status, and payment ledgers.
 - **Security Triggers & Storage**: `enforce_user_field_locks`, `enforce_user_delete_locks`, and `sync_repair_and_appointment`; public `avatars` bucket (2 MB limit, JPEG/PNG/WebP) with owner-scoped RLS.
 
 ---
@@ -262,13 +262,14 @@ src/
 
 supabase/
 └── migrations/
-    ├── 001_spindle_schema.sql                       # Full baseline schema (synced through 007)
-    ├── 002_refactor_operations_notifications.sql    # Unified dispatch, priority, notifications, error handling
-    ├── 003_consolidate_schema_and_refunds.sql       # Consolidation, revenue RBAC, System Admin, synced refunds
-    ├── 004_normalize_users_and_branches.sql         # 3NF service_branches lookup + users normalization constraints
-    ├── 005_scalability_indexes_and_rpcs.sql         # pg_trgm + composite indexes & SQL-side admin summary/revenue RPCs
-    ├── 006_erd_normalization_and_atomicity.sql      # 10-table 1NF/3NF normalization, junctions, awaiting_deposit & atomic columns
-    └── 007_consolidate_lookup_tables.sql            # Consolidates user_types/specs/permissions -> users & service_branches -> appointments
+    ├── 001_spindle_schema.sql                               # Full baseline schema (synced through 008)
+    ├── 002_refactor_operations_notifications.sql            # Unified dispatch, priority, notifications, error handling
+    ├── 003_consolidate_schema_and_refunds.sql               # Consolidation, revenue RBAC, System Admin, synced refunds
+    ├── 004_normalize_users_and_branches.sql                 # 3NF service_branches lookup + users normalization constraints
+    ├── 005_scalability_indexes_and_rpcs.sql                 # pg_trgm + composite indexes & SQL-side admin summary/revenue RPCs
+    ├── 006_erd_normalization_and_atomicity.sql              # 10-table 1NF/3NF normalization, junctions, awaiting_deposit & atomic columns
+    ├── 007_consolidate_lookup_tables.sql                    # Consolidates user_types/specs/permissions -> users & service_branches -> appointments
+    └── 008_rename_customer_appliances_to_appliances.sql     # Renames customer_appliances -> appliances & refreshes dependent objects
 ```
 
 Design tokens, typography, floating toast specifications, and responsive rules are documented in [DESIGN.md](./DESIGN.md). Agent engineering rules live in [AGENTS.md](./AGENTS.md).
@@ -299,7 +300,7 @@ In your Supabase Dashboard:
 
 ### 3. Apply Supabase Schema
 - **Fresh database**: Run [supabase/migrations/001_spindle_schema.sql](./supabase/migrations/001_spindle_schema.sql) in your Supabase SQL Editor or via Supabase CLI.
-- **Existing database**: Run migrations `002`, `003`, `004`, `005`, `006`, and `007` in sequential order (`002` -> `003` -> `004` -> `005` -> `006` -> `007`).
+- **Existing database**: Run migrations `002`, `003`, `004`, `005`, `006`, `007`, and `008` in sequential order (`002` -> `003` -> `004` -> `005` -> `006` -> `007` -> `008`).
 
 ### 4. Install & Run Locally
 

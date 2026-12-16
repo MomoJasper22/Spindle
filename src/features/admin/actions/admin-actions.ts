@@ -714,13 +714,13 @@ export async function adminUpsertApplianceAction(
 
   if (applianceId) {
     let { error } = await supabase
-      .from('customer_appliances')
+      .from('appliances')
       .update({ ...basePayload, icon: resolvedIcon })
       .eq('appliance_id', applianceId)
 
     if (error && (error.code === '42703' || error.code === 'PGRST204' || error.message?.includes("'icon'"))) {
       ;({ error } = await supabase
-        .from('customer_appliances')
+        .from('appliances')
         .update(basePayload)
         .eq('appliance_id', applianceId))
     }
@@ -752,14 +752,14 @@ export async function adminUpsertApplianceAction(
   }
 
   let { data: created, error } = await supabase
-    .from('customer_appliances')
+    .from('appliances')
     .insert({ ...basePayload, icon: resolvedIcon })
     .select('appliance_id')
     .single()
 
   if (error && (error.code === '42703' || error.code === 'PGRST204' || error.message?.includes("'icon'"))) {
     ;({ data: created, error } = await supabase
-      .from('customer_appliances')
+      .from('appliances')
       .insert(basePayload)
       .select('appliance_id')
       .single())
@@ -799,7 +799,7 @@ export async function adminSetApplianceStatusAction(
   const supabase = await createClient()
 
   const { data: updatedAppliance, error } = await supabase
-    .from('customer_appliances')
+    .from('appliances')
     .update({ registration_status: status })
     .eq('appliance_id', applianceId)
     .select('customer_id, brand, model_number')
@@ -835,7 +835,7 @@ export async function adminDeleteApplianceAction(applianceId: string): Promise<A
   const supabase = await createClient()
 
   const { data: deletedAppliance, error } = await supabase
-    .from('customer_appliances')
+    .from('appliances')
     .delete()
     .eq('appliance_id', applianceId)
     .select('customer_id')

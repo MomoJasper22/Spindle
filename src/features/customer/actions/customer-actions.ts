@@ -102,7 +102,7 @@ export async function createApplianceAction(input: ApplianceInput): Promise<Acti
   const displayName = getApplianceDisplayName(basePayload)
 
   let { data: inserted, error } = await supabase
-    .from('customer_appliances')
+    .from('appliances')
     .insert({ ...basePayload, icon: resolvedIcon })
     .select('appliance_id')
     .single()
@@ -110,7 +110,7 @@ export async function createApplianceAction(input: ApplianceInput): Promise<Acti
   // Graceful fallback if migration 006 (icon column) has not been applied yet
   if (error && (error.code === '42703' || error.code === 'PGRST204' || error.message?.includes("'icon'"))) {
     ;({ data: inserted, error } = await supabase
-      .from('customer_appliances')
+      .from('appliances')
       .insert(basePayload)
       .select('appliance_id')
       .single())
@@ -169,14 +169,14 @@ export async function updateApplianceAction(
   const resolvedIcon = parsed.data.icon ?? getDefaultApplianceIcon(parsed.data.category)
 
   let { error } = await supabase
-    .from('customer_appliances')
+    .from('appliances')
     .update({ ...basePayload, icon: resolvedIcon })
     .eq('appliance_id', applianceId)
     .eq('customer_id', profile.user_id)
 
   if (error && (error.code === '42703' || error.code === 'PGRST204' || error.message?.includes("'icon'"))) {
     ;({ error } = await supabase
-      .from('customer_appliances')
+      .from('appliances')
       .update(basePayload)
       .eq('appliance_id', applianceId)
       .eq('customer_id', profile.user_id))
@@ -215,7 +215,7 @@ export async function deleteOrCancelApplianceAction(
     }
 
     const { error } = await supabase
-      .from('customer_appliances')
+      .from('appliances')
       .delete()
       .eq('appliance_id', applianceId)
       .eq('customer_id', profile.user_id)
@@ -230,7 +230,7 @@ export async function deleteOrCancelApplianceAction(
   }
 
   const { error } = await supabase
-    .from('customer_appliances')
+    .from('appliances')
     .update({ registration_status: 'cancelled' })
     .eq('appliance_id', applianceId)
     .eq('customer_id', profile.user_id)
@@ -259,7 +259,7 @@ export async function createBookingCheckoutAction(
 
   const supabase = await createClient()
   const { data: appliance, error: appErr } = await supabase
-    .from('customer_appliances')
+    .from('appliances')
     .select('appliance_id, appliance_name, brand, category, model_number, registration_status')
     .eq('appliance_id', parsed.data.appliance_id)
     .eq('customer_id', profile.user_id)

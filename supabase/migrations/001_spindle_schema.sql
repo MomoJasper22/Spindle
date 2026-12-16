@@ -215,8 +215,8 @@ CREATE TRIGGER trg_users_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION public.set_updated_at();
 
--- 3.2 customer_appliances
-CREATE TABLE public.customer_appliances (
+-- 3.2 appliances
+CREATE TABLE public.appliances (
   appliance_id VARCHAR(20) PRIMARY KEY DEFAULT public.generate_alphanumeric_id('APL'),
   customer_id VARCHAR(20) NOT NULL REFERENCES public.users(user_id) ON DELETE RESTRICT,
   appliance_name VARCHAR(120) NULL,
@@ -232,8 +232,8 @@ CREATE TABLE public.customer_appliances (
   notes TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  CONSTRAINT uq_customer_appliances_id_customer UNIQUE (appliance_id, customer_id),
-  CONSTRAINT chk_customer_appliances_category_valid CHECK (
+  CONSTRAINT uq_appliances_id_customer UNIQUE (appliance_id, customer_id),
+  CONSTRAINT chk_appliances_category_valid CHECK (
     category IN (
       'Split-Type Aircon',
       'Window-Type Aircon',
@@ -250,7 +250,7 @@ CREATE TABLE public.customer_appliances (
       'Water Heater'
     )
   ),
-  CONSTRAINT chk_customer_appliances_icon_valid CHECK (
+  CONSTRAINT chk_appliances_icon_valid CHECK (
     icon IS NULL
     OR icon IN (
       'split-aircon',
@@ -270,8 +270,8 @@ CREATE TABLE public.customer_appliances (
   )
 );
 
-CREATE TRIGGER trg_customer_appliances_updated_at
-  BEFORE UPDATE ON public.customer_appliances
+CREATE TRIGGER trg_appliances_updated_at
+  BEFORE UPDATE ON public.appliances
   FOR EACH ROW
   EXECUTE FUNCTION public.set_updated_at();
 
@@ -280,7 +280,7 @@ CREATE TABLE public.repair (
   ticket_id VARCHAR(20) PRIMARY KEY DEFAULT public.generate_alphanumeric_id('TKT'),
   customer_id VARCHAR(20) NOT NULL REFERENCES public.users(user_id) ON DELETE RESTRICT,
   technician_id VARCHAR(20) NULL REFERENCES public.users(user_id) ON DELETE SET NULL,
-  appliance_id VARCHAR(20) NOT NULL REFERENCES public.customer_appliances(appliance_id) ON DELETE RESTRICT,
+  appliance_id VARCHAR(20) NOT NULL REFERENCES public.appliances(appliance_id) ON DELETE RESTRICT,
   service_type VARCHAR(30) NOT NULL
     CHECK (service_type IN ('diagnostic', 'repair', 'maintenance_cleaning', 'installation')),
   ticket_source VARCHAR(20) NOT NULL DEFAULT 'walk_in'
@@ -303,7 +303,7 @@ CREATE TABLE public.repair (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT fk_repair_appliance_owner
     FOREIGN KEY (appliance_id, customer_id)
-    REFERENCES public.customer_appliances(appliance_id, customer_id)
+    REFERENCES public.appliances(appliance_id, customer_id)
     ON DELETE RESTRICT
 );
 
@@ -519,12 +519,12 @@ CREATE INDEX idx_users_search_trgm
     ) extensions.gin_trgm_ops
   );
 
--- customer_appliances
-CREATE INDEX idx_customer_appliances_customer_id ON public.customer_appliances (customer_id);
-CREATE INDEX idx_customer_appliances_status ON public.customer_appliances (registration_status);
-CREATE INDEX idx_appliances_status_cat_created ON public.customer_appliances (registration_status, category, created_at DESC);
+-- appliances
+CREATE INDEX idx_appliances_customer_id ON public.appliances (customer_id);
+CREATE INDEX idx_appliances_status ON public.appliances (registration_status);
+CREATE INDEX idx_appliances_status_cat_created ON public.appliances (registration_status, category, created_at DESC);
 CREATE INDEX idx_appliances_search_trgm
-  ON public.customer_appliances
+  ON public.appliances
   USING gin (
     (
       COALESCE(appliance_id, '') || ' ' ||
@@ -689,7 +689,7 @@ SELECT
 FROM public.repair r
 JOIN public.users c ON c.user_id = r.customer_id
 LEFT JOIN public.users t ON t.user_id = r.technician_id
-JOIN public.customer_appliances a ON a.appliance_id = r.appliance_id
+JOIN public.appliances a ON a.appliance_id = r.appliance_id
 LEFT JOIN public.appointments ap ON ap.ticket_id = r.ticket_id
 LEFT JOIN LATERAL (
   SELECT
@@ -767,7 +767,7 @@ FROM public.appointments ap
 JOIN public.repair r ON r.ticket_id = ap.ticket_id
 JOIN public.users c ON c.user_id = r.customer_id
 LEFT JOIN public.users t ON t.user_id = r.technician_id
-JOIN public.customer_appliances a ON a.appliance_id = r.appliance_id;
+JOIN public.appliances a ON a.appliance_id = r.appliance_id;
 
 CREATE OR REPLACE VIEW public.v_payment_details
 WITH (security_invoker = true) AS
@@ -812,7 +812,7 @@ FROM public.payments p
 JOIN public.repair r ON r.ticket_id = p.ticket_id
 JOIN public.users c ON c.user_id = r.customer_id
 LEFT JOIN public.users rb ON rb.user_id = p.received_by
-JOIN public.customer_appliances a ON a.appliance_id = r.appliance_id
+JOIN public.appliances a ON a.appliance_id = r.appliance_id
 WHERE p.payment_status NOT IN ('awaiting_payment', 'expired')
   AND r.status <> 'awaiting_deposit';
 
@@ -1426,7 +1426,7 @@ CREATE TRIGGER trg_repair_sync_appointment
 -- ----------------------------------------------------------------------------
 
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.customer_appliances ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.appliances ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.repair ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.appointments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.payments ENABLE ROW LEVEL SECURITY;
@@ -1478,9 +1478,9 @@ CREATE POLICY users_delete_admin
     AND (select private.is_full_admin())
   );
 
--- customer_appliances
+-- appliances
 CREATE POLICY appliances_select_authorized
-  ON public.customer_appliances
+  ON public.appliances
   FOR SELECT
   TO authenticated
   USING (
@@ -1490,14 +1490,14 @@ CREATE POLICY appliances_select_authorized
       (select private.current_user_role()) = 'technician'
       AND EXISTS (
         SELECT 1 FROM public.repair r
-        WHERE r.appliance_id = customer_appliances.appliance_id
+        WHERE r.appliance_id = appliances.appliance_id
           AND r.technician_id = (select private.current_user_id())
       )
     )
   );
 
 CREATE POLICY appliances_insert_customer_or_admin
-  ON public.customer_appliances
+  ON public.appliances
   FOR INSERT
   TO authenticated
   WITH CHECK (
@@ -1510,7 +1510,7 @@ CREATE POLICY appliances_insert_customer_or_admin
   );
 
 CREATE POLICY appliances_update_customer_or_admin
-  ON public.customer_appliances
+  ON public.appliances
   FOR UPDATE
   TO authenticated
   USING (
@@ -1530,7 +1530,7 @@ CREATE POLICY appliances_update_customer_or_admin
   );
 
 CREATE POLICY appliances_delete_customer_or_admin
-  ON public.customer_appliances
+  ON public.appliances
   FOR DELETE
   TO authenticated
   USING (
@@ -1835,7 +1835,7 @@ BEGIN
 
   SELECT appliance_id, customer_id, registration_status, brand, category, model_number, appliance_name
   INTO v_appliance
-  FROM public.customer_appliances
+  FROM public.appliances
   WHERE appliance_id = p_appliance_id
   FOR UPDATE;
 
@@ -2622,7 +2622,7 @@ BEGIN
 
   SELECT appliance_id, brand, category, appliance_name, registration_status
   INTO v_appliance
-  FROM public.customer_appliances
+  FROM public.appliances
   WHERE appliance_id = v_repair.appliance_id
   FOR UPDATE;
 
@@ -3087,7 +3087,7 @@ BEGIN
 
   SELECT a.appliance_id, a.customer_id, a.brand, a.category, a.appliance_name, a.registration_status
   INTO v_appliance
-  FROM public.customer_appliances a
+  FROM public.appliances a
   WHERE a.appliance_id = p_appliance_id
   FOR UPDATE;
 
@@ -3109,14 +3109,14 @@ BEGIN
   v_final_unknown := COALESCE(p_purchase_date_unknown, FALSE) OR (p_purchase_date IS NULL);
   v_final_date := CASE WHEN v_final_unknown THEN NULL ELSE p_purchase_date END;
 
-  UPDATE public.customer_appliances
+  UPDATE public.appliances
   SET
     model_number = v_clean_model,
     serial_number = v_clean_serial,
     purchase_date = v_final_date,
     purchase_date_unknown = v_final_unknown,
     registration_status = 'verified'
-  WHERE public.customer_appliances.appliance_id = p_appliance_id;
+  WHERE public.appliances.appliance_id = p_appliance_id;
 
   v_appliance_label := COALESCE(
     NULLIF(TRIM(COALESCE(v_appliance.appliance_name, '')), ''),
@@ -3536,7 +3536,7 @@ BEGIN
 
   SELECT COUNT(*)::INT
   INTO v_pending_appliances
-  FROM public.customer_appliances ca
+  FROM public.appliances ca
   WHERE ca.registration_status = 'pending_verification';
 
   RETURN JSONB_BUILD_OBJECT(

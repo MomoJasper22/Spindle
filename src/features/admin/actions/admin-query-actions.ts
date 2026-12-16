@@ -170,7 +170,7 @@ export async function searchAdminAppliancesAction(
   const from = (page - 1) * pageSize
   const to = from + pageSize - 1
 
-  let builder = supabase.from('customer_appliances').select('*', { count: 'exact' })
+  let builder = supabase.from('appliances').select('*', { count: 'exact' })
 
   if (params.categories && params.categories.length > 0) {
     builder = builder.in('category', params.categories)
@@ -1072,7 +1072,7 @@ export async function lookupCustomerAppliancesAction(
 
   const supabase = await createClient()
   const { data } = await supabase
-    .from('customer_appliances')
+    .from('appliances')
     .select('*')
     .eq('customer_id', customerId)
     .neq('registration_status', 'cancelled')

@@ -22,7 +22,7 @@ export async function getCustomerAppliances(customerId: string): Promise<Custome
 
   const supabase = await createClient()
   const { data } = await supabase
-    .from('customer_appliances')
+    .from('appliances')
     .select('*')
     .eq('customer_id', customerId)
     .order('created_at', { ascending: false })
@@ -270,7 +270,7 @@ export async function getAdminDashboardSummary(): Promise<AdminDashboardSummary>
       .eq('user_type', 'technician')
       .eq('is_active', true),
     supabase
-      .from('customer_appliances')
+      .from('appliances')
       .select('appliance_id', { count: 'exact', head: true })
       .eq('registration_status', 'pending_verification'),
     supabase
