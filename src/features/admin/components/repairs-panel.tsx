@@ -4,7 +4,6 @@ import * as React from 'react'
 import { useForm, Controller, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
-  AlertTriangle,
   CalendarDays,
   CreditCard,
   Filter,
@@ -81,7 +80,6 @@ import {
 import { PRIORITY_DEFINITIONS, computeRecommendedPriority } from '@/lib/priority'
 import { cn } from '@/lib/utils'
 import type {
-  AppointmentDetailView,
   CustomerApplianceRow,
   PaymentDetailView,
   RepairDetailView,
@@ -134,9 +132,6 @@ export function AdminRepairsPanel({
   const [mobileFiltersOpen, setMobileFiltersOpen] = React.useState(false)
 
   const [rows, setRows] = React.useState<RepairDetailView[]>([])
-  const [appointmentsByTicket, setAppointmentsByTicket] = React.useState<
-    Record<string, AppointmentDetailView>
-  >({})
   const [totalCount, setTotalCount] = React.useState(0)
   const [page, setPage] = React.useState(1)
   const [hasSearched, setHasSearched] = React.useState(false)
@@ -154,7 +149,6 @@ export function AdminRepairsPanel({
   const [drawerTab, setDrawerTab] = React.useState<AdminDrawerTab>('dispatch')
   const [drawerContext, setDrawerContext] = React.useState<{
     ticket: RepairDetailView
-    appointment: AppointmentDetailView | null
     payments: PaymentDetailView[]
     bookedSlots: BookedSlotItem[]
   } | null>(null)
@@ -206,7 +200,6 @@ export function AdminRepairsPanel({
         pageSize: PAGE_SIZE,
       })
       setRows(res.rows)
-      setAppointmentsByTicket(res.appointmentsByTicket)
       setTotalCount(res.totalCount)
       setPage(res.page)
       setHasSearched(true)
@@ -228,7 +221,6 @@ export function AdminRepairsPanel({
         if (ctx.ticket) {
           setDrawerContext({
             ticket: ctx.ticket,
-            appointment: ctx.appointment,
             payments: ctx.payments,
             bookedSlots: ctx.bookedSlots,
           })
@@ -262,7 +254,6 @@ export function AdminRepairsPanel({
         })
         if (!cancelled) {
           setRows(res.rows)
-          setAppointmentsByTicket(res.appointmentsByTicket)
           setTotalCount(res.totalCount)
           setPage(res.page)
           setHasSearched(true)
@@ -303,7 +294,6 @@ export function AdminRepairsPanel({
       appliance_id: '',
       service_type: defaultServiceType,
       ticket_source: 'walk_in',
-      is_urgent_safety: false,
       priority: 'normal',
       issue_description: '',
       scheduled_date: todayISO,
@@ -326,7 +316,6 @@ export function AdminRepairsPanel({
   const watchedServiceType = useWatch({ control: createForm.control, name: 'service_type' })
   const watchedScheduledDate = useWatch({ control: createForm.control, name: 'scheduled_date' })
   const watchedIssue = useWatch({ control: createForm.control, name: 'issue_description' })
-  const watchedUrgentSafety = useWatch({ control: createForm.control, name: 'is_urgent_safety' })
   const watchedEstimatedCost = useWatch({ control: createForm.control, name: 'estimated_cost_php' })
   const watchedFinalCost = useWatch({ control: createForm.control, name: 'final_cost_php' })
   const watchedPaymentMode = useWatch({ control: createForm.control, name: 'initial_payment_mode' })
@@ -356,7 +345,6 @@ export function AdminRepairsPanel({
         serviceType: watchedServiceType,
         scheduledDate: watchedScheduledDate || todayISO,
         issueDescription: watchedIssue,
-        isUrgentSafety: watchedUrgentSafety,
         todayISO,
       }),
     [
@@ -364,7 +352,6 @@ export function AdminRepairsPanel({
       watchedServiceType,
       watchedScheduledDate,
       watchedIssue,
-      watchedUrgentSafety,
       todayISO,
     ]
   )
@@ -392,7 +379,6 @@ export function AdminRepairsPanel({
       appliance_id: '',
       service_type: 'repair',
       ticket_source: 'walk_in',
-      is_urgent_safety: false,
       priority: 'normal',
       issue_description: '',
       scheduled_date: todayISO,
@@ -480,7 +466,6 @@ export function AdminRepairsPanel({
         status: 'cancelled',
         priority: ticket.priority,
         ticket_source: ticket.ticket_source,
-        is_urgent_safety: ticket.is_urgent_safety,
         diagnostic_notes: ticket.diagnostic_notes ?? '',
         estimated_cost_php: Number(ticket.estimated_cost_php ?? 0),
         final_cost_php: ticket.final_cost_php !== null ? Number(ticket.final_cost_php) : null,
@@ -501,7 +486,6 @@ export function AdminRepairsPanel({
       if (ctx.ticket) {
         setDrawerContext({
           ticket: ctx.ticket,
-          appointment: ctx.appointment,
           payments: ctx.payments,
           bookedSlots: ctx.bookedSlots,
         })
@@ -731,9 +715,8 @@ export function AdminRepairsPanel({
           <>
             <div className="space-y-3 md:hidden">
               {rows.map((t) => {
-                const apt = appointmentsByTicket[t.ticket_id]
-                const visitDate = apt?.scheduled_date ?? t.scheduled_date
-                const timeSlot = apt?.time_slot ?? t.time_slot
+                const visitDate = t.scheduled_date
+                const timeSlot = t.time_slot
                 return (
                   <div key={t.ticket_id} className="rounded-xl border border-border bg-card p-4 space-y-3">
                     <div className="flex items-start justify-between gap-2">
@@ -748,7 +731,7 @@ export function AdminRepairsPanel({
                           {t.customer_first_name} {t.customer_last_name}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                          {getApplianceDisplayName(t)} &middot; {t.service_branch || t.customer_branch || '—'}
+                          {getApplianceDisplayName(t)} &middot; {t.branch_name || t.customer_branch || '—'}
                         </p>
                       </div>
                       <div className="flex flex-col items-end gap-1">
@@ -809,11 +792,9 @@ export function AdminRepairsPanel({
                 </TableHeader>
                 <TableBody>
                   {rows.map((t) => {
-                    const apt = appointmentsByTicket[t.ticket_id]
-                    const visitDate = apt?.scheduled_date ?? t.scheduled_date
-                    const timeSlot = apt?.time_slot ?? t.time_slot
-                    const aptStatus = apt?.appointment_status ?? t.appointment_status
-                    const address = apt?.service_address ?? t.service_address ?? t.service_branch ?? t.customer_branch
+                    const visitDate = t.scheduled_date
+                    const timeSlot = t.time_slot
+                    const address = t.service_address ?? t.branch_name ?? t.customer_branch
                     return (
                       <TableRow key={t.ticket_id}>
                         <TableCell className="px-2 py-2.5 min-w-0">
@@ -866,7 +847,6 @@ export function AdminRepairsPanel({
                               >
                                 {t.technician_first_name} {t.technician_last_name}
                               </p>
-                              {aptStatus && <StatusBadge status={aptStatus} />}
                             </div>
                           ) : (
                             <Button
@@ -921,7 +901,7 @@ export function AdminRepairsPanel({
                                   </Button>
                                 }
                                 title={`Cancel repair ticket ${t.ticket_id}?`}
-                                description="Marks this repair ticket and its active appointments as cancelled."
+                                description="Marks this repair ticket as cancelled."
                                 confirmLabel="Cancel Ticket"
                                 isPending={isPending}
                                 onConfirm={() => handleCancelTicket(t)}
@@ -1139,32 +1119,14 @@ export function AdminRepairsPanel({
               </div>
             </div>
 
-            <div className="rounded-xl border border-border bg-muted/30 p-3 text-xs space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-foreground">
-                  <span className="font-semibold">Suggested priority:</span>{' '}
-                  <span className="font-bold uppercase text-primary">
-                    {priorityRecommendation.priority}
-                  </span>{' '}
-                  — {priorityRecommendation.reason}
-                </p>
-              </div>
-              <label className="flex items-center gap-2 cursor-pointer text-foreground">
-                <Controller
-                  name="is_urgent_safety"
-                  control={createForm.control}
-                  render={({ field }) => (
-                    <Checkbox
-                      checked={field.value}
-                      onCheckedChange={(v) => field.onChange(v === true)}
-                    />
-                  )}
-                />
-                <AlertTriangle className="h-3.5 w-3.5 text-rose-600 shrink-0" aria-hidden="true" />
-                <span className="font-medium">
-                  Safety hazard or critical breakdown (sparks, burning smell, gas/water leak, commercial chiller)
-                </span>
-              </label>
+            <div className="rounded-xl border border-border bg-muted/30 p-3 text-xs">
+              <p className="text-foreground">
+                <span className="font-semibold">Suggested priority:</span>{' '}
+                <span className="font-bold uppercase text-primary">
+                  {priorityRecommendation.priority}
+                </span>{' '}
+                — {priorityRecommendation.reason}
+              </p>
             </div>
 
             {/* Schedule & Optional Immediate Dispatch */}
@@ -1456,7 +1418,6 @@ export function AdminRepairsPanel({
       {/* Unified Dispatch, Ticket, and Billing Slide-over Drawer */}
       <TicketDispatchDrawer
         ticket={drawerContext?.ticket ?? null}
-        appointment={drawerContext?.appointment ?? null}
         payments={drawerContext?.payments ?? []}
         technicians={technicians}
         bookedSlots={drawerContext?.bookedSlots ?? []}

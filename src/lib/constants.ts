@@ -162,22 +162,6 @@ export const APPLIANCE_ICON_KEYS = [
 
 export type ApplianceIconKey = (typeof APPLIANCE_ICON_KEYS)[number]
 
-export const APPLIANCE_ICON_LABELS: Record<ApplianceIconKey, string> = {
-  'split-aircon': 'Split Aircon',
-  'window-aircon': 'Window Aircon',
-  refrigerator: 'Refrigerator',
-  'washing-machine': 'Front-Load Washer',
-  'top-load-washer': 'Top-Load Washer',
-  'cooking-range': 'Cooking Range',
-  'commercial-chiller': 'Commercial Chiller',
-  'microwave-oven': 'Microwave',
-  'water-dispenser': 'Water Dispenser',
-  television: 'Smart TV',
-  'clothes-dryer': 'Clothes Dryer',
-  'electric-fan': 'Electric Fan',
-  'water-heater': 'Shower Heater',
-}
-
 const CATEGORY_TO_ICON_MAP: Record<string, ApplianceIconKey> = {
   'Split-Type Aircon': 'split-aircon',
   'Window-Type Aircon': 'window-aircon',
@@ -194,22 +178,11 @@ const CATEGORY_TO_ICON_MAP: Record<string, ApplianceIconKey> = {
   'Water Heater': 'water-heater',
 }
 
-export function isValidApplianceIconKey(value: unknown): value is ApplianceIconKey {
-  return typeof value === 'string' && (APPLIANCE_ICON_KEYS as readonly string[]).includes(value)
-}
-
 export function getDefaultApplianceIcon(category?: string | null): ApplianceIconKey {
   if (category && category in CATEGORY_TO_ICON_MAP) {
     return CATEGORY_TO_ICON_MAP[category]
   }
   return 'split-aircon'
-}
-
-export function resolveApplianceIconKey(
-  icon?: string | null,
-  category?: string | null
-): ApplianceIconKey {
-  return isValidApplianceIconKey(icon) ? icon : getDefaultApplianceIcon(category)
 }
 
 export const APPLIANCE_BRAND_SUGGESTIONS = [
@@ -321,16 +294,6 @@ export type NotificationSeverity = (typeof NOTIFICATION_SEVERITIES)[number]
 export const REVENUE_GRANULARITIES = ['days', 'weeks', 'months', 'years'] as const
 
 export type RevenueGranularity = (typeof REVENUE_GRANULARITIES)[number]
-
-export const APPOINTMENT_STATUSES = [
-  'requested',
-  'confirmed',
-  'rescheduled',
-  'completed',
-  'cancelled',
-] as const
-
-export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number]
 
 export const REGISTRATION_STATUSES = [
   'pending_verification',

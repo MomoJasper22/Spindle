@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import Link from 'next/link'
-import { useForm, Controller, useWatch } from 'react-hook-form'
+import { useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
   CalendarPlus,
@@ -54,7 +54,6 @@ import {
   APPLIANCE_BRAND_SUGGESTIONS,
   APPLIANCE_CATEGORIES,
   getApplianceDisplayName,
-  getDefaultApplianceIcon,
 } from '@/lib/constants'
 import { formatManilaDate } from '@/lib/formatters'
 import type { CustomerApplianceRow } from '@/types/database'
@@ -87,6 +86,7 @@ export function AppliancesPanel({
   const [dialogOpen, setDialogOpen] = React.useState(openAddByDefault)
   const [selectedAppliance, setSelectedAppliance] = React.useState<CustomerApplianceRow | null>(null)
   const [editingAppliance, setEditingAppliance] = React.useState<CustomerApplianceRow | null>(null)
+  const [cannotRecallDate, setCannotRecallDate] = React.useState(false)
   const [isPending, startTransition] = React.useTransition()
 
   const {
@@ -106,15 +106,13 @@ export function AppliancesPanel({
       model_number: '',
       serial_number: '',
       purchase_date: '',
-      purchase_date_unknown: false,
       notes: '',
     },
   })
 
-  const purchaseDateUnknown = useWatch({ control, name: 'purchase_date_unknown' })
-
   function openCreateDialog() {
     setEditingAppliance(null)
+    setCannotRecallDate(false)
     reset({
       appliance_name: '',
       brand: '',
@@ -122,7 +120,6 @@ export function AppliancesPanel({
       model_number: '',
       serial_number: '',
       purchase_date: '',
-      purchase_date_unknown: false,
       notes: '',
     })
     setDialogOpen(true)
@@ -131,6 +128,7 @@ export function AppliancesPanel({
   function openEditDialog(item: CustomerApplianceRow) {
     setSelectedAppliance(null)
     setEditingAppliance(item)
+    setCannotRecallDate(!item.purchase_date)
     reset({
       appliance_name: item.appliance_name ?? `${item.brand} ${item.category}`,
       brand: item.brand,
@@ -138,7 +136,6 @@ export function AppliancesPanel({
       model_number: item.model_number,
       serial_number: item.serial_number,
       purchase_date: item.purchase_date ?? '',
-      purchase_date_unknown: Boolean(item.purchase_date_unknown || !item.purchase_date),
       notes: item.notes ?? '',
     })
     setDialogOpen(true)
@@ -147,7 +144,7 @@ export function AppliancesPanel({
   function onSubmit(values: ApplianceInput) {
     const payload: ApplianceInput = {
       ...values,
-      icon: getDefaultApplianceIcon(values.category),
+      purchase_date: cannotRecallDate ? '' : values.purchase_date,
     }
     startTransition(async () => {
       const result = editingAppliance
@@ -296,7 +293,6 @@ export function AppliancesPanel({
                       <div className="flex min-w-0 flex-1 items-center gap-3">
                         <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-border bg-primary-tint/35 p-1.5">
                           <ApplianceIcon
-                            icon={item.icon}
                             category={item.category}
                             className="h-9 w-9"
                           />
@@ -365,7 +361,6 @@ export function AppliancesPanel({
                 <div className="flex items-center gap-3 pt-1">
                   <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-border bg-primary-tint/35 p-1.5">
                     <ApplianceIcon
-                      icon={selectedAppliance.icon}
                       category={selectedAppliance.category}
                       className="h-9 w-9"
                     />
@@ -401,7 +396,7 @@ export function AppliancesPanel({
                 <div className="flex justify-between gap-3 py-3">
                   <dt className="text-muted-foreground">Purchase Date</dt>
                   <dd className="font-medium text-foreground text-right">
-                    {selectedAppliance.purchase_date_unknown || !selectedAppliance.purchase_date
+                    {!selectedAppliance.purchase_date
                       ? 'N/A'
                       : formatManilaDate(selectedAppliance.purchase_date)}
                   </dd>
@@ -593,10 +588,10 @@ export function AppliancesPanel({
                   <input
                     type="checkbox"
                     className="h-4 w-4 rounded border-border accent-primary"
-                    checked={Boolean(purchaseDateUnknown)}
+                    checked={cannotRecallDate}
                     onChange={(e) => {
                       const checked = e.target.checked
-                      setValue('purchase_date_unknown', checked, { shouldDirty: true })
+                      setCannotRecallDate(checked)
                       if (checked) {
                         setValue('purchase_date', '', { shouldDirty: true })
                       }
@@ -608,7 +603,7 @@ export function AppliancesPanel({
               <Input
                 id="app-purchase-date"
                 type="date"
-                disabled={Boolean(purchaseDateUnknown)}
+                disabled={cannotRecallDate}
                 {...register('purchase_date')}
               />
             </div>

@@ -4,7 +4,7 @@ import * as React from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 import {
   APPLIANCE_CATEGORIES,
-  resolveApplianceIconKey,
+  getDefaultApplianceIcon,
   type ApplianceIconKey,
 } from '@/lib/constants'
 import { cn } from '@/lib/utils'
@@ -252,19 +252,17 @@ export function ApplianceIllustration({
 }
 
 interface ApplianceIconProps {
-  icon?: string | null
   category?: string | null
   isActive?: boolean
   className?: string
 }
 
 export function ApplianceIcon({
-  icon,
   category,
   isActive = false,
   className = 'h-10 w-10',
 }: ApplianceIconProps) {
-  const key = resolveApplianceIconKey(icon, category)
+  const key = getDefaultApplianceIcon(category)
   return <ApplianceIllustration iconKey={key} isActive={isActive} className={className} />
 }
 

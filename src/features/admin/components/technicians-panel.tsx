@@ -51,7 +51,6 @@ import {
 import { formatFullName, formatPHPhone, getManilaTodayISO } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import type {
-  AppointmentDetailView,
   PaymentDetailView,
   RepairDetailView,
   UserWithRole,
@@ -100,9 +99,8 @@ export function TechniciansPanel() {
   )
   const [productivityData, setProductivityData] = React.useState<{
     repairs: RepairDetailView[]
-    appointments: AppointmentDetailView[]
     payments: PaymentDetailView[]
-  }>({ repairs: [], appointments: [], payments: [] })
+  }>({ repairs: [], payments: [] })
   const [isLoadingProductivity, setIsLoadingProductivity] = React.useState(false)
 
   const [ticketOptions, setTicketOptions] = React.useState<ComboboxOption[]>([])
@@ -140,7 +138,7 @@ export function TechniciansPanel() {
 
   async function openProductivitySheet(tech: UserWithRole) {
     setSelectedTechForTracker(tech)
-    setProductivityData({ repairs: [], appointments: [], payments: [] })
+    setProductivityData({ repairs: [], payments: [] })
     setIsLoadingProductivity(true)
     try {
       const data = await getTechnicianProductivityAction(tech.user_id)
@@ -595,7 +593,6 @@ export function TechniciansPanel() {
       <TechnicianProductivitySheet
         technician={selectedTechForTracker}
         repairs={productivityData.repairs}
-        appointments={productivityData.appointments}
         payments={productivityData.payments}
         isLoading={isLoadingProductivity}
         open={Boolean(selectedTechForTracker)}

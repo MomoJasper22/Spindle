@@ -5,7 +5,6 @@ import Link from 'next/link'
 import { useForm, Controller, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
-  AlertTriangle,
   ArrowRight,
   CalendarClock,
   CreditCard,
@@ -18,7 +17,6 @@ import {
   XCircle,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -60,7 +58,6 @@ import { cn } from '@/lib/utils'
 import { getTicketPaymentSummary } from '@/lib/payments'
 import { computeRecommendedPriority } from '@/lib/priority'
 import type {
-  AppointmentDetailView,
   CustomerApplianceRow,
   RepairDetailView,
 } from '@/types/database'
@@ -81,7 +78,6 @@ interface RepairsPanelProps {
   customerId?: string
   appliances: CustomerApplianceRow[]
   repairs: RepairDetailView[]
-  appointments: AppointmentDetailView[]
   defaultServiceAddress: string
   defaultOpen?: boolean
   defaultApplianceId?: string
@@ -92,7 +88,6 @@ export function RepairsPanel({
   customerId,
   appliances,
   repairs,
-  appointments,
   defaultServiceAddress,
   defaultOpen = false,
   defaultApplianceId,
@@ -104,11 +99,10 @@ export function RepairsPanel({
         customerId,
         appliances,
         repairs,
-        appointments,
         defaultServiceAddress,
       })
     }
-  }, [customerId, appliances, repairs, appointments, defaultServiceAddress])
+  }, [customerId, appliances, repairs, defaultServiceAddress])
   const activeAppliances = appliances.filter((a) => a.registration_status !== 'cancelled')
   const todayISO = getManilaTodayISO()
 
@@ -122,7 +116,7 @@ export function RepairsPanel({
   const [bookDialogOpen, setBookDialogOpen] = React.useState(
     Boolean(defaultOpen && activeAppliances.length > 0)
   )
-  const [rescheduleTarget, setRescheduleTarget] = React.useState<AppointmentDetailView | null>(null)
+  const [rescheduleTarget, setRescheduleTarget] = React.useState<RepairDetailView | null>(null)
   const [isRedirecting, setIsRedirecting] = React.useState(false)
   const [isPending, startTransition] = React.useTransition()
 
@@ -135,7 +129,6 @@ export function RepairsPanel({
       appliance_id: resolvedDefaultApplianceId,
       service_type: 'repair',
       payment_mode: 'down_payment',
-      is_urgent_safety: false,
       issue_description: '',
       scheduled_date: todayISO,
       time_slot: TIME_SLOTS[0],
@@ -147,7 +140,7 @@ export function RepairsPanel({
     resolver: zodResolver(rescheduleAppointmentSchema),
     mode: 'onBlur',
     defaultValues: {
-      appointment_id: '',
+      ticket_id: '',
       scheduled_date: todayISO,
       time_slot: TIME_SLOTS[0],
       remarks: '',
@@ -159,14 +152,12 @@ export function RepairsPanel({
   const watchedPaymentMode = useWatch({ control: bookForm.control, name: 'payment_mode' })
   const watchedScheduledDate = useWatch({ control: bookForm.control, name: 'scheduled_date' })
   const watchedIssue = useWatch({ control: bookForm.control, name: 'issue_description' })
-  const watchedUrgentSafety = useWatch({ control: bookForm.control, name: 'is_urgent_safety' })
   const selectedBookAppliance = activeAppliances.find((a) => a.appliance_id === watchedApplianceId)
   const priorityPreview = computeRecommendedPriority({
     applianceCategory: selectedBookAppliance?.category,
     serviceType: watchedServiceType,
     scheduledDate: watchedScheduledDate || todayISO,
     issueDescription: watchedIssue,
-    isUrgentSafety: watchedUrgentSafety,
     todayISO,
   })
   const downPaymentPhp = getServiceBookingFeePhp(watchedServiceType)
@@ -178,7 +169,6 @@ export function RepairsPanel({
       appliance_id: resolvedDefaultApplianceId,
       service_type: 'repair',
       payment_mode: 'down_payment',
-      is_urgent_safety: false,
       issue_description: '',
       scheduled_date: todayISO,
       time_slot: TIME_SLOTS[0],
@@ -187,13 +177,13 @@ export function RepairsPanel({
     setBookDialogOpen(true)
   }
 
-  function openRescheduleDialog(apt: AppointmentDetailView) {
-    setRescheduleTarget(apt)
+  function openRescheduleDialog(repair: RepairDetailView) {
+    setRescheduleTarget(repair)
     rescheduleForm.reset({
-      appointment_id: apt.appointment_id,
-      scheduled_date: apt.scheduled_date,
-      time_slot: apt.time_slot,
-      remarks: apt.remarks ?? '',
+      ticket_id: repair.ticket_id,
+      scheduled_date: repair.scheduled_date,
+      time_slot: repair.time_slot,
+      remarks: repair.remarks ?? '',
     })
   }
 
@@ -231,13 +221,6 @@ export function RepairsPanel({
         toast.error(result.error)
       }
     })
-  }
-
-  const appointmentByTicket = new Map<string, AppointmentDetailView>()
-  for (const apt of appointments) {
-    if (!appointmentByTicket.has(apt.ticket_id)) {
-      appointmentByTicket.set(apt.ticket_id, apt)
-    }
   }
 
   const filteredRepairs = repairs.filter((r) => {
@@ -350,14 +333,12 @@ export function RepairsPanel({
         <ScrollableList regionLabel="My bookings list" className="p-0.5 pr-1.5">
           <div className="grid gap-4 lg:grid-cols-2">
             {filteredRepairs.map((repair) => {
-            const apt = appointmentByTicket.get(repair.ticket_id)
             const paymentSummary = getTicketPaymentSummary(repair)
             const totalAmount = paymentSummary.targetTotal
             const canModify = ['awaiting_deposit', 'pending', 'confirmed'].includes(repair.status)
-            const canReschedule =
-              apt &&
-              !['awaiting_deposit', 'completed', 'cancelled'].includes(repair.status) &&
-              !['completed', 'cancelled'].includes(apt.appointment_status)
+            const canReschedule = !['awaiting_deposit', 'in_progress', 'awaiting_payment', 'completed', 'cancelled'].includes(
+              repair.status
+            )
             const serviceLabel =
               SERVICE_TYPES.find((st) => st.value === repair.service_type)?.label ?? 'Appliance Service'
 
@@ -398,10 +379,10 @@ export function RepairsPanel({
                     <div className="flex items-center gap-2 text-foreground">
                       <CalendarClock className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
                       <span className="font-medium">
-                        {formatManilaDate(apt?.scheduled_date ?? repair.scheduled_date)}
+                        {formatManilaDate(repair.scheduled_date)}
                       </span>
-                      {apt?.time_slot && (
-                        <span className="text-muted-foreground">&middot; {apt.time_slot}</span>
+                      {repair.time_slot && (
+                        <span className="text-muted-foreground">&middot; {repair.time_slot}</span>
                       )}
                     </div>
 
@@ -414,10 +395,10 @@ export function RepairsPanel({
                       </span>
                     </div>
 
-                    {apt?.service_address && (
+                    {repair.service_address && (
                       <div className="flex items-start gap-2 text-muted-foreground">
                         <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-                        <span className="line-clamp-1">{apt.service_address}</span>
+                        <span className="line-clamp-1">{repair.service_address}</span>
                       </div>
                     )}
                   </div>
@@ -459,12 +440,12 @@ export function RepairsPanel({
                       <StatusBadge status="refunded" audience="customer" />
                     )}
 
-                    {canReschedule && apt && (
+                    {canReschedule && (
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => openRescheduleDialog(apt)}
+                        onClick={() => openRescheduleDialog(repair)}
                       >
                         Reschedule
                       </Button>
@@ -631,34 +612,11 @@ export function RepairsPanel({
               )}
             </div>
 
-            <div className="rounded-xl border border-border bg-muted/30 p-3 space-y-2 text-xs">
-              <label className="flex items-start gap-2.5 cursor-pointer">
-                <Controller
-                  name="is_urgent_safety"
-                  control={bookForm.control}
-                  render={({ field }) => (
-                    <Checkbox
-                      checked={Boolean(field.value)}
-                      onCheckedChange={(v) => field.onChange(v === true)}
-                      className="mt-0.5"
-                    />
-                  )}
-                />
-                <span className="space-y-0.5">
-                  <span className="inline-flex items-center gap-1 font-semibold text-foreground">
-                    <AlertTriangle className="h-3.5 w-3.5 text-rose-600" aria-hidden="true" />
-                    <span>Urgent safety issue or critical breakdown?</span>
-                  </span>
-                  <span className="block text-muted-foreground">
-                    Check if you notice sparks, burning smell, smoke, gas/water leak, or a commercial chiller failure.
-                  </span>
-                </span>
-              </label>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-border pt-2">
-                <span className="text-muted-foreground">{priorityPreview.reason}</span>
-                <StatusBadge status={priorityPreview.priority} audience="customer" showIcon={false} />
-              </div>
+            <div className="rounded-xl border border-border bg-muted/30 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-muted-foreground">
+                {priorityPreview.reason} (Mention sparks, smoke, burning smell, or leaks for urgent triage.)
+              </span>
+              <StatusBadge status={priorityPreview.priority} audience="customer" showIcon={false} />
             </div>
 
             <div className="rounded-xl border border-border bg-muted/30 p-3 text-xs">

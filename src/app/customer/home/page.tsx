@@ -3,7 +3,6 @@ import type { Metadata } from 'next'
 import { requireRole } from '@/lib/auth/session'
 import {
   getCustomerAppliances,
-  getCustomerAppointments,
   getCustomerPayments,
   getCustomerRepairs,
 } from '@/lib/data/portal-data'
@@ -20,10 +19,9 @@ export const metadata: Metadata = {
 async function CustomerHomeContent() {
   const profile = await requireRole('customer')
 
-  const [appliances, repairs, appointments, payments] = await Promise.all([
+  const [appliances, repairs, payments] = await Promise.all([
     getCustomerAppliances(profile.user_id),
     getCustomerRepairs(profile.user_id),
-    getCustomerAppointments(profile.user_id),
     getCustomerPayments(profile.user_id),
   ])
 
@@ -34,14 +32,12 @@ async function CustomerHomeContent() {
         firstName={profile.first_name}
         appliances={appliances}
         repairs={repairs}
-        appointments={appointments}
         payments={payments}
       />
       <CustomerHomeView
         firstName={profile.first_name}
         appliances={appliances}
         repairs={repairs}
-        appointments={appointments}
         payments={payments}
       />
     </>

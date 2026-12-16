@@ -390,7 +390,6 @@ export function PaymentsPanel({
                           <div className="flex items-start gap-2.5 min-w-0">
                             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-primary-tint/40">
                               <ApplianceIcon
-                                icon={ticket.appliance_icon}
                                 category={ticket.appliance_category}
                                 className="h-6 w-6"
                               />
@@ -538,9 +537,7 @@ export function PaymentsPanel({
                             <ul className="divide-y divide-dashed divide-border rounded-lg border border-border/70 bg-card">
                               {ticketPayments.map((pay) => {
                                 const isExpanded = expandedReceiptId === pay.payment_id
-                                const hasExtraNote = Boolean(
-                                  pay.remarks || pay.installment_no || pay.reference_no
-                                )
+                                const hasExtraNote = Boolean(pay.remarks || pay.reference_no)
 
                                 return (
                                   <li key={pay.payment_id} className="px-2.5 py-2">
@@ -597,12 +594,7 @@ export function PaymentsPanel({
                                         <div>
                                           <dt className="text-muted-foreground">Note</dt>
                                           <dd className="mt-0.5 text-foreground">
-                                            {hasExtraNote
-                                              ? pay.remarks ||
-                                                (pay.installment_no
-                                                  ? `Payment #${pay.installment_no}`
-                                                  : 'None')
-                                              : 'None'}
+                                            {hasExtraNote ? pay.remarks || 'None' : 'None'}
                                           </dd>
                                         </div>
                                       </dl>

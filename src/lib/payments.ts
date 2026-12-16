@@ -38,7 +38,6 @@ export function getTicketPaymentSummary(
     | 'service_type'
     | 'estimated_cost_php'
     | 'final_cost_php'
-    | 'service_fee_php'
     | 'verified_paid_php'
     | 'pending_paid_php'
     | 'refund_requested_php'
@@ -50,11 +49,7 @@ export function getTicketPaymentSummary(
     ticket.final_cost_php !== undefined &&
     Number(ticket.final_cost_php) > 0
   const targetTotal = roundCurrency(Number(ticket.final_cost_php ?? ticket.estimated_cost_php ?? 0))
-  const serviceFeePhp = roundCurrency(
-    Number(ticket.service_fee_php ?? 0) > 0
-      ? Number(ticket.service_fee_php)
-      : getServiceBookingFeePhp(ticket.service_type)
-  )
+  const serviceFeePhp = roundCurrency(getServiceBookingFeePhp(ticket.service_type))
   const verifiedPaid = roundCurrency(Number(ticket.verified_paid_php ?? 0))
   const pendingPaid = roundCurrency(Number(ticket.pending_paid_php ?? 0))
   const refundRequestedPhp = roundCurrency(Number(ticket.refund_requested_php ?? 0))

@@ -1,10 +1,10 @@
 -- ============================================================================
--- Spindle Database Schema (Consolidated)
+-- Spindle Database Schema (Consolidated — 5 Tables)
 -- Project: Spindle (Philippine Appliance Repair & Field Service CRM)
 --
 -- Consolidated from migrations 001–009 with dead/superseded code, redundant
--- indexes, and trigger/RPC bugs removed. Retains users.password and
--- hash_password_bcrypt() as required.
+-- indexes, lookup tables, and trigger/RPC bugs removed. Retains
+-- users.password and hash_password_bcrypt() as required.
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------
@@ -222,11 +222,9 @@ CREATE TABLE public.appliances (
   appliance_name VARCHAR(120) NULL,
   brand VARCHAR(50) NOT NULL,
   category VARCHAR(50) NOT NULL,
-  icon VARCHAR(50) NULL,
   model_number VARCHAR(100) NOT NULL,
   serial_number VARCHAR(100) UNIQUE NOT NULL,
   purchase_date DATE,
-  purchase_date_unknown BOOLEAN NOT NULL DEFAULT FALSE,
   registration_status VARCHAR(30) NOT NULL DEFAULT 'pending_verification'
     CHECK (registration_status IN ('pending_verification', 'verified', 'cancelled')),
   notes TEXT,
@@ -249,24 +247,6 @@ CREATE TABLE public.appliances (
       'Electric Fan',
       'Water Heater'
     )
-  ),
-  CONSTRAINT chk_appliances_icon_valid CHECK (
-    icon IS NULL
-    OR icon IN (
-      'split-aircon',
-      'window-aircon',
-      'refrigerator',
-      'washing-machine',
-      'top-load-washer',
-      'cooking-range',
-      'commercial-chiller',
-      'microwave-oven',
-      'water-dispenser',
-      'television',
-      'clothes-dryer',
-      'electric-fan',
-      'water-heater'
-    )
   )
 );
 
@@ -275,7 +255,7 @@ CREATE TRIGGER trg_appliances_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION public.set_updated_at();
 
--- 3.6 repair
+-- 3.3 repair (includes consolidated branch_name, time_slot, remarks)
 CREATE TABLE public.repair (
   ticket_id VARCHAR(20) PRIMARY KEY DEFAULT public.generate_alphanumeric_id('TKT'),
   customer_id VARCHAR(20) NOT NULL REFERENCES public.users(user_id) ON DELETE RESTRICT,
@@ -286,7 +266,6 @@ CREATE TABLE public.repair (
   ticket_source VARCHAR(20) NOT NULL DEFAULT 'walk_in'
     CONSTRAINT chk_repair_ticket_source
     CHECK (ticket_source IN ('walk_in', 'phone', 'app')),
-  is_urgent_safety BOOLEAN NOT NULL DEFAULT FALSE,
   issue_description TEXT NOT NULL,
   diagnostic_notes TEXT,
   status VARCHAR(30) NOT NULL DEFAULT 'pending'
@@ -296,8 +275,23 @@ CREATE TABLE public.repair (
     CHECK (priority IN ('low', 'normal', 'high', 'urgent')),
   estimated_cost_php NUMERIC(10,2) DEFAULT 0.00 CHECK (estimated_cost_php >= 0),
   final_cost_php NUMERIC(10,2) NULL CHECK (final_cost_php IS NULL OR final_cost_php >= 0),
-  service_fee_php NUMERIC(10,2) NOT NULL DEFAULT 0.00 CHECK (service_fee_php >= 0),
   scheduled_date DATE NOT NULL,
+  branch_name VARCHAR(100) NOT NULL DEFAULT 'Metro Manila - Central (Makati / Pasig)'
+    CONSTRAINT chk_repair_branch_name
+    CHECK (
+      branch_name IN (
+        'Metro Manila - North (Quezon City)',
+        'Metro Manila - Central (Makati / Pasig)',
+        'Metro Manila - South (Alabang / Paranaque)',
+        'CALABARZON Hub (Sta. Rosa, Laguna)',
+        'Central Visayas Hub (Cebu City)',
+        'Southern Mindanao Hub (Davao City)'
+      )
+    ),
+  time_slot VARCHAR(30) NOT NULL DEFAULT '08:00 AM - 10:00 AM'
+    CONSTRAINT chk_repair_time_slot
+    CHECK (time_slot IN ('08:00 AM - 10:00 AM', '10:00 AM - 12:00 PM', '01:00 PM - 03:00 PM', '03:00 PM - 05:00 PM')),
+  remarks TEXT NULL,
   completed_at TIMESTAMPTZ NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -312,133 +306,7 @@ CREATE TRIGGER trg_repair_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION public.set_updated_at();
 
--- 3.4 appointments (strict 1:1 with repair + consolidated atomic service branch details)
-CREATE TABLE public.appointments (
-  appointment_id VARCHAR(20) PRIMARY KEY DEFAULT public.generate_alphanumeric_id('APT'),
-  ticket_id VARCHAR(20) NOT NULL REFERENCES public.repair(ticket_id) ON DELETE CASCADE,
-  branch_name VARCHAR(100) NOT NULL DEFAULT 'Metro Manila - Central (Makati / Pasig)',
-  branch_region VARCHAR(60) NOT NULL DEFAULT 'Metro Manila',
-  branch_street VARCHAR(150) NOT NULL DEFAULT 'Shaw Blvd.',
-  branch_barangay VARCHAR(100) NOT NULL DEFAULT 'Kapitolyo',
-  branch_city VARCHAR(100) NOT NULL DEFAULT 'Pasig City',
-  branch_province VARCHAR(100) NOT NULL DEFAULT 'Metro Manila',
-  branch_contact_email VARCHAR(255) NOT NULL DEFAULT 'customersupport@spindle.com',
-  branch_contact_phone VARCHAR(25) NOT NULL DEFAULT '09123456789',
-  branch_walk_in_days VARCHAR(30) NOT NULL DEFAULT 'Mon-Sat',
-  branch_opens_at TIME NOT NULL DEFAULT '08:00:00',
-  branch_closes_at TIME NOT NULL DEFAULT '17:00:00',
-  time_slot VARCHAR(30) NOT NULL
-    CHECK (time_slot IN ('08:00 AM - 10:00 AM', '10:00 AM - 12:00 PM', '01:00 PM - 03:00 PM', '03:00 PM - 05:00 PM')),
-  appointment_status VARCHAR(30) NOT NULL DEFAULT 'requested'
-    CHECK (appointment_status IN ('requested', 'confirmed', 'rescheduled', 'completed', 'cancelled')),
-  remarks TEXT,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  CONSTRAINT uq_appointments_ticket_id UNIQUE (ticket_id),
-  CONSTRAINT chk_appointments_branch_name CHECK (
-    branch_name IN (
-      'Metro Manila - North (Quezon City)',
-      'Metro Manila - Central (Makati / Pasig)',
-      'Metro Manila - South (Alabang / Paranaque)',
-      'CALABARZON Hub (Sta. Rosa, Laguna)',
-      'Central Visayas Hub (Cebu City)',
-      'Southern Mindanao Hub (Davao City)'
-    )
-  ),
-  CONSTRAINT chk_appointments_branch_region CHECK (
-    branch_region IN ('Metro Manila', 'CALABARZON', 'Central Visayas', 'Davao Region')
-  ),
-  CONSTRAINT chk_appointments_branch_hours CHECK (branch_opens_at < branch_closes_at)
-);
-
-CREATE TRIGGER trg_appointments_updated_at
-  BEFORE UPDATE ON public.appointments
-  FOR EACH ROW
-  EXECUTE FUNCTION public.set_updated_at();
-
-CREATE OR REPLACE FUNCTION public.populate_appointment_branch_details()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-DECLARE
-  v_branch_name VARCHAR(100);
-BEGIN
-  v_branch_name := NULLIF(TRIM(COALESCE(NEW.branch_name, '')), '');
-
-  IF v_branch_name IS NULL AND NEW.ticket_id IS NOT NULL THEN
-    SELECT u.branch_location
-    INTO v_branch_name
-    FROM public.repair r
-    JOIN public.users u ON u.user_id = r.customer_id
-    WHERE r.ticket_id = NEW.ticket_id;
-  END IF;
-
-  IF v_branch_name IS NULL OR v_branch_name NOT IN (
-    'Metro Manila - North (Quezon City)',
-    'Metro Manila - Central (Makati / Pasig)',
-    'Metro Manila - South (Alabang / Paranaque)',
-    'CALABARZON Hub (Sta. Rosa, Laguna)',
-    'Central Visayas Hub (Cebu City)',
-    'Southern Mindanao Hub (Davao City)'
-  ) THEN
-    v_branch_name := 'Metro Manila - Central (Makati / Pasig)';
-  END IF;
-
-  NEW.branch_name := v_branch_name;
-  NEW.branch_region := CASE v_branch_name
-    WHEN 'CALABARZON Hub (Sta. Rosa, Laguna)' THEN 'CALABARZON'
-    WHEN 'Central Visayas Hub (Cebu City)' THEN 'Central Visayas'
-    WHEN 'Southern Mindanao Hub (Davao City)' THEN 'Davao Region'
-    ELSE 'Metro Manila'
-  END;
-  NEW.branch_street := CASE v_branch_name
-    WHEN 'Metro Manila - North (Quezon City)' THEN 'Timog Ave.'
-    WHEN 'Metro Manila - South (Alabang / Paranaque)' THEN 'Alabang-Zapote Rd.'
-    WHEN 'CALABARZON Hub (Sta. Rosa, Laguna)' THEN 'Sta. Rosa - Tagaytay Rd.'
-    WHEN 'Central Visayas Hub (Cebu City)' THEN 'Gorordo Ave.'
-    WHEN 'Southern Mindanao Hub (Davao City)' THEN 'J.P. Laurel Ave.'
-    ELSE 'Shaw Blvd.'
-  END;
-  NEW.branch_barangay := CASE v_branch_name
-    WHEN 'Metro Manila - North (Quezon City)' THEN 'Sacred Heart'
-    WHEN 'Metro Manila - South (Alabang / Paranaque)' THEN 'Alabang'
-    WHEN 'CALABARZON Hub (Sta. Rosa, Laguna)' THEN 'Pulong Sta. Cruz'
-    WHEN 'Central Visayas Hub (Cebu City)' THEN 'Lahug'
-    WHEN 'Southern Mindanao Hub (Davao City)' THEN 'Bajada'
-    ELSE 'Kapitolyo'
-  END;
-  NEW.branch_city := CASE v_branch_name
-    WHEN 'Metro Manila - North (Quezon City)' THEN 'Quezon City'
-    WHEN 'Metro Manila - South (Alabang / Paranaque)' THEN 'Muntinlupa City'
-    WHEN 'CALABARZON Hub (Sta. Rosa, Laguna)' THEN 'Sta. Rosa'
-    WHEN 'Central Visayas Hub (Cebu City)' THEN 'Cebu City'
-    WHEN 'Southern Mindanao Hub (Davao City)' THEN 'Davao City'
-    ELSE 'Pasig City'
-  END;
-  NEW.branch_province := CASE v_branch_name
-    WHEN 'CALABARZON Hub (Sta. Rosa, Laguna)' THEN 'Laguna'
-    WHEN 'Central Visayas Hub (Cebu City)' THEN 'Cebu'
-    WHEN 'Southern Mindanao Hub (Davao City)' THEN 'Davao del Sur'
-    ELSE 'Metro Manila'
-  END;
-  NEW.branch_contact_email := COALESCE(NULLIF(TRIM(COALESCE(NEW.branch_contact_email, '')), ''), 'customersupport@spindle.com');
-  NEW.branch_contact_phone := COALESCE(NULLIF(TRIM(COALESCE(NEW.branch_contact_phone, '')), ''), '09123456789');
-  NEW.branch_walk_in_days := COALESCE(NULLIF(TRIM(COALESCE(NEW.branch_walk_in_days, '')), ''), 'Mon-Sat');
-  NEW.branch_opens_at := COALESCE(NEW.branch_opens_at, '08:00:00'::TIME);
-  NEW.branch_closes_at := COALESCE(NEW.branch_closes_at, '17:00:00'::TIME);
-
-  RETURN NEW;
-END;
-$$;
-
-CREATE TRIGGER trg_appointments_populate_branch
-  BEFORE INSERT OR UPDATE OF branch_name, ticket_id ON public.appointments
-  FOR EACH ROW
-  EXECUTE FUNCTION public.populate_appointment_branch_details();
-
--- 3.8 payments (always linked to a repair ticket; online vs manual derived from paymongo_checkout_id IS NULL)
+-- 3.4 payments (always linked to a repair ticket; online vs manual derived from paymongo_checkout_id IS NULL)
 CREATE TABLE public.payments (
   payment_id VARCHAR(20) PRIMARY KEY DEFAULT public.generate_alphanumeric_id('PAY'),
   ticket_id VARCHAR(20) NOT NULL REFERENCES public.repair(ticket_id) ON DELETE RESTRICT,
@@ -447,7 +315,6 @@ CREATE TABLE public.payments (
     CONSTRAINT chk_payments_payment_method
     CHECK (payment_method IS NULL OR payment_method IN ('Cash', 'GCash', 'Maya', 'QR Ph', 'Bank Transfer (BPI / BDO / UnionBank)', 'Credit / Debit Card')),
   amount_php NUMERIC(10,2) NOT NULL CHECK (amount_php > 0),
-  installment_no INT NULL CHECK (installment_no IS NULL OR installment_no >= 1),
   payment_date DATE NOT NULL DEFAULT CURRENT_DATE,
   reference_no VARCHAR(100),
   payment_status VARCHAR(30) NOT NULL DEFAULT 'pending_verification'
@@ -465,7 +332,6 @@ CREATE TABLE public.payments (
   refund_reason TEXT NULL,
   refund_reference_no VARCHAR(100) NULL,
   refunded_at TIMESTAMPTZ NULL,
-  refunded_by VARCHAR(20) NULL REFERENCES public.users(user_id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -475,7 +341,7 @@ CREATE TRIGGER trg_payments_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION public.set_updated_at();
 
--- 3.9 notifications (includes system_error alerts; read_at/resolved_at timestamps replace redundant booleans)
+-- 3.5 notifications (includes system_error alerts; read_at/resolved_at timestamps replace redundant booleans)
 CREATE TABLE public.notifications (
   notification_id VARCHAR(20) PRIMARY KEY DEFAULT public.generate_alphanumeric_id('NTF'),
   recipient_id VARCHAR(20) NOT NULL REFERENCES public.users(user_id) ON DELETE CASCADE,
@@ -486,7 +352,8 @@ CREATE TABLE public.notifications (
   title VARCHAR(160) NOT NULL,
   message TEXT NOT NULL,
   entity_type VARCHAR(30) NULL
-    CHECK (entity_type IS NULL OR entity_type IN ('user', 'appliance', 'repair', 'appointment', 'payment', 'technician', 'system')),
+    CONSTRAINT chk_notifications_entity_type
+    CHECK (entity_type IS NULL OR entity_type IN ('user', 'appliance', 'repair', 'payment', 'technician', 'system')),
   entity_id VARCHAR(20) NULL,
   action_url TEXT NULL,
   read_at TIMESTAMPTZ NULL,
@@ -554,9 +421,12 @@ CREATE INDEX idx_repair_search_trgm
     ) extensions.gin_trgm_ops
   );
 
--- appointments (uq_appointments_ticket_id provides unique index on ticket_id)
-CREATE INDEX idx_appointments_status_slot ON public.appointments (appointment_status, time_slot);
-CREATE INDEX idx_appointments_branch_name ON public.appointments (branch_name);
+-- repair scheduling indexes
+CREATE INDEX idx_repair_branch_name ON public.repair (branch_name);
+CREATE INDEX idx_repair_tech_sched_slot
+  ON public.repair (technician_id, scheduled_date, time_slot)
+  WHERE technician_id IS NOT NULL
+    AND status NOT IN ('awaiting_deposit', 'cancelled', 'completed');
 
 -- payments
 CREATE INDEX idx_payments_ticket_status ON public.payments (ticket_id, payment_status);
@@ -625,6 +495,7 @@ SELECT
   r.technician_id,
   r.appliance_id,
   r.service_type,
+  r.ticket_source,
   r.issue_description,
   r.diagnostic_notes,
   r.status,
@@ -632,6 +503,9 @@ SELECT
   r.estimated_cost_php,
   r.final_cost_php,
   r.scheduled_date,
+  r.time_slot,
+  r.branch_name,
+  r.remarks,
   r.completed_at,
   r.created_at,
   r.updated_at,
@@ -645,23 +519,6 @@ SELECT
   c.address_city AS customer_address_city,
   c.address_province AS customer_address_province,
   c.address_zip_code AS customer_address_zip_code,
-  t.first_name AS technician_first_name,
-  t.last_name AS technician_last_name,
-  t.phone AS technician_phone,
-  t.branch_location AS technician_branch,
-  a.brand AS appliance_brand,
-  a.category AS appliance_category,
-  a.model_number AS appliance_model_number,
-  a.serial_number AS appliance_serial_number,
-  a.registration_status AS appliance_registration_status,
-  COALESCE(pay_agg.verified_paid_php, 0.00) AS verified_paid_php,
-  COALESCE(pay_agg.pending_paid_php, 0.00) AS pending_paid_php,
-  COALESCE(pay_agg.payment_count, 0) AS payment_count,
-  a.icon AS appliance_icon,
-  r.ticket_source,
-  r.is_urgent_safety,
-  ap.appointment_id,
-  ap.time_slot,
   NULLIF(
     CONCAT_WS(
       ', ',
@@ -677,20 +534,26 @@ SELECT
     ),
     ''
   ) AS service_address,
-  ap.appointment_status,
-  ap.remarks AS appointment_remarks,
+  t.first_name AS technician_first_name,
+  t.last_name AS technician_last_name,
+  t.phone AS technician_phone,
+  t.branch_location AS technician_branch,
   a.appliance_name,
-  a.purchase_date_unknown,
-  r.service_fee_php,
+  a.brand AS appliance_brand,
+  a.category AS appliance_category,
+  a.model_number AS appliance_model_number,
+  a.serial_number AS appliance_serial_number,
+  a.purchase_date AS appliance_purchase_date,
+  a.registration_status AS appliance_registration_status,
+  COALESCE(pay_agg.verified_paid_php, 0.00) AS verified_paid_php,
+  COALESCE(pay_agg.pending_paid_php, 0.00) AS pending_paid_php,
   COALESCE(pay_agg.refund_requested_php, 0.00) AS refund_requested_php,
   COALESCE(pay_agg.refunded_php, 0.00) AS refunded_php,
-  ap.branch_name AS service_branch,
-  ap.branch_region AS branch_region
+  COALESCE(pay_agg.payment_count, 0) AS payment_count
 FROM public.repair r
 JOIN public.users c ON c.user_id = r.customer_id
 LEFT JOIN public.users t ON t.user_id = r.technician_id
 JOIN public.appliances a ON a.appliance_id = r.appliance_id
-LEFT JOIN public.appointments ap ON ap.ticket_id = r.ticket_id
 LEFT JOIN LATERAL (
   SELECT
     SUM(CASE WHEN p.payment_status IN ('verified', 'refund_requested', 'refunded') THEN p.amount_php ELSE 0 END) AS verified_paid_php,
@@ -703,72 +566,6 @@ LEFT JOIN LATERAL (
     AND p.payment_status NOT IN ('cancelled', 'awaiting_payment', 'expired')
 ) pay_agg ON TRUE;
 
-CREATE OR REPLACE VIEW public.v_appointment_details
-WITH (security_invoker = true) AS
-SELECT
-  ap.appointment_id,
-  ap.ticket_id,
-  r.customer_id,
-  r.technician_id,
-  r.scheduled_date,
-  ap.time_slot,
-  NULLIF(
-    CONCAT_WS(
-      ', ',
-      NULLIF(TRIM(COALESCE(c.address_street, '')), ''),
-      CASE
-        WHEN NULLIF(TRIM(COALESCE(c.address_barangay, '')), '') IS NOT NULL
-          THEN 'Brgy. ' || TRIM(c.address_barangay)
-        ELSE NULL
-      END,
-      NULLIF(TRIM(COALESCE(c.address_city, '')), ''),
-      NULLIF(TRIM(COALESCE(c.address_province, '')), ''),
-      NULLIF(TRIM(COALESCE(c.address_zip_code, '')), '')
-    ),
-    ''
-  ) AS service_address,
-  ap.appointment_status,
-  ap.remarks,
-  ap.created_at,
-  ap.updated_at,
-  r.service_type,
-  r.status AS repair_status,
-  r.priority AS repair_priority,
-  r.issue_description,
-  c.first_name AS customer_first_name,
-  c.last_name AS customer_last_name,
-  c.phone AS customer_phone,
-  c.branch_location AS customer_branch,
-  t.first_name AS technician_first_name,
-  t.last_name AS technician_last_name,
-  a.brand AS appliance_brand,
-  a.category AS appliance_category,
-  a.model_number AS appliance_model_number,
-  a.serial_number AS appliance_serial_number,
-  r.ticket_source,
-  r.is_urgent_safety,
-  r.estimated_cost_php,
-  r.final_cost_php,
-  a.appliance_name,
-  a.purchase_date_unknown,
-  r.service_fee_php,
-  ap.branch_name,
-  ap.branch_region,
-  ap.branch_street,
-  ap.branch_barangay,
-  ap.branch_city,
-  ap.branch_province,
-  ap.branch_contact_email,
-  ap.branch_contact_phone,
-  ap.branch_walk_in_days,
-  ap.branch_opens_at,
-  ap.branch_closes_at
-FROM public.appointments ap
-JOIN public.repair r ON r.ticket_id = ap.ticket_id
-JOIN public.users c ON c.user_id = r.customer_id
-LEFT JOIN public.users t ON t.user_id = r.technician_id
-JOIN public.appliances a ON a.appliance_id = r.appliance_id;
-
 CREATE OR REPLACE VIEW public.v_payment_details
 WITH (security_invoker = true) AS
 SELECT
@@ -777,7 +574,6 @@ SELECT
   p.received_by,
   p.payment_method,
   p.amount_php,
-  p.installment_no,
   p.payment_date,
   p.reference_no,
   p.payment_status,
@@ -802,12 +598,10 @@ SELECT
   r.service_type,
   a.appliance_name,
   p.payment_type,
-  r.service_fee_php,
   p.refund_amount_php,
   p.refund_reason,
   p.refund_reference_no,
-  p.refunded_at,
-  p.refunded_by
+  p.refunded_at
 FROM public.payments p
 JOIN public.repair r ON r.ticket_id = p.ticket_id
 JOIN public.users c ON c.user_id = r.customer_id
@@ -817,7 +611,6 @@ WHERE p.payment_status NOT IN ('awaiting_payment', 'expired')
   AND r.status <> 'awaiting_deposit';
 
 GRANT SELECT ON public.v_repair_details TO authenticated;
-GRANT SELECT ON public.v_appointment_details TO authenticated;
 GRANT SELECT ON public.v_payment_details TO authenticated;
 
 -- ----------------------------------------------------------------------------
@@ -939,8 +732,7 @@ CREATE OR REPLACE FUNCTION public.resolve_repair_priority(
   p_appliance_category TEXT,
   p_service_type TEXT,
   p_scheduled_date DATE,
-  p_issue_description TEXT,
-  p_is_urgent_safety BOOLEAN DEFAULT FALSE
+  p_issue_description TEXT
 )
 RETURNS VARCHAR(20)
 LANGUAGE plpgsql
@@ -953,10 +745,6 @@ DECLARE
   v_type TEXT := COALESCE(TRIM(p_service_type), '');
   v_issue TEXT := LOWER(COALESCE(p_issue_description, ''));
 BEGIN
-  IF COALESCE(p_is_urgent_safety, FALSE) THEN
-    RETURN 'urgent';
-  END IF;
-
   IF v_issue ~ '(spark|burn|smoke|shock|fire|gas leak|short circuit|flood|major leak|electrical smell)' THEN
     RETURN 'urgent';
   END IF;
@@ -1001,8 +789,8 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.resolve_repair_priority(TEXT, TEXT, DATE, TEXT, BOOLEAN) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.resolve_repair_priority(TEXT, TEXT, DATE, TEXT, BOOLEAN) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.resolve_repair_priority(TEXT, TEXT, DATE, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.resolve_repair_priority(TEXT, TEXT, DATE, TEXT) TO authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION private.log_db_error(
   p_source TEXT,
@@ -1378,49 +1166,6 @@ CREATE TRIGGER trg_users_delete_locks
   FOR EACH ROW
   EXECUTE FUNCTION public.enforce_user_delete_locks();
 
-CREATE OR REPLACE FUNCTION public.sync_repair_and_appointment()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public, extensions
-AS $$
-BEGIN
-  IF pg_trigger_depth() > 1 THEN
-    RETURN NEW;
-  END IF;
-
-  IF NEW.status = 'cancelled' AND OLD.status IS DISTINCT FROM 'cancelled' THEN
-    UPDATE public.appointments
-    SET appointment_status = 'cancelled'
-    WHERE ticket_id = NEW.ticket_id
-      AND appointment_status <> 'cancelled';
-  ELSIF NEW.status = 'completed' AND OLD.status IS DISTINCT FROM 'completed' THEN
-    UPDATE public.appointments
-    SET appointment_status = 'completed'
-    WHERE ticket_id = NEW.ticket_id
-      AND appointment_status IN ('requested', 'confirmed', 'rescheduled');
-  ELSIF NEW.status IN ('confirmed', 'assigned', 'in_progress', 'awaiting_payment') THEN
-    IF NEW.technician_id IS NOT NULL OR NEW.status IS DISTINCT FROM OLD.status THEN
-      UPDATE public.appointments
-      SET appointment_status = CASE
-            WHEN (NEW.technician_id IS NOT NULL OR NEW.status = 'confirmed') AND appointment_status = 'requested'
-              THEN 'confirmed'
-            ELSE appointment_status
-          END
-      WHERE ticket_id = NEW.ticket_id
-        AND appointment_status NOT IN ('cancelled', 'completed');
-    END IF;
-  END IF;
-
-  RETURN NEW;
-END;
-$$;
-
-CREATE TRIGGER trg_repair_sync_appointment
-  AFTER UPDATE OF status, technician_id ON public.repair
-  FOR EACH ROW
-  EXECUTE FUNCTION public.sync_repair_and_appointment();
-
 -- ----------------------------------------------------------------------------
 -- 8. Row-Level Security (RLS)
 -- ----------------------------------------------------------------------------
@@ -1428,7 +1173,6 @@ CREATE TRIGGER trg_repair_sync_appointment
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.appliances ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.repair ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.appointments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.payments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
 
@@ -1591,73 +1335,6 @@ CREATE POLICY repair_delete_admin
   TO authenticated
   USING ((select private.is_admin()));
 
--- appointments (authorized via linked repair row)
-CREATE POLICY appointments_select_authorized
-  ON public.appointments
-  FOR SELECT
-  TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.repair r
-      WHERE r.ticket_id = appointments.ticket_id
-        AND (
-          r.customer_id = (select private.current_user_id())
-          OR ((select private.is_admin()) AND r.status <> 'awaiting_deposit')
-          OR (r.technician_id = (select private.current_user_id()) AND r.status <> 'awaiting_deposit')
-        )
-    )
-  );
-
-CREATE POLICY appointments_insert_customer_or_admin
-  ON public.appointments
-  FOR INSERT
-  TO authenticated
-  WITH CHECK (
-    (select private.is_admin())
-    OR EXISTS (
-      SELECT 1 FROM public.repair r
-      WHERE r.ticket_id = appointments.ticket_id
-        AND r.customer_id = (select private.current_user_id())
-        AND (select private.current_user_role()) = 'customer'
-    )
-  );
-
-CREATE POLICY appointments_update_authorized
-  ON public.appointments
-  FOR UPDATE
-  TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.repair r
-      WHERE r.ticket_id = appointments.ticket_id
-        AND (
-          (select private.is_admin())
-          OR r.customer_id = (select private.current_user_id())
-          OR r.technician_id = (select private.current_user_id())
-        )
-    )
-  )
-  WITH CHECK (
-    (select private.is_admin())
-    OR EXISTS (
-      SELECT 1 FROM public.repair r
-      WHERE r.ticket_id = appointments.ticket_id
-        AND (
-          (
-            r.customer_id = (select private.current_user_id())
-            AND appointment_status IN ('requested', 'rescheduled', 'cancelled')
-          )
-          OR r.technician_id = (select private.current_user_id())
-        )
-    )
-  );
-
-CREATE POLICY appointments_delete_admin
-  ON public.appointments
-  FOR DELETE
-  TO authenticated
-  USING ((select private.is_admin()));
-
 -- payments
 CREATE POLICY payments_select_authorized
   ON public.payments
@@ -1750,7 +1427,6 @@ CREATE OR REPLACE FUNCTION public.rpc_create_repair_with_appointment(
   p_time_slot VARCHAR(30) DEFAULT '08:00 AM - 10:00 AM',
   p_remarks TEXT DEFAULT NULL,
   p_ticket_source VARCHAR(20) DEFAULT 'walk_in',
-  p_is_urgent_safety BOOLEAN DEFAULT FALSE,
   p_estimated_cost_php NUMERIC(10,2) DEFAULT NULL,
   p_final_cost_php NUMERIC(10,2) DEFAULT NULL,
   p_technician_id VARCHAR(20) DEFAULT NULL,
@@ -1763,7 +1439,6 @@ CREATE OR REPLACE FUNCTION public.rpc_create_repair_with_appointment(
 )
 RETURNS TABLE (
   ticket_id VARCHAR(20),
-  appointment_id VARCHAR(20),
   payment_id VARCHAR(20)
 )
 LANGUAGE plpgsql
@@ -1778,7 +1453,6 @@ DECLARE
   v_customer RECORD;
   v_tech_user RECORD;
   v_ticket_id VARCHAR(20);
-  v_appointment_id VARCHAR(20);
   v_payment_id VARCHAR(20) := NULL;
   v_ticket_source VARCHAR(20);
   v_priority VARCHAR(20);
@@ -1786,7 +1460,6 @@ DECLARE
   v_final_cost NUMERIC(10,2);
   v_service_fee NUMERIC(10,2);
   v_repair_status VARCHAR(30) := 'pending';
-  v_apt_status VARCHAR(30) := 'requested';
   v_slot_conflict_count INT;
   v_clean_ref VARCHAR(100);
   v_bill_cap NUMERIC(10,2);
@@ -1862,8 +1535,7 @@ BEGIN
       v_appliance.category,
       p_service_type,
       p_scheduled_date,
-      p_issue_description,
-      COALESCE(p_is_urgent_safety, FALSE)
+      p_issue_description
     )
   );
 
@@ -1883,6 +1555,22 @@ BEGIN
 
   v_final_cost := p_final_cost_php;
 
+  v_branch_name := COALESCE(
+    NULLIF(TRIM(COALESCE(p_branch_name, '')), ''),
+    NULLIF(TRIM(COALESCE(v_customer.branch_location, '')), ''),
+    'Metro Manila - Central (Makati / Pasig)'
+  );
+  IF v_branch_name NOT IN (
+    'Metro Manila - North (Quezon City)',
+    'Metro Manila - Central (Makati / Pasig)',
+    'Metro Manila - South (Alabang / Paranaque)',
+    'CALABARZON Hub (Sta. Rosa, Laguna)',
+    'Central Visayas Hub (Cebu City)',
+    'Southern Mindanao Hub (Davao City)'
+  ) THEN
+    v_branch_name := 'Metro Manila - Central (Makati / Pasig)';
+  END IF;
+
   IF p_technician_id IS NOT NULL AND TRIM(p_technician_id) <> '' THEN
     SELECT u.user_id, u.first_name, u.last_name, u.is_active, u.user_type
     INTO v_tech_user
@@ -1895,32 +1583,27 @@ BEGIN
     END IF;
 
     PERFORM 1
-    FROM public.appointments ap
-    JOIN public.repair r ON r.ticket_id = ap.ticket_id
+    FROM public.repair r
     WHERE r.technician_id = p_technician_id
       AND r.scheduled_date = p_scheduled_date
-      AND r.status <> 'awaiting_deposit'
-      AND ap.appointment_status NOT IN ('cancelled', 'completed')
-    ORDER BY ap.appointment_id
-    FOR UPDATE OF ap;
+      AND r.status NOT IN ('awaiting_deposit', 'cancelled', 'completed')
+    ORDER BY r.ticket_id
+    FOR UPDATE;
 
     SELECT COUNT(*)::INT
     INTO v_slot_conflict_count
-    FROM public.appointments ap
-    JOIN public.repair r ON r.ticket_id = ap.ticket_id
+    FROM public.repair r
     WHERE r.technician_id = p_technician_id
       AND r.scheduled_date = p_scheduled_date
-      AND r.status <> 'awaiting_deposit'
-      AND ap.time_slot = p_time_slot
-      AND ap.appointment_status NOT IN ('cancelled', 'completed');
+      AND r.time_slot = p_time_slot
+      AND r.status NOT IN ('awaiting_deposit', 'cancelled', 'completed');
 
     IF v_slot_conflict_count > 0 THEN
-      RAISE EXCEPTION 'Double-booking conflict: technician already has an appointment on % (%).',
+      RAISE EXCEPTION 'Double-booking conflict: technician already has a scheduled visit on % (%).',
         TO_CHAR(p_scheduled_date, 'Mon DD, YYYY'), p_time_slot;
     END IF;
 
     v_repair_status := 'assigned';
-    v_apt_status := 'confirmed';
   END IF;
 
   INSERT INTO public.repair (
@@ -1929,51 +1612,32 @@ BEGIN
     appliance_id,
     service_type,
     ticket_source,
-    is_urgent_safety,
     issue_description,
     status,
     priority,
     estimated_cost_php,
     final_cost_php,
-    service_fee_php,
-    scheduled_date
+    scheduled_date,
+    branch_name,
+    time_slot,
+    remarks
   ) VALUES (
     p_customer_id,
     NULLIF(TRIM(COALESCE(p_technician_id, '')), ''),
     p_appliance_id,
     p_service_type,
     v_ticket_source,
-    COALESCE(p_is_urgent_safety, FALSE),
     TRIM(p_issue_description),
     v_repair_status,
     v_priority,
     v_estimated_cost,
     v_final_cost,
-    v_service_fee,
-    p_scheduled_date
-  )
-  RETURNING public.repair.ticket_id INTO v_ticket_id;
-
-  v_branch_name := COALESCE(
-    NULLIF(TRIM(COALESCE(p_branch_name, '')), ''),
-    v_customer.branch_location,
-    'Metro Manila - Central (Makati / Pasig)'
-  );
-
-  INSERT INTO public.appointments (
-    ticket_id,
-    branch_name,
-    time_slot,
-    appointment_status,
-    remarks
-  ) VALUES (
-    v_ticket_id,
+    p_scheduled_date,
     v_branch_name,
     p_time_slot,
-    v_apt_status,
     NULLIF(TRIM(COALESCE(p_remarks, '')), '')
   )
-  RETURNING public.appointments.appointment_id INTO v_appointment_id;
+  RETURNING public.repair.ticket_id INTO v_ticket_id;
 
   IF p_initial_payment_amount IS NOT NULL AND p_initial_payment_amount > 0 THEN
     IF p_initial_payment_method IS NULL OR TRIM(p_initial_payment_method) = '' THEN
@@ -1993,7 +1657,6 @@ BEGIN
       received_by,
       payment_method,
       amount_php,
-      installment_no,
       reference_no,
       payment_status,
       payment_type,
@@ -2003,7 +1666,6 @@ BEGIN
       v_caller_id,
       p_initial_payment_method,
       p_initial_payment_amount,
-      1,
       v_clean_ref,
       CASE WHEN COALESCE(p_verify_initial_payment, FALSE) THEN 'verified' ELSE 'pending_verification' END,
       CASE WHEN v_bill_cap IS NOT NULL AND p_initial_payment_amount >= v_bill_cap THEN 'full_payment' ELSE 'service_fee' END,
@@ -2080,7 +1742,7 @@ BEGIN
     );
   END IF;
 
-  RETURN QUERY SELECT v_ticket_id, v_appointment_id, v_payment_id;
+  RETURN QUERY SELECT v_ticket_id, v_payment_id;
 END;
 $$;
 
@@ -2093,7 +1755,6 @@ CREATE OR REPLACE FUNCTION public.rpc_assign_technician_and_confirm_slot(
 )
 RETURNS TABLE (
   ticket_id VARCHAR(20),
-  appointment_id VARCHAR(20),
   technician_id VARCHAR(20),
   scheduled_date DATE,
   time_slot VARCHAR(30)
@@ -2107,7 +1768,6 @@ DECLARE
   v_caller_role VARCHAR(30);
   v_repair RECORD;
   v_tech_user RECORD;
-  v_appointment RECORD;
   v_target_date DATE;
   v_target_slot VARCHAR(30);
   v_slot_conflict_count INT;
@@ -2120,7 +1780,7 @@ BEGIN
     RAISE EXCEPTION 'Forbidden: only active administrators can assign technicians.';
   END IF;
 
-  SELECT r.ticket_id, r.customer_id, r.technician_id, r.status, r.priority, r.scheduled_date
+  SELECT r.ticket_id, r.customer_id, r.technician_id, r.status, r.priority, r.scheduled_date, r.time_slot
   INTO v_repair
   FROM public.repair r
   WHERE r.ticket_id = p_ticket_id
@@ -2146,62 +1806,40 @@ BEGIN
     RAISE EXCEPTION 'Selected user % is not an active technician.', p_technician_id;
   END IF;
 
-  SELECT ap.appointment_id, ap.time_slot, ap.appointment_status
-  INTO v_appointment
-  FROM public.appointments ap
-  WHERE ap.ticket_id = p_ticket_id
-    AND ap.appointment_status <> 'cancelled'
-  FOR UPDATE;
-
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'No active appointment found for ticket %.', p_ticket_id;
-  END IF;
-
   v_target_date := COALESCE(p_scheduled_date, v_repair.scheduled_date);
-  v_target_slot := COALESCE(p_time_slot, v_appointment.time_slot);
+  v_target_slot := COALESCE(p_time_slot, v_repair.time_slot);
 
   PERFORM 1
-  FROM public.appointments ap
-  JOIN public.repair r ON r.ticket_id = ap.ticket_id
+  FROM public.repair r
   WHERE r.technician_id = p_technician_id
     AND r.scheduled_date = v_target_date
-    AND r.status <> 'awaiting_deposit'
-    AND ap.appointment_status NOT IN ('cancelled', 'completed')
-  ORDER BY ap.appointment_id
-  FOR UPDATE OF ap;
+    AND r.status NOT IN ('awaiting_deposit', 'cancelled', 'completed')
+  ORDER BY r.ticket_id
+  FOR UPDATE;
 
   SELECT COUNT(*)::INT
   INTO v_slot_conflict_count
-  FROM public.appointments ap
-  JOIN public.repair r ON r.ticket_id = ap.ticket_id
+  FROM public.repair r
   WHERE r.technician_id = p_technician_id
     AND r.scheduled_date = v_target_date
-    AND r.status <> 'awaiting_deposit'
-    AND ap.time_slot = v_target_slot
-    AND ap.appointment_status NOT IN ('cancelled', 'completed')
-    AND ap.appointment_id <> v_appointment.appointment_id;
+    AND r.time_slot = v_target_slot
+    AND r.status NOT IN ('awaiting_deposit', 'cancelled', 'completed')
+    AND r.ticket_id <> p_ticket_id;
 
   IF v_slot_conflict_count > 0 THEN
-    RAISE EXCEPTION 'Double-booking conflict: technician already has an appointment on % (%).',
+    RAISE EXCEPTION 'Double-booking conflict: technician already has a scheduled visit on % (%).',
       TO_CHAR(v_target_date, 'Mon DD, YYYY'), v_target_slot;
   END IF;
 
   UPDATE public.repair
   SET technician_id = p_technician_id,
       scheduled_date = v_target_date,
+      time_slot = v_target_slot,
       status = CASE
         WHEN status IN ('pending', 'confirmed') THEN 'assigned'
         ELSE status
       END
   WHERE public.repair.ticket_id = p_ticket_id;
-
-  UPDATE public.appointments
-  SET time_slot = v_target_slot,
-      appointment_status = CASE
-        WHEN appointment_status IN ('requested', 'rescheduled') THEN 'confirmed'
-        ELSE appointment_status
-      END
-  WHERE public.appointments.appointment_id = v_appointment.appointment_id;
 
   PERFORM private.create_notification(
     v_repair.customer_id,
@@ -2253,7 +1891,6 @@ BEGIN
 
   RETURN QUERY SELECT
     p_ticket_id,
-    v_appointment.appointment_id,
     p_technician_id,
     v_target_date,
     v_target_slot;
@@ -2266,7 +1903,6 @@ CREATE OR REPLACE FUNCTION public.rpc_record_and_verify_payment(
   p_payment_id VARCHAR(20) DEFAULT NULL,
   p_payment_method VARCHAR(60) DEFAULT NULL,
   p_amount_php NUMERIC(10,2) DEFAULT NULL,
-  p_installment_no INT DEFAULT NULL,
   p_reference_no VARCHAR(100) DEFAULT NULL,
   p_remarks TEXT DEFAULT NULL,
   p_verify_immediately BOOLEAN DEFAULT FALSE
@@ -2423,7 +2059,6 @@ BEGIN
       received_by,
       payment_method,
       amount_php,
-      installment_no,
       reference_no,
       payment_status,
       payment_type,
@@ -2433,7 +2068,6 @@ BEGIN
       CASE WHEN v_caller_role IN ('technician', 'admin') THEN v_caller_id ELSE NULL END,
       p_payment_method,
       p_amount_php,
-      p_installment_no,
       v_clean_ref,
       v_result_payment_status,
       'balance',
@@ -2458,11 +2092,6 @@ BEGIN
     SET status = 'completed',
         completed_at = COALESCE(completed_at, NOW())
     WHERE public.repair.ticket_id = p_ticket_id;
-
-    UPDATE public.appointments
-    SET appointment_status = 'completed'
-    WHERE public.appointments.ticket_id = p_ticket_id
-      AND public.appointments.appointment_status IN ('requested', 'confirmed', 'rescheduled');
 
     v_new_repair_status := 'completed';
   END IF;
@@ -2558,7 +2187,6 @@ CREATE OR REPLACE FUNCTION public.rpc_finalize_paid_booking_checkout(
 )
 RETURNS TABLE (
   ticket_id VARCHAR(20),
-  appointment_id VARCHAR(20),
   payment_id VARCHAR(20),
   already_finalized BOOLEAN
 )
@@ -2569,7 +2197,6 @@ AS $$
 DECLARE
   v_payment RECORD;
   v_repair RECORD;
-  v_appointment RECORD;
   v_appliance RECORD;
   v_appliance_label TEXT;
   v_is_full_payment BOOLEAN;
@@ -2601,16 +2228,9 @@ BEGIN
     RAISE EXCEPTION 'Repair ticket % not found for payment %.', v_payment.ticket_id, p_payment_id;
   END IF;
 
-  SELECT ap.appointment_id, ap.time_slot
-  INTO v_appointment
-  FROM public.appointments ap
-  WHERE ap.ticket_id = v_repair.ticket_id
-  FOR UPDATE;
-
   IF v_payment.payment_status = 'verified' AND v_repair.status <> 'awaiting_deposit' THEN
     RETURN QUERY SELECT
       v_repair.ticket_id,
-      v_appointment.appointment_id,
       v_payment.payment_id,
       TRUE;
     RETURN;
@@ -2631,10 +2251,7 @@ BEGIN
     v_appliance.brand || ' ' || v_appliance.category
   );
 
-  v_service_fee := COALESCE(
-    NULLIF(v_repair.service_fee_php, 0.00),
-    public.resolve_service_fee_php(v_repair.service_type)
-  );
+  v_service_fee := public.resolve_service_fee_php(v_repair.service_type);
   v_is_full_payment := (v_payment.payment_type = 'full_payment');
   v_final_cost := CASE
     WHEN v_is_full_payment THEN COALESCE(v_repair.final_cost_php, v_payment.amount_php)
@@ -2654,8 +2271,7 @@ BEGIN
   UPDATE public.repair
   SET
     status = CASE WHEN status = 'awaiting_deposit' THEN 'pending' ELSE status END,
-    final_cost_php = v_final_cost,
-    service_fee_php = v_service_fee
+    final_cost_php = v_final_cost
   WHERE public.repair.ticket_id = v_repair.ticket_id;
 
   UPDATE public.payments
@@ -2679,7 +2295,7 @@ BEGIN
       TO_CHAR(v_payment.amount_php, 'FM999,999,990.00'),
       v_appliance_label,
       TO_CHAR(v_repair.scheduled_date, 'Mon DD, YYYY'),
-      COALESCE(v_appointment.time_slot, 'Scheduled slot')
+      COALESCE(v_repair.time_slot, 'Scheduled slot')
     ),
     'repair',
     v_repair.ticket_id,
@@ -2697,14 +2313,14 @@ BEGIN
       TO_CHAR(v_payment.amount_php, 'FM999,999,990.00'),
       v_appliance_label,
       TO_CHAR(v_repair.scheduled_date, 'Mon DD, YYYY'),
-      COALESCE(v_appointment.time_slot, 'Scheduled slot')
+      COALESCE(v_repair.time_slot, 'Scheduled slot')
     ),
     'repair',
     v_repair.ticket_id,
     '/admin/repairs?ticket=' || v_repair.ticket_id
   );
 
-  RETURN QUERY SELECT v_repair.ticket_id, v_appointment.appointment_id, p_payment_id, FALSE;
+  RETURN QUERY SELECT v_repair.ticket_id, p_payment_id, FALSE;
 END;
 $$;
 
@@ -2748,7 +2364,7 @@ BEGIN
     RAISE EXCEPTION 'Payment % is not a ticket balance payment session.', p_payment_id;
   END IF;
 
-  SELECT r.ticket_id, r.customer_id, r.technician_id, r.status, r.service_type, r.final_cost_php, r.service_fee_php
+  SELECT r.ticket_id, r.customer_id, r.technician_id, r.status, r.service_type, r.final_cost_php
   INTO v_repair
   FROM public.repair r
   WHERE r.ticket_id = v_payment.ticket_id
@@ -2820,11 +2436,6 @@ BEGIN
     SET status = 'completed',
         completed_at = COALESCE(completed_at, NOW())
     WHERE public.repair.ticket_id = v_payment.ticket_id;
-
-    UPDATE public.appointments
-    SET appointment_status = 'completed'
-    WHERE public.appointments.ticket_id = v_payment.ticket_id
-      AND public.appointments.appointment_status IN ('requested', 'confirmed', 'rescheduled');
 
     v_new_status := 'completed';
   END IF;
@@ -3025,16 +2636,14 @@ CREATE OR REPLACE FUNCTION public.rpc_technician_verify_appliance(
   p_appliance_id VARCHAR(20),
   p_model_number VARCHAR(100),
   p_serial_number VARCHAR(100),
-  p_purchase_date DATE DEFAULT NULL,
-  p_purchase_date_unknown BOOLEAN DEFAULT FALSE
+  p_purchase_date DATE DEFAULT NULL
 )
 RETURNS TABLE (
   appliance_id VARCHAR(20),
   registration_status VARCHAR(30),
   model_number VARCHAR(100),
   serial_number VARCHAR(100),
-  purchase_date DATE,
-  purchase_date_unknown BOOLEAN
+  purchase_date DATE
 )
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -3047,8 +2656,6 @@ DECLARE
   v_appliance RECORD;
   v_clean_model VARCHAR(100);
   v_clean_serial VARCHAR(100);
-  v_final_date DATE;
-  v_final_unknown BOOLEAN;
   v_appliance_label TEXT;
 BEGIN
   v_caller_id := private.current_user_id();
@@ -3106,15 +2713,11 @@ BEGIN
     RAISE EXCEPTION 'Validation error: Model Number and Serial Number are required for verification.';
   END IF;
 
-  v_final_unknown := COALESCE(p_purchase_date_unknown, FALSE) OR (p_purchase_date IS NULL);
-  v_final_date := CASE WHEN v_final_unknown THEN NULL ELSE p_purchase_date END;
-
   UPDATE public.appliances
   SET
     model_number = v_clean_model,
     serial_number = v_clean_serial,
-    purchase_date = v_final_date,
-    purchase_date_unknown = v_final_unknown,
+    purchase_date = p_purchase_date,
     registration_status = 'verified'
   WHERE public.appliances.appliance_id = p_appliance_id;
 
@@ -3163,8 +2766,7 @@ BEGIN
     'verified'::VARCHAR(30),
     v_clean_model,
     v_clean_serial,
-    v_final_date,
-    v_final_unknown;
+    p_purchase_date;
 END;
 $$;
 
@@ -3201,7 +2803,7 @@ BEGIN
     RAISE EXCEPTION 'Unauthorized: inactive or unauthenticated user.';
   END IF;
 
-  SELECT r.ticket_id, r.customer_id, r.technician_id, r.status, r.service_type, r.service_fee_php
+  SELECT r.ticket_id, r.customer_id, r.technician_id, r.status, r.service_type
   INTO v_repair
   FROM public.repair r
   WHERE r.ticket_id = p_ticket_id
@@ -3235,7 +2837,7 @@ BEGIN
   WHERE p.ticket_id = p_ticket_id
     AND p.payment_status = 'verified';
 
-  v_service_fee := COALESCE(NULLIF(v_repair.service_fee_php, 0.00), public.resolve_service_fee_php(v_repair.service_type));
+  v_service_fee := public.resolve_service_fee_php(v_repair.service_type);
   v_refundable := ROUND(GREATEST(0.00, v_verified_total - v_service_fee), 2);
 
   IF v_refundable <= 0 THEN
@@ -3361,7 +2963,7 @@ BEGIN
     RAISE EXCEPTION 'Only refund_requested or verified payments can be refunded (current: %).', v_payment.payment_status;
   END IF;
 
-  SELECT r.ticket_id, r.customer_id, r.technician_id, r.status, r.service_type, r.service_fee_php
+  SELECT r.ticket_id, r.customer_id, r.technician_id, r.status, r.service_type
   INTO v_repair
   FROM public.repair r
   WHERE r.ticket_id = v_payment.ticket_id
@@ -3377,7 +2979,7 @@ BEGIN
   WHERE p.ticket_id = v_payment.ticket_id
     AND p.payment_status IN ('verified', 'refund_requested');
 
-  v_service_fee := COALESCE(NULLIF(v_repair.service_fee_php, 0.00), public.resolve_service_fee_php(v_repair.service_type));
+  v_service_fee := public.resolve_service_fee_php(v_repair.service_type);
   v_refundable := CASE
     WHEN v_payment.payment_status = 'refund_requested' AND v_payment.refund_amount_php > 0
       THEN v_payment.refund_amount_php
@@ -3410,7 +3012,6 @@ BEGIN
     refund_amount_php = v_refundable,
     refund_reference_no = v_clean_ref,
     refunded_at = NOW(),
-    refunded_by = v_caller_id,
     remarks = v_clean_remarks
   WHERE public.payments.payment_id = p_payment_id;
 
@@ -3632,9 +3233,8 @@ BEGIN
       COALESCE(NULLIF(vp.payment_method, ''), 'Online') AS payment_method,
       COALESCE(NULLIF(vp.service_type, ''), 'repair') AS service_type,
       COALESCE(vp.amount_php, 0.00) AS amount_php,
-      COALESCE(vp.service_fee_php, 0.00) AS ticket_service_fee_php,
+      public.resolve_service_fee_php(COALESCE(NULLIF(vp.service_type, ''), 'repair')) AS ticket_service_fee_php,
       COALESCE(vp.refund_amount_php, 0.00) AS refund_amount_php,
-      vp.installment_no,
       vp.created_at,
       CASE v_granularity
         WHEN 'days' THEN TO_CHAR(vp.payment_date, 'YYYY-MM-DD')
@@ -3656,7 +3256,6 @@ BEGIN
         PARTITION BY f.ticket_id
         ORDER BY
           (f.payment_status IN ('verified', 'refund_requested', 'refunded')) DESC,
-          f.installment_no ASC,
           f.created_at ASC,
           f.payment_id ASC
       ) AS ticket_rn
@@ -3770,13 +3369,13 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.rpc_create_repair_with_appointment(
   VARCHAR, VARCHAR, VARCHAR, VARCHAR, TEXT, DATE, VARCHAR, TEXT,
-  VARCHAR, BOOLEAN, NUMERIC, NUMERIC, VARCHAR, NUMERIC, VARCHAR, VARCHAR, TEXT, BOOLEAN, VARCHAR
+  VARCHAR, NUMERIC, NUMERIC, VARCHAR, NUMERIC, VARCHAR, VARCHAR, TEXT, BOOLEAN, VARCHAR
 ) FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.rpc_assign_technician_and_confirm_slot(VARCHAR, VARCHAR, DATE, VARCHAR) FROM PUBLIC, anon;
-REVOKE EXECUTE ON FUNCTION public.rpc_record_and_verify_payment(VARCHAR, VARCHAR, VARCHAR, NUMERIC, INT, VARCHAR, TEXT, BOOLEAN) FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.rpc_record_and_verify_payment(VARCHAR, VARCHAR, VARCHAR, NUMERIC, VARCHAR, TEXT, BOOLEAN) FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.rpc_mark_notifications_read(VARCHAR) FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.rpc_resolve_error_notification(VARCHAR) FROM PUBLIC, anon;
-REVOKE EXECUTE ON FUNCTION public.rpc_technician_verify_appliance(VARCHAR, VARCHAR, VARCHAR, VARCHAR, DATE, BOOLEAN) FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.rpc_technician_verify_appliance(VARCHAR, VARCHAR, VARCHAR, VARCHAR, DATE) FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.rpc_request_ticket_refund(VARCHAR, TEXT) FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.rpc_process_ticket_refund(VARCHAR, VARCHAR, TEXT) FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.rpc_admin_dashboard_summary() FROM PUBLIC, anon;
@@ -3786,13 +3385,13 @@ REVOKE EXECUTE ON FUNCTION public.rpc_admin_revenue_breakdown(
 
 GRANT EXECUTE ON FUNCTION public.rpc_create_repair_with_appointment(
   VARCHAR, VARCHAR, VARCHAR, VARCHAR, TEXT, DATE, VARCHAR, TEXT,
-  VARCHAR, BOOLEAN, NUMERIC, NUMERIC, VARCHAR, NUMERIC, VARCHAR, VARCHAR, TEXT, BOOLEAN, VARCHAR
+  VARCHAR, NUMERIC, NUMERIC, VARCHAR, NUMERIC, VARCHAR, VARCHAR, TEXT, BOOLEAN, VARCHAR
 ) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.rpc_assign_technician_and_confirm_slot(VARCHAR, VARCHAR, DATE, VARCHAR) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.rpc_record_and_verify_payment(VARCHAR, VARCHAR, VARCHAR, NUMERIC, INT, VARCHAR, TEXT, BOOLEAN) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.rpc_record_and_verify_payment(VARCHAR, VARCHAR, VARCHAR, NUMERIC, VARCHAR, TEXT, BOOLEAN) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.rpc_mark_notifications_read(VARCHAR) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.rpc_resolve_error_notification(VARCHAR) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.rpc_technician_verify_appliance(VARCHAR, VARCHAR, VARCHAR, VARCHAR, DATE, BOOLEAN) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.rpc_technician_verify_appliance(VARCHAR, VARCHAR, VARCHAR, VARCHAR, DATE) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.rpc_request_ticket_refund(VARCHAR, TEXT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.rpc_process_ticket_refund(VARCHAR, VARCHAR, TEXT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.rpc_admin_dashboard_summary() TO authenticated;
@@ -3820,10 +3419,6 @@ BEGIN
     END;
     BEGIN
       ALTER PUBLICATION supabase_realtime ADD TABLE public.repair;
-    EXCEPTION WHEN duplicate_object THEN NULL;
-    END;
-    BEGIN
-      ALTER PUBLICATION supabase_realtime ADD TABLE public.appointments;
     EXCEPTION WHEN duplicate_object THEN NULL;
     END;
     BEGIN

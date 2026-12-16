@@ -5,15 +5,16 @@ import { requireAdminFeature, requireRole } from '@/lib/auth/session'
 import { hasAdminPermission } from '@/lib/auth/session'
 import {
   USER_ROLES,
+  getServiceBookingFeePhp,
   type AdminFeatureKey,
   type RevenueGranularity,
+  type ServiceType,
   type UserRole,
 } from '@/lib/constants'
 import { normalizeAvatarPosition } from '@/lib/avatar'
 import { getManilaTodayISO } from '@/lib/formatters'
 import type { ComboboxOption } from '@/components/shared/searchable-combobox'
 import type {
-  AppointmentDetailView,
   CustomerApplianceRow,
   PaymentDetailView,
   RepairDetailView,
@@ -342,21 +343,14 @@ export async function searchAdminTechniciansAction(
 
 export async function getTechnicianProductivityAction(technicianId: string): Promise<{
   repairs: RepairDetailView[]
-  appointments: AppointmentDetailView[]
   payments: PaymentDetailView[]
 }> {
   await requireAdminFeature('technicians')
   const supabase = await createClient()
 
-  const [repairsRes, appointmentsRes, receivedPaymentsRes] = await Promise.all([
+  const [repairsRes, receivedPaymentsRes] = await Promise.all([
     supabase
       .from('v_repair_details')
-      .select('*')
-      .eq('technician_id', technicianId)
-      .order('scheduled_date', { ascending: false })
-      .limit(200),
-    supabase
-      .from('v_appointment_details')
       .select('*')
       .eq('technician_id', technicianId)
       .order('scheduled_date', { ascending: false })
@@ -371,7 +365,6 @@ export async function getTechnicianProductivityAction(technicianId: string): Pro
   ])
 
   const repairs = (repairsRes.data ?? []) as RepairDetailView[]
-  const appointments = (appointmentsRes.data ?? []) as AppointmentDetailView[]
   const ticketIds = repairs.map((r) => r.ticket_id)
 
   let ticketPayments: PaymentDetailView[] = []
@@ -393,7 +386,6 @@ export async function getTechnicianProductivityAction(technicianId: string): Pro
 
   return {
     repairs,
-    appointments,
     payments: Array.from(paymentMap.values()),
   }
 }
@@ -426,7 +418,6 @@ export interface SearchAdminRepairsParams {
 
 export interface SearchAdminRepairsResult {
   rows: RepairDetailView[]
-  appointmentsByTicket: Record<string, AppointmentDetailView>
   paymentsByTicket: Record<string, PaymentDetailView[]>
   totalCount: number
   page: number
@@ -481,7 +472,7 @@ export async function searchAdminRepairsAction(
   if (params.branches && params.branches.length > 0) {
     const branchList = params.branches.map((b) => `"${b.replace(/"/g, '')}"`).join(',')
     builder = builder.or(
-      `customer_branch.in.(${branchList}),technician_branch.in.(${branchList}),service_branch.in.(${branchList})`
+      `customer_branch.in.(${branchList}),technician_branch.in.(${branchList}),branch_name.in.(${branchList})`
     )
   }
   if (params.dateFrom) {
@@ -504,31 +495,16 @@ export async function searchAdminRepairsAction(
 
   const rows = (data ?? []) as RepairDetailView[]
   const ticketIds = rows.map((r) => r.ticket_id)
-  const appointmentsByTicket: Record<string, AppointmentDetailView> = {}
   const paymentsByTicket: Record<string, PaymentDetailView[]> = {}
 
   if (ticketIds.length > 0) {
-    const [aptRes, payRes] = await Promise.all([
-      supabase
-        .from('v_appointment_details')
-        .select('*')
-        .in('ticket_id', ticketIds)
-        .order('created_at', { ascending: false }),
-      supabase
-        .from('v_payment_details')
-        .select('*')
-        .in('ticket_id', ticketIds)
-        .order('created_at', { ascending: false }),
-    ])
+    const { data: payData } = await supabase
+      .from('v_payment_details')
+      .select('*')
+      .in('ticket_id', ticketIds)
+      .order('created_at', { ascending: false })
 
-    for (const apt of (aptRes.data ?? []) as AppointmentDetailView[]) {
-      const existing = appointmentsByTicket[apt.ticket_id]
-      if (!existing || (existing.appointment_status === 'cancelled' && apt.appointment_status !== 'cancelled')) {
-        appointmentsByTicket[apt.ticket_id] = apt
-      }
-    }
-
-    for (const pay of (payRes.data ?? []) as PaymentDetailView[]) {
+    for (const pay of (payData ?? []) as PaymentDetailView[]) {
       if (!pay.ticket_id) continue
       if (!paymentsByTicket[pay.ticket_id]) {
         paymentsByTicket[pay.ticket_id] = []
@@ -539,7 +515,6 @@ export async function searchAdminRepairsAction(
 
   return {
     rows,
-    appointmentsByTicket,
     paymentsByTicket,
     totalCount: count ?? 0,
     page,
@@ -549,21 +524,14 @@ export async function searchAdminRepairsAction(
 
 export async function getTicketDispatchContextAction(ticketId: string): Promise<{
   ticket: RepairDetailView | null
-  appointment: AppointmentDetailView | null
   payments: PaymentDetailView[]
   bookedSlots: Array<{ technician_id: string; time_slot: string; ticket_id: string }>
 }> {
   await requireAdminFeature('repairs')
   const supabase = await createClient()
 
-  const [ticketRes, aptRes, payRes] = await Promise.all([
+  const [ticketRes, payRes] = await Promise.all([
     supabase.from('v_repair_details').select('*').eq('ticket_id', ticketId).maybeSingle(),
-    supabase
-      .from('v_appointment_details')
-      .select('*')
-      .eq('ticket_id', ticketId)
-      .order('created_at', { ascending: false })
-      .limit(5),
     supabase
       .from('v_payment_details')
       .select('*')
@@ -572,16 +540,12 @@ export async function getTicketDispatchContextAction(ticketId: string): Promise<
   ])
 
   const ticket = (ticketRes.data as RepairDetailView | null) ?? null
-  const aptList = (aptRes.data ?? []) as AppointmentDetailView[]
-  const appointment =
-    aptList.find((a) => a.appointment_status !== 'cancelled') ?? aptList[0] ?? null
-  const targetDate = appointment?.scheduled_date ?? ticket?.scheduled_date ?? null
+  const targetDate = ticket?.scheduled_date ?? null
 
   const bookedSlots = targetDate ? await getBookedSlotsForDateAction(targetDate) : []
 
   return {
     ticket,
-    appointment,
     payments: (payRes.data ?? []) as PaymentDetailView[],
     bookedSlots,
   }
@@ -601,11 +565,10 @@ export async function getBookedSlotsForDateAction(
 
   const supabase = await createClient()
   const { data } = await supabase
-    .from('v_appointment_details')
+    .from('repair')
     .select('technician_id, time_slot, ticket_id')
     .eq('scheduled_date', scheduledDate)
-    .neq('repair_status', 'awaiting_deposit')
-    .neq('appointment_status', 'cancelled')
+    .not('status', 'in', '(awaiting_deposit,cancelled,completed)')
     .not('technician_id', 'is', null)
 
   return (data ?? []).filter(
@@ -880,9 +843,6 @@ export async function generateAdminRevenueAction(
     const aSettled = a.payment_status === 'verified' || a.payment_status === 'refund_requested' || a.payment_status === 'refunded'
     const bSettled = b.payment_status === 'verified' || b.payment_status === 'refund_requested' || b.payment_status === 'refunded'
     if (aSettled !== bSettled) return aSettled ? -1 : 1
-    if ((a.installment_no ?? 0) !== (b.installment_no ?? 0)) {
-      return (a.installment_no ?? 0) - (b.installment_no ?? 0)
-    }
     return a.created_at.localeCompare(b.created_at)
   })
 
@@ -920,7 +880,7 @@ export async function generateAdminRevenueAction(
     row.tx_count += 1
     const amt = Number(p.amount_php ?? 0)
     const refAmt = Number(p.refund_amount_php ?? 0)
-    const feeAmt = Number(p.service_fee_php ?? 0)
+    const feeAmt = getServiceBookingFeePhp((p.service_type ?? 'repair') as ServiceType)
     const isSettled =
       p.payment_status === 'verified' ||
       p.payment_status === 'refund_requested' ||

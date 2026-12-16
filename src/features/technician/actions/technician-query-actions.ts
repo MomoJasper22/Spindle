@@ -8,7 +8,6 @@ import {
   type TechnicianJobItem,
 } from '../lib/technician-jobs'
 import type {
-  AppointmentDetailView,
   PaymentDetailView,
   RepairDetailView,
 } from '@/types/database'
@@ -84,9 +83,7 @@ export async function searchTechnicianJobsAction(
       if (f === 'active') {
         clauses.push('status.not.in.(completed,cancelled)')
       } else if (f === 'today') {
-        clauses.push(
-          `and(status.not.in.(completed,cancelled),scheduled_date.eq.${todayISO},or(appointment_status.is.null,appointment_status.neq.cancelled))`
-        )
+        clauses.push(`and(status.not.in.(completed,cancelled),scheduled_date.eq.${todayISO})`)
       } else if (f === 'needs_payment') {
         clauses.push(
           'and(status.not.in.(completed,cancelled),or(status.eq.awaiting_payment,final_cost_php.gt.0))'
@@ -123,27 +120,18 @@ export async function searchTechnicianJobsAction(
   const repairRows = (data ?? []) as RepairDetailView[]
   const ticketIds = repairRows.map((r) => r.ticket_id)
 
-  let appointments: AppointmentDetailView[] = []
   let payments: PaymentDetailView[] = []
 
   if (ticketIds.length > 0) {
-    const [aptRes, payRes] = await Promise.all([
-      supabase
-        .from('v_appointment_details')
-        .select('*')
-        .in('ticket_id', ticketIds)
-        .order('created_at', { ascending: false }),
-      supabase
-        .from('v_payment_details')
-        .select('*')
-        .in('ticket_id', ticketIds)
-        .order('created_at', { ascending: false }),
-    ])
-    appointments = (aptRes.data ?? []) as AppointmentDetailView[]
-    payments = (payRes.data ?? []) as PaymentDetailView[]
+    const { data: payData } = await supabase
+      .from('v_payment_details')
+      .select('*')
+      .in('ticket_id', ticketIds)
+      .order('created_at', { ascending: false })
+    payments = (payData ?? []) as PaymentDetailView[]
   }
 
-  const jobs = buildTechnicianJobItems(repairRows, appointments, payments, todayISO)
+  const jobs = buildTechnicianJobItems(repairRows, payments, todayISO)
   const dir = sortAsc ? 1 : -1
   const sortedJobs = [...jobs].sort((a, b) => {
     const dateDiff = a.visitDate.localeCompare(b.visitDate)
@@ -175,18 +163,13 @@ export async function getTechnicianJobByIdAction(
   const supabase = await createClient()
   const todayISO = getManilaTodayISO()
 
-  const [repairRes, aptRes, payRes] = await Promise.all([
+  const [repairRes, payRes] = await Promise.all([
     supabase
       .from('v_repair_details')
       .select('*')
       .eq('ticket_id', ticketId)
       .eq('technician_id', profile.user_id)
       .maybeSingle(),
-    supabase
-      .from('v_appointment_details')
-      .select('*')
-      .eq('ticket_id', ticketId)
-      .order('created_at', { ascending: false }),
     supabase
       .from('v_payment_details')
       .select('*')
@@ -197,7 +180,6 @@ export async function getTechnicianJobByIdAction(
   if (!repairRes.data) return null
   const items = buildTechnicianJobItems(
     [repairRes.data as RepairDetailView],
-    (aptRes.data ?? []) as AppointmentDetailView[],
     (payRes.data ?? []) as PaymentDetailView[],
     todayISO
   )

@@ -30,7 +30,6 @@ export function CustomerCacheSeeder(props: CustomerPortalCacheData) {
     defaultServiceAddress,
     appliances,
     repairs,
-    appointments,
     payments,
     notifications,
   } = props
@@ -42,7 +41,6 @@ export function CustomerCacheSeeder(props: CustomerPortalCacheData) {
       defaultServiceAddress,
       appliances,
       repairs,
-      appointments,
       payments,
       notifications,
     })
@@ -52,7 +50,6 @@ export function CustomerCacheSeeder(props: CustomerPortalCacheData) {
     defaultServiceAddress,
     appliances,
     repairs,
-    appointments,
     payments,
     notifications,
   ])
@@ -66,7 +63,6 @@ export function CustomerHomeFallback() {
     !cached?.firstName ||
     !cached.appliances ||
     !cached.repairs ||
-    !cached.appointments ||
     !cached.payments
   ) {
     return <PortalContentSkeleton />
@@ -77,7 +73,6 @@ export function CustomerHomeFallback() {
       firstName={cached.firstName}
       appliances={cached.appliances}
       repairs={cached.repairs}
-      appointments={cached.appointments}
       payments={cached.payments}
     />
   )
@@ -94,7 +89,7 @@ export function CustomerAppliancesFallback() {
 
 export function CustomerBookingsFallback() {
   const cached = useCustomerPortalCache()
-  if (!cached?.appliances || !cached.repairs || !cached.appointments) {
+  if (!cached?.appliances || !cached.repairs) {
     return <PortalContentSkeleton />
   }
 
@@ -102,7 +97,6 @@ export function CustomerBookingsFallback() {
     <RepairsPanel
       appliances={cached.appliances}
       repairs={cached.repairs}
-      appointments={cached.appointments}
       defaultServiceAddress={cached.defaultServiceAddress ?? ''}
     />
   )

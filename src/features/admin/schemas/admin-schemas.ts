@@ -2,8 +2,6 @@ import { z } from 'zod'
 import {
   ADMIN_FEATURE_KEYS,
   APPLIANCE_CATEGORIES,
-  APPLIANCE_ICON_KEYS,
-  APPOINTMENT_STATUSES,
   PAYMENT_METHODS,
   REPAIR_PRIORITIES,
   REPAIR_STATUSES,
@@ -113,8 +111,7 @@ export const adminAssignTechSchema = z.object({
 export type AdminAssignTechInput = z.infer<typeof adminAssignTechSchema>
 
 export const adminUpdateAppointmentSchema = z.object({
-  appointment_id: z.string().trim().min(1, 'Appointment ID is required.'),
-  appointment_status: z.enum(APPOINTMENT_STATUSES),
+  ticket_id: z.string().trim().min(1, 'Ticket ID is required.'),
   scheduled_date: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Select a valid date.'),
   time_slot: z.enum(TIME_SLOTS),
   branch_name: z.enum(SERVICE_BRANCHES).optional(),
@@ -128,11 +125,9 @@ export const adminApplianceSchema = z.object({
   appliance_name: z.string().trim().max(120).optional().or(z.literal('')),
   brand: z.string().trim().min(2).max(50),
   category: z.enum(APPLIANCE_CATEGORIES),
-  icon: z.enum(APPLIANCE_ICON_KEYS).optional(),
   model_number: z.string().trim().min(2).max(100),
   serial_number: z.string().trim().min(3).max(100),
   purchase_date: z.string().trim().optional().or(z.literal('')),
-  purchase_date_unknown: z.boolean().optional(),
   registration_status: z.enum(['pending_verification', 'verified', 'cancelled']),
   notes: z.string().trim().max(500).optional().or(z.literal('')),
 })
@@ -145,7 +140,6 @@ export const adminCreateRepairSchema = z
     appliance_id: z.string().trim().min(1, 'Select an appliance.'),
     service_type: z.enum(['diagnostic', 'repair', 'maintenance_cleaning', 'installation']),
     ticket_source: z.enum(TICKET_SOURCES),
-    is_urgent_safety: z.boolean().default(false),
     priority: z.enum(REPAIR_PRIORITIES),
     issue_description: z
       .string()
@@ -210,7 +204,6 @@ export const adminUpdateRepairSchema = z.object({
   status: z.enum(REPAIR_STATUSES),
   priority: z.enum(REPAIR_PRIORITIES),
   ticket_source: z.enum(TICKET_SOURCES).optional(),
-  is_urgent_safety: z.boolean().optional(),
   diagnostic_notes: z.string().trim().max(2000).optional().or(z.literal('')),
   estimated_cost_php: z.number().min(0).max(1000000),
   final_cost_php: z.number().min(0).max(1000000).nullable(),
@@ -223,7 +216,6 @@ export const adminRecordPaymentSchema = z
     ticket_id: z.string().trim().min(1, 'Select a ticket.'),
     payment_method: z.enum(PAYMENT_METHODS),
     amount_php: z.number().positive('Amount must be greater than PHP 0.00.').max(1000000),
-    installment_no: z.number().int().min(1).nullable(),
     reference_no: z.string().trim().max(100).optional().or(z.literal('')),
     remarks: z.string().trim().max(500).optional().or(z.literal('')),
     verify_immediately: z.boolean(),

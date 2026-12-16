@@ -2,7 +2,6 @@ import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { requireRole } from '@/lib/auth/session'
 import {
-  getTechnicianAppointments,
   getTechnicianPayments,
   getTechnicianRepairs,
 } from '@/lib/data/portal-data'
@@ -17,9 +16,8 @@ export const metadata: Metadata = {
 async function TechnicianDashboardContent() {
   const profile = await requireRole('technician')
 
-  const [repairs, appointments, payments] = await Promise.all([
+  const [repairs, payments] = await Promise.all([
     getTechnicianRepairs(profile.user_id),
-    getTechnicianAppointments(profile.user_id),
     getTechnicianPayments(profile.user_id),
   ])
 
@@ -28,7 +26,6 @@ async function TechnicianDashboardContent() {
       techId={profile.user_id}
       techDisplayName={formatTechnicianGreetingName(profile)}
       repairs={repairs}
-      appointments={appointments}
       payments={payments}
     />
   )

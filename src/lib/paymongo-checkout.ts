@@ -53,17 +53,14 @@ export function revalidatePaymentPortalTags(
 ) {
   expireTag(customerId ? `customer-appliances:${customerId}` : 'customer-appliances')
   expireTag(customerId ? `customer-repairs:${customerId}` : 'customer-repairs')
-  expireTag(customerId ? `customer-appointments:${customerId}` : 'customer-appointments')
   expireTag(customerId ? `customer-payments:${customerId}` : 'customer-payments')
   expireTag(customerId ? `notifications:${customerId}` : 'notifications')
   expireTag(technicianId ? `technician-repairs:${technicianId}` : 'technician-repairs')
-  expireTag(technicianId ? `technician-appointments:${technicianId}` : 'technician-appointments')
   expireTag(technicianId ? `technician-payments:${technicianId}` : 'technician-payments')
   if (technicianId) {
     expireTag(`notifications:${technicianId}`)
   }
   expireTag('admin-repairs')
-  expireTag('admin-appointments')
   expireTag('admin-payments')
   expireTag('admin-revenue')
   expireTag('notifications')

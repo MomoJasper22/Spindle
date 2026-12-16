@@ -227,14 +227,14 @@ export function PipelinePanel({
             {/* Mobile Stacked Cards */}
             <div className="space-y-3 md:hidden">
               {jobs.map((job) => {
-                const { ticket, appointment } = job
+                const { ticket } = job
                 const billing = getBillingBadge(job)
                 const dateLabel =
                   job.visitDate === todayISO ? 'Today' : formatManilaDate(job.visitDate)
                 const shortLocation =
                   [ticket.customer_address_barangay, ticket.customer_address_city]
                     .filter(Boolean)
-                    .join(', ') || appointment?.service_address || 'Address on file'
+                    .join(', ') || ticket.service_address || 'Address on file'
 
                 return (
                   <div
@@ -245,7 +245,7 @@ export function PipelinePanel({
                       <div className="min-w-0">
                         <p className="text-xs font-semibold text-primary">
                           {dateLabel}
-                          {appointment?.time_slot ? ` · ${appointment.time_slot}` : ''}
+                          {ticket.time_slot ? ` · ${ticket.time_slot}` : ''}
                         </p>
                         <p className="mt-0.5 text-base font-bold text-foreground truncate">
                           {ticket.customer_first_name} {ticket.customer_last_name}
@@ -314,14 +314,14 @@ export function PipelinePanel({
                 </TableHeader>
                 <TableBody>
                   {jobs.map((job) => {
-                    const { ticket, appointment } = job
+                    const { ticket } = job
                     const billing = getBillingBadge(job)
                     const dateLabel =
                       job.visitDate === todayISO ? 'Today' : formatManilaDate(job.visitDate)
                     const shortLocation =
                       [ticket.customer_address_barangay, ticket.customer_address_city]
                         .filter(Boolean)
-                        .join(', ') || appointment?.service_address || 'Address on file'
+                        .join(', ') || ticket.service_address || 'Address on file'
 
                     return (
                       <TableRow
@@ -353,13 +353,8 @@ export function PipelinePanel({
                         <TableCell className="min-w-0">
                           <p className="font-semibold text-foreground truncate">{dateLabel}</p>
                           <p className="text-xs font-medium text-primary truncate">
-                            {appointment?.time_slot ?? 'No slot set'}
+                            {ticket.time_slot ?? 'No slot set'}
                           </p>
-                          {job.needsSlotConfirm && appointment && (
-                            <div className="mt-1">
-                              <StatusBadge status={appointment.appointment_status} />
-                            </div>
-                          )}
                         </TableCell>
                         <TableCell className="min-w-0">
                           <p className="font-medium text-foreground truncate" title={getApplianceDisplayName(ticket)}>

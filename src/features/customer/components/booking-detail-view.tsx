@@ -52,7 +52,6 @@ import {
 import { getTicketPaymentSummary } from '@/lib/payments'
 import { cn } from '@/lib/utils'
 import type {
-  AppointmentDetailView,
   PaymentDetailView,
   RepairDetailView,
 } from '@/types/database'
@@ -83,13 +82,11 @@ function getStepIndex(status: RepairDetailView['status']) {
 
 interface BookingDetailViewProps {
   repair: RepairDetailView
-  appointment: AppointmentDetailView | null
   payments: PaymentDetailView[]
 }
 
 export function BookingDetailView({
   repair,
-  appointment,
   payments,
 }: BookingDetailViewProps) {
   const router = useRouter()
@@ -106,20 +103,18 @@ export function BookingDetailView({
   const balance = paymentSummary.remainingBalance
 
   const canModify = ['awaiting_deposit', 'pending', 'confirmed'].includes(repair.status)
-  const canReschedule =
-    Boolean(appointment) &&
-    !['awaiting_deposit', 'completed', 'cancelled'].includes(repair.status) &&
-    appointment?.appointment_status !== 'completed' &&
-    appointment?.appointment_status !== 'cancelled'
+  const canReschedule = !['awaiting_deposit', 'in_progress', 'awaiting_payment', 'completed', 'cancelled'].includes(
+    repair.status
+  )
 
   const rescheduleForm = useForm<RescheduleAppointmentInput>({
     resolver: zodResolver(rescheduleAppointmentSchema),
     mode: 'onBlur',
     defaultValues: {
-      appointment_id: appointment?.appointment_id ?? '',
-      scheduled_date: appointment?.scheduled_date ?? repair.scheduled_date,
-      time_slot: appointment?.time_slot ?? TIME_SLOTS[0],
-      remarks: appointment?.remarks ?? '',
+      ticket_id: repair.ticket_id,
+      scheduled_date: repair.scheduled_date,
+      time_slot: repair.time_slot,
+      remarks: repair.remarks ?? '',
     },
   })
 
@@ -254,10 +249,10 @@ export function BookingDetailView({
                 <div>
                   <p className="text-xs text-muted-foreground">Visit date &amp; window</p>
                   <p className="mt-1 font-semibold text-foreground">
-                    {formatManilaDate(appointment?.scheduled_date ?? repair.scheduled_date)}
+                    {formatManilaDate(repair.scheduled_date)}
                   </p>
-                  {appointment?.time_slot && (
-                    <p className="text-muted-foreground">{appointment.time_slot}</p>
+                  {repair.time_slot && (
+                    <p className="text-muted-foreground">{repair.time_slot}</p>
                   )}
                 </div>
 
@@ -286,26 +281,26 @@ export function BookingDetailView({
                 </div>
               </div>
 
-              {appointment?.service_address && (
+              {repair.service_address && (
                 <div className="border-t border-dashed border-border pt-4">
                   <p className="text-xs text-muted-foreground">Home address</p>
                   <p className="mt-1 flex items-start gap-2 text-foreground">
                     <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-                    <span>{appointment.service_address}</span>
+                    <span>{repair.service_address}</span>
                   </p>
                 </div>
               )}
 
-              {appointment?.remarks && (
+              {repair.remarks && (
                 <div>
                   <p className="text-xs text-muted-foreground">Gate &amp; arrival notes</p>
-                  <p className="mt-1 text-foreground">{appointment.remarks}</p>
+                  <p className="mt-1 text-foreground">{repair.remarks}</p>
                 </div>
               )}
 
               {(canReschedule || canModify) && (
                 <div className="flex flex-wrap gap-2 border-t border-border pt-4">
-                  {canReschedule && appointment && (
+                  {canReschedule && (
                     <Button type="button" variant="outline" onClick={() => setRescheduleOpen(true)}>
                       Move Date or Time
                     </Button>
@@ -503,7 +498,7 @@ export function BookingDetailView({
       </div>
 
       {/* Reschedule Modal */}
-      {appointment && (
+      {canReschedule && (
         <Dialog open={rescheduleOpen} onOpenChange={setRescheduleOpen}>
           <DialogContent>
             <DialogHeader>

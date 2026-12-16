@@ -38,13 +38,6 @@ export function PortalRealtimeSync({ role, userId }: PortalRealtimeSyncProps) {
             ? `technician_id=eq.${userId}`
             : undefined
 
-      const aptFilter =
-        role === 'customer'
-          ? `customer_id=eq.${userId}`
-          : role === 'technician'
-            ? `technician_id=eq.${userId}`
-            : undefined
-
       channel = supabase.channel(`portal-sync:${role}:${userId}`)
 
       channel = channel.on(
@@ -54,17 +47,6 @@ export function PortalRealtimeSync({ role, userId }: PortalRealtimeSyncProps) {
           schema: 'public',
           table: 'repair',
           ...(repairFilter ? { filter: repairFilter } : {}),
-        },
-        scheduleRefresh
-      )
-
-      channel = channel.on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'appointments',
-          ...(aptFilter ? { filter: aptFilter } : {}),
         },
         scheduleRefresh
       )

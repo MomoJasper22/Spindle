@@ -63,11 +63,8 @@ function revalidateTechPortals(options: {
   const { techId, customerId, includePayments = false, extraTags = [], revalidateTechLayout = false } = options
   const tags = new Set<string>([
     `technician-repairs:${techId}`,
-    `technician-appointments:${techId}`,
     'admin-repairs',
-    'admin-appointments',
     customerId ? `customer-repairs:${customerId}` : 'customer-repairs',
-    customerId ? `customer-appointments:${customerId}` : 'customer-appointments',
     ...extraTags,
   ])
 
@@ -213,20 +210,6 @@ export async function updateTechnicianRepairAction(
     return { success: false, error: formatAppError(error) }
   }
 
-  if (resolvedStatus === 'completed') {
-    await supabase
-      .from('appointments')
-      .update({ appointment_status: 'completed' })
-      .eq('ticket_id', parsed.data.ticket_id)
-      .in('appointment_status', ['requested', 'confirmed', 'rescheduled'])
-  } else if (resolvedStatus === 'in_progress' || resolvedStatus === 'awaiting_payment') {
-    await supabase
-      .from('appointments')
-      .update({ appointment_status: 'confirmed' })
-      .eq('ticket_id', parsed.data.ticket_id)
-      .in('appointment_status', ['requested', 'rescheduled'])
-  }
-
   const techName = `${profile.first_name} ${profile.last_name}`.trim()
   await dispatchNotifications([
     {
@@ -359,7 +342,6 @@ export async function recordOnsitePaymentAction(
     p_payment_id: null,
     p_payment_method: parsed.data.payment_method,
     p_amount_php: parsed.data.amount_php,
-    p_installment_no: parsed.data.installment_no ?? null,
     p_reference_no: parsed.data.reference_no || null,
     p_remarks: parsed.data.remarks || `Collected on-site by ${profile.first_name} ${profile.last_name}`,
     p_verify_immediately: false,
@@ -620,140 +602,99 @@ export async function updateTechnicianAppointmentAction(
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? 'Invalid appointment update.',
+      error: parsed.error.issues[0]?.message ?? 'Invalid schedule update.',
     }
   }
 
   const supabase = await createClient()
-  const { data: apt, error: fetchError } = await supabase
-    .from('v_appointment_details')
-    .select('appointment_id, ticket_id, customer_id, appointment_status, scheduled_date, time_slot, repair_status')
-    .eq('appointment_id', parsed.data.appointment_id)
+  const { data: ticket, error: fetchError } = await supabase
+    .from('v_repair_details')
+    .select('ticket_id, customer_id, status, scheduled_date, time_slot')
+    .eq('ticket_id', parsed.data.ticket_id)
     .eq('technician_id', profile.user_id)
     .single()
 
-  if (fetchError || !apt) {
-    return { success: false, error: 'Assigned appointment not found.' }
+  if (fetchError || !ticket) {
+    return { success: false, error: 'Assigned repair ticket not found.' }
   }
 
-  if (['completed', 'cancelled'].includes(apt.appointment_status) || apt.repair_status === 'awaiting_deposit') {
-    return { success: false, error: 'Completed or cancelled appointments cannot be modified.' }
+  if (['completed', 'cancelled', 'awaiting_deposit'].includes(ticket.status)) {
+    return { success: false, error: 'Completed or cancelled tickets cannot be rescheduled.' }
   }
 
-  if (parsed.data.appointment_status === 'rescheduled') {
-    if (parsed.data.scheduled_date < getManilaTodayISO()) {
-      return { success: false, error: 'Rescheduled date cannot be in the past.' }
-    }
+  if (parsed.data.scheduled_date < getManilaTodayISO()) {
+    return { success: false, error: 'Rescheduled date cannot be in the past.' }
+  }
 
-    const { count: conflictCount } = await supabase
-      .from('v_appointment_details')
-      .select('appointment_id', { count: 'exact', head: true })
-      .eq('technician_id', profile.user_id)
-      .eq('scheduled_date', parsed.data.scheduled_date)
-      .eq('time_slot', parsed.data.time_slot)
-      .neq('repair_status', 'awaiting_deposit')
-      .not('appointment_status', 'in', '(cancelled,completed)')
-      .neq('appointment_id', apt.appointment_id)
+  const { count: conflictCount } = await supabase
+    .from('repair')
+    .select('ticket_id', { count: 'exact', head: true })
+    .eq('technician_id', profile.user_id)
+    .eq('scheduled_date', parsed.data.scheduled_date)
+    .eq('time_slot', parsed.data.time_slot)
+    .not('status', 'in', '(awaiting_deposit,cancelled,completed)')
+    .neq('ticket_id', ticket.ticket_id)
 
-    if ((conflictCount ?? 0) > 0) {
-      return {
-        success: false,
-        error: 'Double-booking conflict: you already have another appointment in that time slot.',
-      }
+  if ((conflictCount ?? 0) > 0) {
+    return {
+      success: false,
+      error: 'Double-booking conflict: you already have another visit in that time slot.',
     }
   }
 
   const { error } = await supabase
-    .from('appointments')
+    .from('repair')
     .update({
-      appointment_status: parsed.data.appointment_status,
+      scheduled_date: parsed.data.scheduled_date,
       time_slot: parsed.data.time_slot,
       remarks: parsed.data.remarks || null,
     })
-    .eq('appointment_id', apt.appointment_id)
+    .eq('ticket_id', ticket.ticket_id)
+    .eq('technician_id', profile.user_id)
 
   if (error) {
     await logServerError({
       source: 'updateTechnicianAppointmentAction',
       error,
       userId: profile.user_id,
-      context: { appointmentId: apt.appointment_id },
+      context: { ticketId: ticket.ticket_id },
     })
     return { success: false, error: formatAppError(error) }
   }
 
-  if (parsed.data.appointment_status === 'rescheduled') {
-    await supabase
-      .from('repair')
-      .update({ scheduled_date: parsed.data.scheduled_date })
-      .eq('ticket_id', apt.ticket_id)
-      .eq('technician_id', profile.user_id)
-  } else if (parsed.data.appointment_status === 'completed') {
-    const { data: repairRow } = await supabase
-      .from('v_repair_details')
-      .select('status, final_cost_php, verified_paid_php')
-      .eq('ticket_id', apt.ticket_id)
-      .eq('technician_id', profile.user_id)
-      .maybeSingle()
-
-    if (repairRow && ['confirmed', 'assigned', 'in_progress'].includes(repairRow.status)) {
-      const finalCost = repairRow.final_cost_php !== null ? Number(repairRow.final_cost_php) : null
-      const verifiedPaid = Number(repairRow.verified_paid_php ?? 0)
-      if (finalCost !== null && finalCost > 0 && verifiedPaid >= finalCost) {
-        await supabase
-          .from('repair')
-          .update({ status: 'completed', completed_at: new Date().toISOString() })
-          .eq('ticket_id', apt.ticket_id)
-          .eq('technician_id', profile.user_id)
-      } else if (finalCost !== null && finalCost > 0) {
-        await supabase
-          .from('repair')
-          .update({ status: 'awaiting_payment' })
-          .eq('ticket_id', apt.ticket_id)
-          .eq('technician_id', profile.user_id)
-      } else if (repairRow.status !== 'in_progress') {
-        await supabase
-          .from('repair')
-          .update({ status: 'in_progress' })
-          .eq('ticket_id', apt.ticket_id)
-          .eq('technician_id', profile.user_id)
-      }
-    }
-  }
-
   await dispatchNotifications([
     {
-      recipient_id: apt.customer_id,
+      recipient_id: ticket.customer_id,
       actor_id: profile.user_id,
-      type: 'appointment_updated',
-      severity: parsed.data.appointment_status === 'rescheduled' ? 'warning' : 'info',
-      title: `Visit ${parsed.data.appointment_status === 'confirmed' ? 'Confirmed' : 'Updated'} (${apt.ticket_id})`,
-      message: `${profile.first_name} ${profile.last_name} marked your visit ${parsed.data.appointment_status} for ${parsed.data.scheduled_date} (${parsed.data.time_slot}).`,
-      entity_type: 'appointment',
-      entity_id: apt.appointment_id,
-      action_url: `/customer/bookings/${apt.ticket_id}`,
+      type: 'appointment_rescheduled',
+      severity: 'warning',
+      title: `Visit Rescheduled (${ticket.ticket_id})`,
+      message: `${profile.first_name} ${profile.last_name} rescheduled your visit to ${parsed.data.scheduled_date} (${parsed.data.time_slot}).`,
+      entity_type: 'repair',
+      entity_id: ticket.ticket_id,
+      action_url: `/customer/bookings/${ticket.ticket_id}`,
     },
   ])
 
   await notifyAdminsServer({
     actorId: profile.user_id,
     requiredFeature: 'repairs',
-    type: 'appointment_updated',
+    type: 'appointment_rescheduled',
     severity: 'info',
-    title: `Visit ${parsed.data.appointment_status} (${apt.ticket_id})`,
-    message: `Technician updated ${apt.appointment_id} to ${parsed.data.appointment_status} (${parsed.data.scheduled_date} · ${parsed.data.time_slot}).`,
-    entity_type: 'appointment',
-    entity_id: apt.appointment_id,
-    action_url: `/admin/repairs?ticket=${apt.ticket_id}`,
+    title: `Visit Rescheduled (${ticket.ticket_id})`,
+    message: `Technician rescheduled ${ticket.ticket_id} to ${parsed.data.scheduled_date} · ${parsed.data.time_slot}.`,
+    entity_type: 'repair',
+    entity_id: ticket.ticket_id,
+    action_url: `/admin/repairs?ticket=${ticket.ticket_id}`,
   })
 
   revalidateTechPortals({
     techId: profile.user_id,
-    customerId: apt.customer_id,
+    customerId: ticket.customer_id,
   })
   return {
     success: true,
-    message: `Visit ${apt.appointment_id} marked ${parsed.data.appointment_status}.`,
+    message: `Visit schedule for ${ticket.ticket_id} updated.`,
   }
 }
 
@@ -802,9 +743,6 @@ export async function technicianVerifyApplianceAction(
     }
   }
 
-  const purchaseDateUnknown =
-    Boolean(parsed.data.purchase_date_unknown) || !parsed.data.purchase_date?.trim()
-
   const supabase = await createClient()
   const { data: repairRow } = await supabase
     .from('repair')
@@ -817,8 +755,7 @@ export async function technicianVerifyApplianceAction(
     p_appliance_id: parsed.data.appliance_id,
     p_model_number: parsed.data.model_number,
     p_serial_number: parsed.data.serial_number.toUpperCase(),
-    p_purchase_date: purchaseDateUnknown ? null : parsed.data.purchase_date?.trim() || null,
-    p_purchase_date_unknown: purchaseDateUnknown,
+    p_purchase_date: parsed.data.purchase_date?.trim() || null,
   })
 
   if (error) {

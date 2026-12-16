@@ -11,9 +11,10 @@ import {
 } from '@/lib/auth/session'
 import {
   getApplianceDisplayName,
-  getDefaultApplianceIcon,
+  getServiceBookingFeePhp,
   type AdminFeatureKey,
   type RegistrationStatus,
+  type ServiceType,
 } from '@/lib/constants'
 import { normalizePHPhone } from '@/lib/formatters'
 import { formatAppError, logServerError } from '@/lib/errors'
@@ -72,16 +73,12 @@ function revalidateTicketCrossPortalTags(options: {
   technicianIds?: Array<string | null | undefined>
   includePayments?: boolean
 }) {
-  const tags = new Set<string>(['admin-repairs', 'admin-appointments'])
+  const tags = new Set<string>(['admin-repairs'])
   tags.add(options.customerId ? `customer-repairs:${options.customerId}` : 'customer-repairs')
-  tags.add(
-    options.customerId ? `customer-appointments:${options.customerId}` : 'customer-appointments'
-  )
 
   const techIds = options.technicianIds?.filter((id): id is string => Boolean(id)) ?? []
   for (const techId of techIds) {
     tags.add(`technician-repairs:${techId}`)
-    tags.add(`technician-appointments:${techId}`)
   }
 
   if (options.includePayments) {
@@ -695,8 +692,6 @@ export async function adminUpsertApplianceAction(
   }
 
   const supabase = await createClient()
-  const purchaseDateUnknown =
-    Boolean(parsed.data.purchase_date_unknown) || !parsed.data.purchase_date?.trim()
   const basePayload = {
     customer_id: parsed.data.customer_id,
     appliance_name: parsed.data.appliance_name?.trim() || null,
@@ -704,26 +699,17 @@ export async function adminUpsertApplianceAction(
     category: parsed.data.category,
     model_number: parsed.data.model_number,
     serial_number: parsed.data.serial_number.toUpperCase(),
-    purchase_date: purchaseDateUnknown ? null : parsed.data.purchase_date?.trim() || null,
-    purchase_date_unknown: purchaseDateUnknown,
+    purchase_date: parsed.data.purchase_date?.trim() || null,
     registration_status: parsed.data.registration_status,
     notes: parsed.data.notes || null,
   }
   const displayName = getApplianceDisplayName(basePayload)
-  const resolvedIcon = parsed.data.icon ?? getDefaultApplianceIcon(parsed.data.category)
 
   if (applianceId) {
-    let { error } = await supabase
+    const { error } = await supabase
       .from('appliances')
-      .update({ ...basePayload, icon: resolvedIcon })
+      .update(basePayload)
       .eq('appliance_id', applianceId)
-
-    if (error && (error.code === '42703' || error.code === 'PGRST204' || error.message?.includes("'icon'"))) {
-      ;({ error } = await supabase
-        .from('appliances')
-        .update(basePayload)
-        .eq('appliance_id', applianceId))
-    }
 
     if (error) {
       if (error.code === '23505') {
@@ -751,19 +737,11 @@ export async function adminUpsertApplianceAction(
     return { success: true, message: `Appliance ${applianceId} updated.` }
   }
 
-  let { data: created, error } = await supabase
+  const { data: created, error } = await supabase
     .from('appliances')
-    .insert({ ...basePayload, icon: resolvedIcon })
+    .insert(basePayload)
     .select('appliance_id')
     .single()
-
-  if (error && (error.code === '42703' || error.code === 'PGRST204' || error.message?.includes("'icon'"))) {
-    ;({ data: created, error } = await supabase
-      .from('appliances')
-      .insert(basePayload)
-      .select('appliance_id')
-      .single())
-  }
 
   if (error || !created) {
     if (error?.code === '23505') {
@@ -876,7 +854,6 @@ export async function adminCreateRepairAction(
     p_time_slot: parsed.data.time_slot,
     p_remarks: parsed.data.remarks || null,
     p_ticket_source: parsed.data.ticket_source,
-    p_is_urgent_safety: parsed.data.is_urgent_safety,
     p_estimated_cost_php: parsed.data.estimated_cost_php,
     p_final_cost_php: parsed.data.final_cost_php ?? null,
     p_technician_id: parsed.data.technician_id || null,
@@ -910,7 +887,7 @@ export async function adminCreateRepairAction(
   })
   return {
     success: true,
-    message: `Created ticket ${row?.ticket_id ?? ''} (appointment ${row?.appointment_id ?? ''}${row?.payment_id ? `, payment ${row.payment_id}` : ''}).`,
+    message: `Created ticket ${row?.ticket_id ?? ''}${row?.payment_id ? ` (payment ${row.payment_id})` : ''}.`,
   }
 }
 
@@ -946,9 +923,6 @@ export async function adminUpdateRepairAction(
       status: resolvedStatus,
       priority: parsed.data.priority,
       ...(parsed.data.ticket_source ? { ticket_source: parsed.data.ticket_source } : {}),
-      ...(parsed.data.is_urgent_safety !== undefined
-        ? { is_urgent_safety: parsed.data.is_urgent_safety }
-        : {}),
       diagnostic_notes: parsed.data.diagnostic_notes || null,
       estimated_cost_php: parsed.data.estimated_cost_php,
       final_cost_php: finalCostPhp,
@@ -1021,103 +995,97 @@ export async function adminUpdateAppointmentAction(
   const adminProfile = await requireAdminFeature('repairs')
   const parsed = adminUpdateAppointmentSchema.safeParse(input)
   if (!parsed.success) {
-    return { success: false, error: parsed.error.issues[0]?.message ?? 'Invalid appointment update.' }
+    return { success: false, error: parsed.error.issues[0]?.message ?? 'Invalid schedule update.' }
   }
 
   const supabase = await createClient()
 
-  const { data: apt, error: fetchErr } = await supabase
-    .from('v_appointment_details')
-    .select('appointment_id, ticket_id, customer_id, technician_id, scheduled_date, time_slot, repair_status')
-    .eq('appointment_id', parsed.data.appointment_id)
+  const { data: ticket, error: fetchErr } = await supabase
+    .from('v_repair_details')
+    .select('ticket_id, customer_id, technician_id, scheduled_date, time_slot, status')
+    .eq('ticket_id', parsed.data.ticket_id)
     .single()
 
-  if (fetchErr || !apt) return { success: false, error: 'Appointment not found.' }
-  if (apt.repair_status === 'awaiting_deposit') {
+  if (fetchErr || !ticket) return { success: false, error: 'Repair ticket not found.' }
+  if (ticket.status === 'awaiting_deposit') {
     return { success: false, error: 'Unpaid checkout drafts cannot be modified.' }
   }
 
   if (
-    apt.technician_id &&
-    !['cancelled', 'completed'].includes(parsed.data.appointment_status) &&
-    (apt.scheduled_date !== parsed.data.scheduled_date || apt.time_slot !== parsed.data.time_slot)
+    ticket.technician_id &&
+    !['cancelled', 'completed'].includes(ticket.status) &&
+    (ticket.scheduled_date !== parsed.data.scheduled_date || ticket.time_slot !== parsed.data.time_slot)
   ) {
     const { count: conflictCount } = await supabase
-      .from('v_appointment_details')
-      .select('appointment_id', { count: 'exact', head: true })
-      .eq('technician_id', apt.technician_id)
+      .from('repair')
+      .select('ticket_id', { count: 'exact', head: true })
+      .eq('technician_id', ticket.technician_id)
       .eq('scheduled_date', parsed.data.scheduled_date)
       .eq('time_slot', parsed.data.time_slot)
-      .neq('repair_status', 'awaiting_deposit')
-      .not('appointment_status', 'in', '(cancelled,completed)')
-      .neq('appointment_id', apt.appointment_id)
+      .not('status', 'in', '(awaiting_deposit,cancelled,completed)')
+      .neq('ticket_id', ticket.ticket_id)
 
     if ((conflictCount ?? 0) > 0) {
       return {
         success: false,
-        error: 'Double-booking conflict: assigned technician already has another appointment in that time slot.',
+        error: 'Double-booking conflict: assigned technician already has another visit in that time slot.',
       }
     }
   }
 
   const { error } = await supabase
-    .from('appointments')
+    .from('repair')
     .update({
-      appointment_status: parsed.data.appointment_status,
+      scheduled_date: parsed.data.scheduled_date,
       time_slot: parsed.data.time_slot,
       ...(parsed.data.branch_name ? { branch_name: parsed.data.branch_name } : {}),
       remarks: parsed.data.remarks || null,
     })
-    .eq('appointment_id', parsed.data.appointment_id)
+    .eq('ticket_id', parsed.data.ticket_id)
 
   if (error) {
     await logServerError({
       source: 'adminUpdateAppointmentAction',
       error,
       userId: adminProfile.user_id,
-      context: { appointmentId: parsed.data.appointment_id },
+      context: { ticketId: parsed.data.ticket_id },
     })
     return { success: false, error: formatAppError(error) }
   }
 
-  await supabase
-    .from('repair')
-    .update({ scheduled_date: parsed.data.scheduled_date })
-    .eq('ticket_id', apt.ticket_id)
-
   const notificationsToSend = [
     {
-      recipient_id: apt.customer_id,
+      recipient_id: ticket.customer_id,
       actor_id: adminProfile.user_id,
       type: 'appointment_updated',
-      severity: parsed.data.appointment_status === 'cancelled' ? ('warning' as const) : ('info' as const),
-      title: `Visit Schedule Updated (${apt.ticket_id})`,
-      message: `Your visit is ${parsed.data.appointment_status} for ${parsed.data.scheduled_date} (${parsed.data.time_slot}).`,
-      entity_type: 'appointment' as const,
-      entity_id: parsed.data.appointment_id,
-      action_url: `/customer/bookings/${apt.ticket_id}`,
+      severity: 'info' as const,
+      title: `Visit Schedule Updated (${ticket.ticket_id})`,
+      message: `Your visit is scheduled for ${parsed.data.scheduled_date} (${parsed.data.time_slot}).`,
+      entity_type: 'repair' as const,
+      entity_id: ticket.ticket_id,
+      action_url: `/customer/bookings/${ticket.ticket_id}`,
     },
   ]
-  if (apt.technician_id) {
+  if (ticket.technician_id) {
     notificationsToSend.push({
-      recipient_id: apt.technician_id,
+      recipient_id: ticket.technician_id,
       actor_id: adminProfile.user_id,
       type: 'appointment_updated',
-      severity: parsed.data.appointment_status === 'cancelled' ? ('warning' as const) : ('info' as const),
-      title: `Schedule Updated (${apt.ticket_id})`,
-      message: `Appointment ${apt.appointment_id} is ${parsed.data.appointment_status} (${parsed.data.scheduled_date} · ${parsed.data.time_slot}).`,
-      entity_type: 'appointment' as const,
-      entity_id: parsed.data.appointment_id,
-      action_url: `/technician/jobs?ticket=${apt.ticket_id}`,
+      severity: 'info' as const,
+      title: `Schedule Updated (${ticket.ticket_id})`,
+      message: `Ticket ${ticket.ticket_id} schedule updated to ${parsed.data.scheduled_date} · ${parsed.data.time_slot}.`,
+      entity_type: 'repair' as const,
+      entity_id: ticket.ticket_id,
+      action_url: `/technician/jobs?ticket=${ticket.ticket_id}`,
     })
   }
   await dispatchNotifications(notificationsToSend)
 
   revalidateTicketCrossPortalTags({
-    customerId: apt.customer_id,
-    technicianIds: [apt.technician_id],
+    customerId: ticket.customer_id,
+    technicianIds: [ticket.technician_id],
   })
-  return { success: true, message: `Appointment ${parsed.data.appointment_id} updated.` }
+  return { success: true, message: `Schedule details for ${parsed.data.ticket_id} updated.` }
 }
 
 export async function adminVerifyPaymentAction(
@@ -1133,7 +1101,6 @@ export async function adminVerifyPaymentAction(
     p_payment_id: paymentId,
     p_payment_method: null,
     p_amount_php: null,
-    p_installment_no: null,
     p_reference_no: null,
     p_remarks: remarks || null,
     p_verify_immediately: true,
@@ -1184,7 +1151,6 @@ export async function adminRecordPaymentAction(
     p_payment_id: null,
     p_payment_method: parsed.data.payment_method,
     p_amount_php: parsed.data.amount_php,
-    p_installment_no: parsed.data.installment_no,
     p_reference_no: parsed.data.reference_no || null,
     p_remarks: parsed.data.remarks || null,
     p_verify_immediately: parsed.data.verify_immediately,
@@ -1422,12 +1388,14 @@ export async function adminProcessRefundAction(
 
     const { data: repairView } = await supabase
       .from('v_repair_details')
-      .select('verified_paid_php, service_fee_php, service_type')
+      .select('verified_paid_php, service_type')
       .eq('ticket_id', paymentRow.ticket_id)
       .maybeSingle()
 
     const totalPaid = Number(repairView?.verified_paid_php ?? paymentRow.amount_php)
-    const serviceFee = Number(repairView?.service_fee_php ?? paymentRow.service_fee_php ?? 0)
+    const serviceFee = getServiceBookingFeePhp(
+      ((repairView?.service_type ?? paymentRow.service_type ?? 'repair') as ServiceType)
+    )
     const refundableAmount =
       Number(paymentRow.refund_amount_php ?? 0) > 0
         ? Number(paymentRow.refund_amount_php)

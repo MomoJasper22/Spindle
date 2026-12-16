@@ -6,7 +6,6 @@ import Link from 'next/link'
 import {
   ArrowRight,
   CalendarClock,
-  CheckCircle2,
   MapPin,
   Phone,
   Play,
@@ -21,12 +20,10 @@ import { StatusBadge } from '@/components/shared/status-badge'
 import { getApplianceDisplayName } from '@/lib/constants'
 import { formatManilaDate, formatPHPhone, formatPHP } from '@/lib/formatters'
 import type {
-  AppointmentDetailView,
   PaymentDetailView,
   RepairDetailView,
 } from '@/types/database'
 import {
-  updateTechnicianAppointmentAction,
   updateTechnicianRepairAction,
 } from '../actions/technician-actions'
 import { buildTechnicianJobItems, type TechnicianJobItem } from '../lib/technician-jobs'
@@ -42,7 +39,6 @@ interface TechnicianOverviewViewProps {
   techId?: string
   techDisplayName: string
   repairs: RepairDetailView[]
-  appointments: AppointmentDetailView[]
   payments: PaymentDetailView[]
 }
 
@@ -50,7 +46,6 @@ export function TechnicianOverviewView({
   techId,
   techDisplayName,
   repairs,
-  appointments,
   payments,
 }: TechnicianOverviewViewProps) {
   React.useEffect(() => {
@@ -59,17 +54,16 @@ export function TechnicianOverviewView({
         techId,
         techDisplayName,
         repairs,
-        appointments,
         payments,
       })
     }
-  }, [techId, techDisplayName, repairs, appointments, payments])
+  }, [techId, techDisplayName, repairs, payments])
   const [selectedTicketId, setSelectedTicketId] = React.useState<string | null>(null)
   const [isActionPending, startActionTransition] = React.useTransition()
 
   const jobs = React.useMemo(
-    () => buildTechnicianJobItems(repairs, appointments, payments),
-    [repairs, appointments, payments]
+    () => buildTechnicianJobItems(repairs, payments),
+    [repairs, payments]
   )
 
   const selectedJob = jobs.find((j) => j.ticket.ticket_id === selectedTicketId) ?? null
@@ -77,32 +71,15 @@ export function TechnicianOverviewView({
   const activeJobs = jobs.filter((j) => j.isActive)
   const completedJobs = jobs.filter((j) => !j.isActive)
   const otherActiveJobs = activeJobs.filter((j) => !j.isToday)
-  const unconfirmedToday = todaysJobs.filter((j) => j.needsSlotConfirm).length
+  const unconfirmedToday = todaysJobs.filter((j) =>
+    ['pending', 'confirmed', 'assigned'].includes(j.ticket.status)
+  ).length
 
   const payableJobs = activeJobs.filter((j) => j.paymentSummary.payableRemaining > 0)
   const pendingCollectionsPhp = payableJobs.reduce(
     (sum, j) => sum + j.paymentSummary.payableRemaining,
     0
   )
-
-  function handleQuickConfirm(e: React.MouseEvent, job: TechnicianJobItem) {
-    e.stopPropagation()
-    if (!job.appointment) return
-    startActionTransition(async () => {
-      const result = await updateTechnicianAppointmentAction({
-        appointment_id: job.appointment!.appointment_id,
-        appointment_status: 'confirmed',
-        scheduled_date: job.appointment!.scheduled_date,
-        time_slot: job.appointment!.time_slot,
-        remarks: job.appointment!.remarks ?? '',
-      })
-      if (result.success) {
-        toast.success(result.message)
-      } else {
-        toast.error(result.error)
-      }
-    })
-  }
 
   function handleQuickStart(e: React.MouseEvent, job: TechnicianJobItem) {
     e.stopPropagation()
@@ -175,9 +152,9 @@ export function TechnicianOverviewView({
               >
                 <div className="space-y-3">
                   {todaysJobs.map((job) => {
-                    const { ticket, appointment } = job
+                    const { ticket } = job
                     const address =
-                      appointment?.service_address ||
+                      ticket.service_address ||
                       [ticket.customer_address_barangay, ticket.customer_address_city]
                         .filter(Boolean)
                         .join(', ')
@@ -197,12 +174,9 @@ export function TechnicianOverviewView({
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-xs font-semibold text-primary">
-                            {appointment?.time_slot ?? 'Scheduled today'}
+                            {ticket.time_slot ?? 'Scheduled today'}
                           </span>
                           <div className="flex items-center gap-1.5">
-                            {job.needsSlotConfirm && appointment && (
-                              <StatusBadge status={appointment.appointment_status} />
-                            )}
                             {(ticket.priority === 'urgent' || ticket.priority === 'high') && (
                               <StatusBadge status={ticket.priority} showIcon={false} />
                             )}
@@ -241,18 +215,6 @@ export function TechnicianOverviewView({
                           </div>
 
                           <div className="flex items-center gap-1.5">
-                            {job.needsSlotConfirm && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={isActionPending}
-                                onClick={(e) => handleQuickConfirm(e, job)}
-                              >
-                                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>Confirm</span>
-                              </Button>
-                            )}
                             {(ticket.status === 'confirmed' || ticket.status === 'assigned') && (
                               <Button
                                 type="button"
@@ -307,7 +269,7 @@ export function TechnicianOverviewView({
               >
                 <div className="space-y-3">
                   {otherActiveJobs.map((job) => {
-                    const { ticket, appointment } = job
+                    const { ticket } = job
                     return (
                       <button
                         key={ticket.ticket_id}
@@ -333,7 +295,7 @@ export function TechnicianOverviewView({
                         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                           <span>
                             {formatManilaDate(job.visitDate)}
-                            {appointment?.time_slot ? ` · ${appointment.time_slot}` : ''}
+                            {ticket.time_slot ? ` · ${ticket.time_slot}` : ''}
                           </span>
                           <span className="font-semibold tabular-nums text-foreground">
                             {job.paymentSummary.payableRemaining > 0

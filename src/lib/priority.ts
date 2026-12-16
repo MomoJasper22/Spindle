@@ -93,7 +93,6 @@ export function computeRecommendedPriority(params: {
   serviceType: ServiceType
   scheduledDate: string
   issueDescription?: string | null
-  isUrgentSafety?: boolean
   todayISO?: string
 }): { priority: RepairPriority; reason: string } {
   const today = params.todayISO ?? getManilaTodayISO()
@@ -101,13 +100,6 @@ export function computeRecommendedPriority(params: {
   const type = params.serviceType
   const issue = params.issueDescription ?? ''
   const scheduled = params.scheduledDate || today
-
-  if (params.isUrgentSafety) {
-    return {
-      priority: 'urgent',
-      reason: 'Flagged as an urgent safety or critical breakdown.',
-    }
-  }
 
   if (HAZARD_KEYWORDS_REGEX.test(issue)) {
     return {

@@ -62,7 +62,6 @@ function isPaymentOrRefundNotification(item: NotificationRow): boolean {
 function isJobOrBookingNotification(item: NotificationRow): boolean {
   return (
     item.entity_type === 'repair' ||
-    item.entity_type === 'appointment' ||
     item.entity_type === 'appliance' ||
     item.type.includes('ticket') ||
     item.type.includes('technician') ||

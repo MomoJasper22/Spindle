@@ -23,7 +23,6 @@ export function TechnicianDashboardFallback() {
   if (
     !cached?.techDisplayName ||
     !cached.repairs ||
-    !cached.appointments ||
     !cached.payments
   ) {
     return <PortalContentSkeleton />
@@ -33,7 +32,6 @@ export function TechnicianDashboardFallback() {
     <TechnicianOverviewView
       techDisplayName={cached.techDisplayName}
       repairs={cached.repairs}
-      appointments={cached.appointments}
       payments={cached.payments}
     />
   )

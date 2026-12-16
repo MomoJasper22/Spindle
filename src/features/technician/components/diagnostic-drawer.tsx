@@ -126,7 +126,6 @@ export function JobWorkbenchDrawer({
   const [isPending, startTransition] = React.useTransition()
 
   const ticket = job?.ticket ?? null
-  const appointment = job?.appointment ?? null
   const payments = job?.payments ?? []
   const todayISO = getManilaTodayISO()
   const rescheduleOpen = Boolean(ticket && rescheduleTicketId === ticket.ticket_id)
@@ -136,6 +135,14 @@ export function JobWorkbenchDrawer({
     (tab: WorkbenchSectionTab) => setTabOverride({ key: tabKey, tab }),
     [tabKey]
   )
+  const [purchaseUnknownOverride, setPurchaseUnknownOverride] = React.useState<{
+    ticketId: string
+    value: boolean
+  } | null>(null)
+  const cannotRecallPurchaseDate =
+    purchaseUnknownOverride && ticket && purchaseUnknownOverride.ticketId === ticket.ticket_id
+      ? purchaseUnknownOverride.value
+      : !ticket?.appliance_purchase_date
 
   const repairForm = useForm<TechnicianRepairUpdateInput>({
     resolver: zodResolver(technicianRepairUpdateSchema),
@@ -158,7 +165,6 @@ export function JobWorkbenchDrawer({
       ticket_id: ticket?.ticket_id ?? '',
       payment_method: 'Cash',
       amount_php: job?.paymentSummary.hasFinalBill ? job.paymentSummary.payableRemaining : 0,
-      installment_no: null,
       reference_no: '',
       remarks: '',
     },
@@ -178,11 +184,10 @@ export function JobWorkbenchDrawer({
     resolver: zodResolver(technicianAppointmentActionSchema),
     mode: 'onBlur',
     defaultValues: {
-      appointment_id: appointment?.appointment_id ?? '',
-      appointment_status: 'rescheduled',
-      scheduled_date: appointment?.scheduled_date ?? todayISO,
-      time_slot: appointment?.time_slot ?? TIME_SLOTS[0],
-      remarks: appointment?.remarks ?? '',
+      ticket_id: ticket?.ticket_id ?? '',
+      scheduled_date: ticket?.scheduled_date ?? todayISO,
+      time_slot: ticket?.time_slot ?? TIME_SLOTS[0],
+      remarks: ticket?.remarks ?? '',
     },
   })
 
@@ -194,17 +199,12 @@ export function JobWorkbenchDrawer({
       appliance_id: ticket?.appliance_id ?? '',
       model_number: ticket?.appliance_model_number ?? '',
       serial_number: ticket?.appliance_serial_number ?? '',
-      purchase_date: '',
-      purchase_date_unknown: Boolean(ticket?.purchase_date_unknown),
+      purchase_date: ticket?.appliance_purchase_date ?? '',
     },
   })
 
   const selectedMethod = useWatch({ control: paymentForm.control, name: 'payment_method' })
   const watchedStatus = useWatch({ control: repairForm.control, name: 'status' })
-  const watchedPurchaseUnknown = useWatch({
-    control: verifyForm.control,
-    name: 'purchase_date_unknown',
-  })
 
   React.useEffect(() => {
     if (!job || !ticket) return
@@ -224,7 +224,6 @@ export function JobWorkbenchDrawer({
       ticket_id: ticket.ticket_id,
       payment_method: 'Cash',
       amount_php: nextBalance,
-      installment_no: null,
       reference_no: '',
       remarks: '',
     })
@@ -235,25 +234,21 @@ export function JobWorkbenchDrawer({
       remarks: '',
     })
 
-    if (appointment) {
-      rescheduleForm.reset({
-        appointment_id: appointment.appointment_id,
-        appointment_status: 'rescheduled',
-        scheduled_date: appointment.scheduled_date,
-        time_slot: appointment.time_slot,
-        remarks: appointment.remarks ?? '',
-      })
-    }
+    rescheduleForm.reset({
+      ticket_id: ticket.ticket_id,
+      scheduled_date: ticket.scheduled_date,
+      time_slot: ticket.time_slot,
+      remarks: ticket.remarks ?? '',
+    })
 
     verifyForm.reset({
       ticket_id: ticket.ticket_id,
       appliance_id: ticket.appliance_id,
       model_number: ticket.appliance_model_number,
       serial_number: ticket.appliance_serial_number,
-      purchase_date: '',
-      purchase_date_unknown: Boolean(ticket.purchase_date_unknown),
+      purchase_date: ticket.appliance_purchase_date ?? '',
     })
-  }, [job, ticket, appointment, open, repairForm, paymentForm, paymongoForm, rescheduleForm, verifyForm])
+  }, [job, ticket, open, repairForm, paymentForm, paymongoForm, rescheduleForm, verifyForm])
 
   React.useEffect(() => {
     if (selectedMethod === 'Cash') {
@@ -305,31 +300,10 @@ export function JobWorkbenchDrawer({
     submitRepairUpdate({ ...values, status: nextStatus })
   }
 
-  function handleConfirmAppointment() {
-    if (!appointment || !ticket) return
-    startTransition(async () => {
-      const result = await updateTechnicianAppointmentAction({
-        appointment_id: appointment.appointment_id,
-        appointment_status: 'confirmed',
-        scheduled_date: appointment.scheduled_date,
-        time_slot: appointment.time_slot,
-        remarks: appointment.remarks ?? '',
-      })
-      if (result.success) {
-        toast.success(result.message)
-      } else {
-        toast.error(result.error)
-      }
-    })
-  }
-
   function onRescheduleSubmit(values: TechnicianAppointmentActionInput) {
     if (!ticket) return
     startTransition(async () => {
-      const result = await updateTechnicianAppointmentAction({
-        ...values,
-        appointment_status: 'rescheduled',
-      })
+      const result = await updateTechnicianAppointmentAction(values)
       if (result.success) {
         setRescheduleTicketId(null)
         toast.success(result.message)
@@ -389,7 +363,6 @@ export function JobWorkbenchDrawer({
     startTransition(async () => {
       const result = await recordOnsitePaymentAction({
         ...values,
-        installment_no: null,
         reference_no: values.payment_method === 'Cash' ? '' : values.reference_no,
       })
 
@@ -407,7 +380,10 @@ export function JobWorkbenchDrawer({
   function onVerifyApplianceSubmit(values: TechnicianVerifyApplianceInput) {
     if (!ticket) return
     startTransition(async () => {
-      const result = await technicianVerifyApplianceAction(values)
+      const result = await technicianVerifyApplianceAction({
+        ...values,
+        purchase_date: cannotRecallPurchaseDate ? '' : values.purchase_date,
+      })
       if (result.success) {
         toast.success(result.message)
       } else {
@@ -420,6 +396,7 @@ export function JobWorkbenchDrawer({
     if (!nextOpen) {
       setRescheduleTicketId(null)
       setTabOverride(null)
+      setPurchaseUnknownOverride(null)
     }
     onOpenChange(nextOpen)
   }
@@ -430,7 +407,7 @@ export function JobWorkbenchDrawer({
     activeCheckout && activeCheckout.ticketId === ticket.ticket_id ? activeCheckout : null
 
   const customerAddress =
-    appointment?.service_address ||
+    ticket.service_address ||
     formatAddress({
       street: ticket.customer_address_street,
       barangay: ticket.customer_address_barangay,
@@ -441,11 +418,7 @@ export function JobWorkbenchDrawer({
 
   const formattedPhone = formatPHPhone(ticket.customer_phone)
   const { paymentSummary } = job
-  const isAppointmentActive =
-    Boolean(appointment) && !['completed', 'cancelled'].includes(appointment?.appointment_status ?? '')
-  const canConfirmSlot =
-    isAppointmentActive &&
-    ['requested', 'rescheduled'].includes(appointment?.appointment_status ?? '')
+  const canRescheduleVisit = !['completed', 'cancelled', 'awaiting_deposit'].includes(ticket.status)
 
   const drawerTabs: ReadonlyArray<{
     key: WorkbenchSectionTab
@@ -509,31 +482,14 @@ export function JobWorkbenchDrawer({
               <span>{customerAddress}</span>
             </p>
 
-            {appointment && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-border pt-2">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
-                  <CalendarClock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                  <span>
-                    {formatManilaDate(appointment.scheduled_date)} &middot; {appointment.time_slot}
-                  </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-border pt-2">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                <CalendarClock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                <span>
+                  {formatManilaDate(ticket.scheduled_date)} &middot; {ticket.time_slot}
                 </span>
-                <div className="flex items-center gap-1.5">
-                  <StatusBadge status={appointment.appointment_status} />
-                  {canConfirmSlot && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={isPending}
-                      onClick={handleConfirmAppointment}
-                      className="h-7 px-2.5 text-xs"
-                    >
-                      Confirm Slot
-                    </Button>
-                  )}
-                </div>
-              </div>
-            )}
+              </span>
+            </div>
           </div>
         </SheetHeader>
 
@@ -583,10 +539,10 @@ export function JobWorkbenchDrawer({
                 Customer Concern
               </p>
               <p className="text-sm text-foreground leading-relaxed">{ticket.issue_description}</p>
-              {appointment?.remarks && (
+              {ticket.remarks && (
                 <p className="pt-1 text-muted-foreground">
                   <span className="font-semibold">Arrival Note: </span>
-                  {appointment.remarks}
+                  {ticket.remarks}
                 </p>
               )}
             </div>
@@ -737,12 +693,10 @@ export function JobWorkbenchDrawer({
                         <input
                           type="checkbox"
                           className="h-3.5 w-3.5 rounded border-border accent-primary"
-                          checked={Boolean(watchedPurchaseUnknown)}
+                          checked={cannotRecallPurchaseDate}
                           onChange={(e) => {
                             const checked = e.target.checked
-                            verifyForm.setValue('purchase_date_unknown', checked, {
-                              shouldDirty: true,
-                            })
+                            setPurchaseUnknownOverride({ ticketId: ticket.ticket_id, value: checked })
                             if (checked) {
                               verifyForm.setValue('purchase_date', '', { shouldDirty: true })
                             }
@@ -754,7 +708,7 @@ export function JobWorkbenchDrawer({
                     <Input
                       id="wb-app-date"
                       type="date"
-                      disabled={Boolean(watchedPurchaseUnknown)}
+                      disabled={cannotRecallPurchaseDate}
                       {...verifyForm.register('purchase_date')}
                     />
                   </div>
@@ -782,7 +736,7 @@ export function JobWorkbenchDrawer({
               )}
             </form>
 
-            {appointment && isAppointmentActive && (
+            {canRescheduleVisit && (
               <div className="rounded-xl border border-border bg-muted/20 p-3.5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-muted-foreground">

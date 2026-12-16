@@ -1,8 +1,6 @@
 import type { AvatarPosition } from '@/lib/avatar'
 import type {
   AdminFeatureKey,
-  ApplianceIconKey,
-  AppointmentStatus,
   NotificationSeverity,
   PaymentMethod,
   PaymentStatus,
@@ -56,11 +54,9 @@ export interface CustomerApplianceRow {
   appliance_name?: string | null
   brand: string
   category: string
-  icon?: ApplianceIconKey | null
   model_number: string
   serial_number: string
   purchase_date: string | null
-  purchase_date_unknown?: boolean
   registration_status: RegistrationStatus
   notes: string | null
   created_at: string
@@ -75,7 +71,7 @@ export interface NotificationRow {
   severity: NotificationSeverity
   title: string
   message: string
-  entity_type: 'user' | 'appliance' | 'repair' | 'appointment' | 'payment' | 'technician' | 'system' | null
+  entity_type: 'user' | 'appliance' | 'repair' | 'payment' | 'technician' | 'system' | null
   entity_id: string | null
   action_url: string | null
   read_at: string | null
@@ -92,14 +88,17 @@ export interface RepairDetailView {
   technician_id: string | null
   appliance_id: string
   service_type: ServiceType
+  ticket_source: TicketSource
   issue_description: string
   diagnostic_notes: string | null
   status: RepairStatus
   priority: RepairPriority
   estimated_cost_php: number
   final_cost_php: number | null
-  service_fee_php?: number
   scheduled_date: string
+  time_slot: TimeSlot
+  branch_name: string
+  remarks: string | null
   completed_at: string | null
   created_at: string
   updated_at: string
@@ -113,6 +112,7 @@ export interface RepairDetailView {
   customer_address_city: string | null
   customer_address_province: string | null
   customer_address_zip_code: string | null
+  service_address?: string | null
   technician_first_name: string | null
   technician_last_name: string | null
   technician_phone: string | null
@@ -122,69 +122,13 @@ export interface RepairDetailView {
   appliance_category: string
   appliance_model_number: string
   appliance_serial_number: string
+  appliance_purchase_date?: string | null
   appliance_registration_status: RegistrationStatus
-  purchase_date_unknown?: boolean
   verified_paid_php: number
   pending_paid_php: number
   refund_requested_php?: number
   refunded_php?: number
   payment_count: number
-  appliance_icon?: ApplianceIconKey | null
-  ticket_source: TicketSource
-  is_urgent_safety: boolean
-  appointment_id?: string | null
-  time_slot?: TimeSlot | null
-  service_address?: string | null
-  appointment_status?: AppointmentStatus | null
-  appointment_remarks?: string | null
-  service_branch?: string | null
-  branch_region?: string | null
-}
-
-export interface AppointmentDetailView {
-  appointment_id: string
-  ticket_id: string
-  customer_id: string
-  technician_id: string | null
-  scheduled_date: string
-  time_slot: TimeSlot
-  service_address: string
-  appointment_status: AppointmentStatus
-  remarks: string | null
-  created_at: string
-  updated_at: string
-  service_type: ServiceType
-  repair_status: RepairStatus
-  repair_priority: RepairPriority
-  issue_description: string
-  customer_first_name: string
-  customer_last_name: string
-  customer_phone: string | null
-  customer_branch: string | null
-  technician_first_name: string | null
-  technician_last_name: string | null
-  appliance_name?: string | null
-  appliance_brand: string
-  appliance_category: string
-  appliance_model_number: string
-  appliance_serial_number: string
-  purchase_date_unknown?: boolean
-  ticket_source?: TicketSource
-  is_urgent_safety?: boolean
-  estimated_cost_php?: number
-  final_cost_php?: number | null
-  service_fee_php?: number
-  branch_name?: string | null
-  branch_region?: string | null
-  branch_street?: string | null
-  branch_barangay?: string | null
-  branch_city?: string | null
-  branch_province?: string | null
-  branch_contact_email?: string | null
-  branch_contact_phone?: string | null
-  branch_walk_in_days?: string | null
-  branch_opens_at?: string | null
-  branch_closes_at?: string | null
 }
 
 export interface PaymentDetailView {
@@ -193,7 +137,6 @@ export interface PaymentDetailView {
   received_by: string | null
   payment_method: PaymentMethod | null
   amount_php: number
-  installment_no: number | null
   payment_date: string
   reference_no: string | null
   payment_status: PaymentStatus
@@ -218,10 +161,8 @@ export interface PaymentDetailView {
   repair_priority?: RepairPriority
   service_type?: ServiceType
   payment_type?: PaymentType
-  service_fee_php?: number
   refund_amount_php?: number
   refund_reason?: string | null
   refund_reference_no?: string | null
   refunded_at?: string | null
-  refunded_by?: string | null
 }

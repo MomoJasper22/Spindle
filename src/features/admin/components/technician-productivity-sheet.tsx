@@ -33,7 +33,6 @@ import {
   getManilaTodayISO,
 } from '@/lib/formatters'
 import type {
-  AppointmentDetailView,
   PaymentDetailView,
   RepairDetailView,
   UserWithRole,
@@ -42,7 +41,6 @@ import type {
 interface TechnicianProductivitySheetProps {
   technician: UserWithRole | null
   repairs: RepairDetailView[]
-  appointments: AppointmentDetailView[]
   payments: PaymentDetailView[]
   isLoading?: boolean
   open: boolean
@@ -66,7 +64,6 @@ function formatDurationMs(ms: number): string {
 export function TechnicianProductivitySheet({
   technician,
   repairs,
-  appointments,
   payments,
   isLoading = false,
   open,
@@ -82,7 +79,6 @@ export function TechnicianProductivitySheet({
 
   const techRepairs = repairs.filter((r) => r.technician_id === technician.user_id)
   const techTicketIds = new Set(techRepairs.map((r) => r.ticket_id))
-  const techAppointments = appointments.filter((a) => a.technician_id === technician.user_id)
   const techPayments = payments.filter(
     (p) =>
       p.payment_status !== 'cancelled' &&
@@ -115,11 +111,9 @@ export function TechnicianProductivitySheet({
       ? turnaroundDurations.reduce((a, b) => a + b, 0) / turnaroundDurations.length
       : 0
 
-  const todaysVisits = techAppointments.filter(
-    (a) => a.scheduled_date === todayISO && a.appointment_status !== 'cancelled'
+  const todaysVisits = techRepairs.filter(
+    (r) => r.scheduled_date === todayISO && r.status !== 'cancelled'
   )
-  const completedVisits = techAppointments.filter((a) => a.appointment_status === 'completed')
-  const rescheduledVisits = techAppointments.filter((a) => a.appointment_status === 'rescheduled')
 
   const verifiedCollectedPhp = techPayments
     .filter((p) => p.payment_status === 'verified')
@@ -224,7 +218,7 @@ export function TechnicianProductivitySheet({
               <span className="ml-1.5 text-xs font-medium text-muted-foreground">today</span>
             </p>
             <p className="text-xs text-muted-foreground">
-              {activeRepairs.length} active in queue &middot; {completedVisits.length} visits done ({rescheduledVisits.length} rescheduled)
+              {activeRepairs.length} active in queue &middot; {completedRepairs.length} visits completed
             </p>
           </div>
 

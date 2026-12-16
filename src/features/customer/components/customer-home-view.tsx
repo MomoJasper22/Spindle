@@ -16,7 +16,6 @@ import { getApplianceDisplayName } from '@/lib/constants'
 import { formatManilaDate, formatPHP } from '@/lib/formatters'
 import { getTicketPaymentSummary } from '@/lib/payments'
 import type {
-  AppointmentDetailView,
   CustomerApplianceRow,
   PaymentDetailView,
   RepairDetailView,
@@ -26,7 +25,6 @@ interface CustomerHomeViewProps {
   firstName: string
   appliances: CustomerApplianceRow[]
   repairs: RepairDetailView[]
-  appointments: AppointmentDetailView[]
   payments: PaymentDetailView[]
 }
 
@@ -34,7 +32,6 @@ export function CustomerHomeView({
   firstName,
   appliances,
   repairs,
-  appointments,
   payments,
 }: CustomerHomeViewProps) {
   const activeAppliances = appliances.filter((a) => a.registration_status !== 'cancelled')
@@ -42,9 +39,6 @@ export function CustomerHomeView({
     .filter((r) => !['awaiting_deposit', 'completed', 'cancelled'].includes(r.status))
     .sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date))
   const nextBooking = activeBookings[0] ?? null
-  const nextAppointment = nextBooking
-    ? appointments.find((a) => a.ticket_id === nextBooking.ticket_id) ?? null
-    : null
 
   const payableBookings = activeBookings.filter((r) => getTicketPaymentSummary(r).canAcceptOnlinePayment)
   const openBalancePhp = payableBookings.reduce((sum, r) => {
@@ -90,7 +84,6 @@ export function CustomerHomeView({
             <div className="flex items-start gap-3.5">
               <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-border bg-primary-tint/45">
                 <ApplianceIcon
-                  icon={nextBooking.appliance_icon}
                   category={nextBooking.appliance_category}
                   className="h-10 w-10"
                 />
@@ -115,7 +108,7 @@ export function CustomerHomeView({
                 <CalendarCheck className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
                 <span>
                   {formatManilaDate(nextBooking.scheduled_date)}
-                  {nextAppointment ? ` · ${nextAppointment.time_slot}` : ''}
+                  {nextBooking.time_slot ? ` · ${nextBooking.time_slot}` : ''}
                 </span>
               </p>
               <p className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -126,10 +119,10 @@ export function CustomerHomeView({
                     : 'Assigning a technician soon'}
                 </span>
               </p>
-              {nextAppointment?.service_address && (
+              {nextBooking.service_address && (
                 <p className="flex items-start gap-2 text-xs text-muted-foreground">
                   <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-                  <span className="line-clamp-1">{nextAppointment.service_address}</span>
+                  <span className="line-clamp-1">{nextBooking.service_address}</span>
                 </p>
               )}
             </div>

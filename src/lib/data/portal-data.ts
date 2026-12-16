@@ -2,7 +2,6 @@ import 'server-only'
 import { cacheLife, cacheTag } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import type {
-  AppointmentDetailView,
   CustomerApplianceRow,
   NotificationRow,
   PaymentDetailView,
@@ -45,21 +44,6 @@ export async function getCustomerRepairs(customerId: string): Promise<RepairDeta
   return (data ?? []) as RepairDetailView[]
 }
 
-export async function getCustomerAppointments(customerId: string): Promise<AppointmentDetailView[]> {
-  'use cache: private'
-  cacheTag('customer-appointments', `customer-appointments:${customerId}`)
-  cacheLife(PORTAL_CACHE)
-
-  const supabase = await createClient()
-  const { data } = await supabase
-    .from('v_appointment_details')
-    .select('*')
-    .eq('customer_id', customerId)
-    .order('scheduled_date', { ascending: true })
-
-  return (data ?? []) as AppointmentDetailView[]
-}
-
 export async function getCustomerPayments(customerId: string): Promise<PaymentDetailView[]> {
   'use cache: private'
   cacheTag('customer-payments', `customer-payments:${customerId}`)
@@ -99,35 +83,24 @@ export async function getCustomerBookingDetail(
   ticketId: string
 ): Promise<{
   repair: RepairDetailView | null
-  appointment: AppointmentDetailView | null
   payments: PaymentDetailView[]
 }> {
   'use cache: private'
   cacheTag(
     'customer-repairs',
-    'customer-appointments',
     'customer-payments',
     `customer-repairs:${customerId}`,
-    `customer-appointments:${customerId}`,
     `customer-payments:${customerId}`
   )
   cacheLife(PORTAL_CACHE)
 
   const supabase = await createClient()
-  const [repairRes, appointmentRes, paymentsRes] = await Promise.all([
+  const [repairRes, paymentsRes] = await Promise.all([
     supabase
       .from('v_repair_details')
       .select('*')
       .eq('ticket_id', ticketId)
       .eq('customer_id', customerId)
-      .maybeSingle(),
-    supabase
-      .from('v_appointment_details')
-      .select('*')
-      .eq('ticket_id', ticketId)
-      .eq('customer_id', customerId)
-      .order('scheduled_date', { ascending: false })
-      .limit(1)
       .maybeSingle(),
     supabase
       .from('v_payment_details')
@@ -139,7 +112,6 @@ export async function getCustomerBookingDetail(
 
   return {
     repair: (repairRes.data as RepairDetailView | null) ?? null,
-    appointment: (appointmentRes.data as AppointmentDetailView | null) ?? null,
     payments: (paymentsRes.data ?? []) as PaymentDetailView[],
   }
 }
@@ -161,21 +133,6 @@ export async function getTechnicianRepairs(techId: string): Promise<RepairDetail
     .order('scheduled_date', { ascending: true })
 
   return (data ?? []) as RepairDetailView[]
-}
-
-export async function getTechnicianAppointments(techId: string): Promise<AppointmentDetailView[]> {
-  'use cache: private'
-  cacheTag('technician-appointments', `technician-appointments:${techId}`)
-  cacheLife(PORTAL_CACHE)
-
-  const supabase = await createClient()
-  const { data } = await supabase
-    .from('v_appointment_details')
-    .select('*')
-    .eq('technician_id', techId)
-    .order('scheduled_date', { ascending: true })
-
-  return (data ?? []) as AppointmentDetailView[]
 }
 
 export async function getTechnicianPayments(techId?: string): Promise<PaymentDetailView[]> {

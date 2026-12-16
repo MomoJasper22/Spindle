@@ -11,7 +11,6 @@ import { getManilaTodayISO, normalizePHPhone } from '@/lib/formatters'
 import {
   SERVICE_BRANCHES,
   getApplianceDisplayName,
-  getDefaultApplianceIcon,
   getServiceBookingFeePhp,
   getServiceFullPricePhp,
 } from '@/lib/constants'
@@ -66,13 +65,10 @@ function revalidateCustomerApplianceTags(customerId: string) {
 
 function revalidateCustomerBookingTags(customerId: string, technicianId?: string | null) {
   updateTag(`customer-repairs:${customerId}`)
-  updateTag(`customer-appointments:${customerId}`)
   if (technicianId) {
     updateTag(`technician-repairs:${technicianId}`)
-    updateTag(`technician-appointments:${technicianId}`)
   }
   updateTag('admin-repairs')
-  updateTag('admin-appointments')
   revalidateNotificationTags([customerId, technicianId])
 }
 
@@ -84,8 +80,6 @@ export async function createApplianceAction(input: ApplianceInput): Promise<Acti
   }
 
   const supabase = await createClient()
-  const purchaseDateUnknown =
-    Boolean(parsed.data.purchase_date_unknown) || !parsed.data.purchase_date?.trim()
   const basePayload = {
     customer_id: profile.user_id,
     appliance_name: parsed.data.appliance_name.trim(),
@@ -93,28 +87,17 @@ export async function createApplianceAction(input: ApplianceInput): Promise<Acti
     category: parsed.data.category,
     model_number: parsed.data.model_number,
     serial_number: parsed.data.serial_number.toUpperCase(),
-    purchase_date: purchaseDateUnknown ? null : parsed.data.purchase_date?.trim() || null,
-    purchase_date_unknown: purchaseDateUnknown,
+    purchase_date: parsed.data.purchase_date?.trim() || null,
     notes: parsed.data.notes || null,
     registration_status: 'pending_verification',
   }
-  const resolvedIcon = parsed.data.icon ?? getDefaultApplianceIcon(parsed.data.category)
   const displayName = getApplianceDisplayName(basePayload)
 
-  let { data: inserted, error } = await supabase
+  const { data: inserted, error } = await supabase
     .from('appliances')
-    .insert({ ...basePayload, icon: resolvedIcon })
+    .insert(basePayload)
     .select('appliance_id')
     .single()
-
-  // Graceful fallback if migration 006 (icon column) has not been applied yet
-  if (error && (error.code === '42703' || error.code === 'PGRST204' || error.message?.includes("'icon'"))) {
-    ;({ data: inserted, error } = await supabase
-      .from('appliances')
-      .insert(basePayload)
-      .select('appliance_id')
-      .single())
-  }
 
   if (error || !inserted) {
     if (error?.code === '23505') {
@@ -154,33 +137,21 @@ export async function updateApplianceAction(
   }
 
   const supabase = await createClient()
-  const purchaseDateUnknown =
-    Boolean(parsed.data.purchase_date_unknown) || !parsed.data.purchase_date?.trim()
   const basePayload = {
     appliance_name: parsed.data.appliance_name.trim(),
     brand: parsed.data.brand,
     category: parsed.data.category,
     model_number: parsed.data.model_number,
     serial_number: parsed.data.serial_number.toUpperCase(),
-    purchase_date: purchaseDateUnknown ? null : parsed.data.purchase_date?.trim() || null,
-    purchase_date_unknown: purchaseDateUnknown,
+    purchase_date: parsed.data.purchase_date?.trim() || null,
     notes: parsed.data.notes || null,
   }
-  const resolvedIcon = parsed.data.icon ?? getDefaultApplianceIcon(parsed.data.category)
 
-  let { error } = await supabase
+  const { error } = await supabase
     .from('appliances')
-    .update({ ...basePayload, icon: resolvedIcon })
+    .update(basePayload)
     .eq('appliance_id', applianceId)
     .eq('customer_id', profile.user_id)
-
-  if (error && (error.code === '42703' || error.code === 'PGRST204' || error.message?.includes("'icon'"))) {
-    ;({ error } = await supabase
-      .from('appliances')
-      .update(basePayload)
-      .eq('appliance_id', applianceId)
-      .eq('customer_id', profile.user_id))
-  }
 
   if (error) {
     if (error.code === '23505') {
@@ -284,24 +255,19 @@ export async function createBookingCheckoutAction(
   const { data: openDrafts } = await admin
     .from('repair')
     .select(
-      'ticket_id, appliance_id, service_type, scheduled_date, appointments(time_slot), payments(payment_id, payment_type, paymongo_checkout_id, checkout_url, payment_status, created_at)'
+      'ticket_id, appliance_id, service_type, scheduled_date, time_slot, payments(payment_id, payment_type, paymongo_checkout_id, checkout_url, payment_status, created_at)'
     )
     .eq('customer_id', profile.user_id)
     .eq('status', 'awaiting_deposit')
     .order('created_at', { ascending: false })
 
   for (const draft of openDrafts ?? []) {
-    const draftApts = Array.isArray(draft.appointments)
-      ? draft.appointments
-      : draft.appointments
-        ? [draft.appointments]
-        : []
     const draftPays = Array.isArray(draft.payments)
       ? draft.payments
       : draft.payments
         ? [draft.payments]
         : []
-    const draftSlot = (draftApts[0] as { time_slot?: string } | undefined)?.time_slot
+    const draftSlot = draft.time_slot
     const draftPayment = (draftPays[0] ?? null) as {
       payment_id?: string
       payment_type?: string
@@ -411,7 +377,6 @@ export async function createBookingCheckoutAction(
       serviceType: parsed.data.service_type,
       scheduledDate: parsed.data.scheduled_date,
       issueDescription: parsed.data.issue_description,
-      isUrgentSafety: parsed.data.is_urgent_safety,
     })
 
     const { data: insertedRepair, error: repairInsertErr } = await admin
@@ -421,14 +386,15 @@ export async function createBookingCheckoutAction(
         appliance_id: parsed.data.appliance_id,
         service_type: parsed.data.service_type,
         ticket_source: 'app',
-        is_urgent_safety: parsed.data.is_urgent_safety,
         issue_description: parsed.data.issue_description.trim(),
         status: 'awaiting_deposit',
         priority: resolvedPriority,
         estimated_cost_php: fullPricePhp,
         final_cost_php: paymentMode === 'full_payment' ? fullPricePhp : null,
-        service_fee_php: serviceFeePhp,
         scheduled_date: parsed.data.scheduled_date,
+        branch_name: profile.branch_location ?? SERVICE_BRANCHES[1],
+        time_slot: parsed.data.time_slot,
+        remarks: parsed.data.remarks?.trim() || null,
       })
       .select('ticket_id')
       .single()
@@ -443,24 +409,6 @@ export async function createBookingCheckoutAction(
     }
 
     createdTicketId = insertedRepair.ticket_id
-
-    const { error: aptInsertErr } = await admin.from('appointments').insert({
-      ticket_id: createdTicketId,
-      branch_name: profile.branch_location ?? SERVICE_BRANCHES[1],
-      time_slot: parsed.data.time_slot,
-      appointment_status: 'requested',
-      remarks: parsed.data.remarks?.trim() || null,
-    })
-
-    if (aptInsertErr) {
-      await admin.from('repair').delete().eq('ticket_id', createdTicketId)
-      await logServerError({
-        source: 'createBookingCheckoutAction.insertAppointment',
-        error: aptInsertErr,
-        userId: profile.user_id,
-      })
-      return { success: false, error: formatAppError(aptInsertErr) }
-    }
 
     const { error: insertErr } = await admin.from('payments').insert({
       payment_id: sessionId,
@@ -527,35 +475,36 @@ export async function rescheduleAppointmentAction(
   }
 
   const supabase = await createClient()
-  const { data: appointment, error: fetchError } = await supabase
-    .from('v_appointment_details')
-    .select('appointment_id, ticket_id, technician_id, appointment_status, repair_status')
-    .eq('appointment_id', parsed.data.appointment_id)
+  const { data: repair, error: fetchError } = await supabase
+    .from('v_repair_details')
+    .select('ticket_id, technician_id, status')
+    .eq('ticket_id', parsed.data.ticket_id)
     .eq('customer_id', profile.user_id)
     .single()
 
-  if (fetchError || !appointment) {
+  if (fetchError || !repair) {
     return { success: false, error: 'We could not find that visit.' }
   }
 
   if (
-    ['completed', 'cancelled'].includes(appointment.appointment_status) ||
-    appointment.repair_status === 'awaiting_deposit'
+    ['awaiting_deposit', 'in_progress', 'awaiting_payment', 'completed', 'cancelled'].includes(
+      repair.status
+    )
   ) {
     return { success: false, error: 'This visit cannot be moved right now.' }
   }
 
-  if (appointment.technician_id) {
-    const admin = createAdminClient()
+  const admin = createAdminClient()
+
+  if (repair.technician_id) {
     const { count: conflictCount } = await admin
-      .from('v_appointment_details')
-      .select('appointment_id', { count: 'exact', head: true })
-      .eq('technician_id', appointment.technician_id)
+      .from('repair')
+      .select('ticket_id', { count: 'exact', head: true })
+      .eq('technician_id', repair.technician_id)
       .eq('scheduled_date', parsed.data.scheduled_date)
       .eq('time_slot', parsed.data.time_slot)
-      .neq('repair_status', 'awaiting_deposit')
-      .not('appointment_status', 'in', '(cancelled,completed)')
-      .neq('appointment_id', appointment.appointment_id)
+      .not('status', 'in', '(awaiting_deposit,cancelled,completed)')
+      .neq('ticket_id', repair.ticket_id)
 
     if ((conflictCount ?? 0) > 0) {
       return {
@@ -565,38 +514,33 @@ export async function rescheduleAppointmentAction(
     }
   }
 
-  const { error: updateAptError } = await supabase
-    .from('appointments')
+  const { error: updateErr } = await admin
+    .from('repair')
     .update({
+      scheduled_date: parsed.data.scheduled_date,
       time_slot: parsed.data.time_slot,
-      appointment_status: 'rescheduled',
       remarks: parsed.data.remarks || null,
     })
-    .eq('appointment_id', appointment.appointment_id)
-
-  if (updateAptError) {
-    await logServerError({ source: 'rescheduleAppointmentAction', error: updateAptError, userId: profile.user_id })
-    return { success: false, error: formatAppError(updateAptError) }
-  }
-
-  await supabase
-    .from('repair')
-    .update({ scheduled_date: parsed.data.scheduled_date })
-    .eq('ticket_id', appointment.ticket_id)
+    .eq('ticket_id', repair.ticket_id)
     .eq('customer_id', profile.user_id)
 
-  if (appointment.technician_id) {
+  if (updateErr) {
+    await logServerError({ source: 'rescheduleAppointmentAction', error: updateErr, userId: profile.user_id })
+    return { success: false, error: formatAppError(updateErr) }
+  }
+
+  if (repair.technician_id) {
     await dispatchNotifications([
       {
-        recipient_id: appointment.technician_id,
+        recipient_id: repair.technician_id,
         actor_id: profile.user_id,
         type: 'appointment_rescheduled',
         severity: 'warning',
-        title: `Customer Rescheduled (${appointment.ticket_id})`,
+        title: `Customer Rescheduled (${repair.ticket_id})`,
         message: `${profile.first_name} ${profile.last_name} moved visit to ${parsed.data.scheduled_date} (${parsed.data.time_slot}).`,
-        entity_type: 'appointment',
-        entity_id: appointment.appointment_id,
-        action_url: `/technician/jobs?ticket=${appointment.ticket_id}`,
+        entity_type: 'repair',
+        entity_id: repair.ticket_id,
+        action_url: `/technician/jobs?ticket=${repair.ticket_id}`,
       },
     ])
   }
@@ -606,14 +550,14 @@ export async function rescheduleAppointmentAction(
     requiredFeature: 'repairs',
     type: 'appointment_rescheduled',
     severity: 'info',
-    title: `Visit Rescheduled (${appointment.ticket_id})`,
+    title: `Visit Rescheduled (${repair.ticket_id})`,
     message: `${profile.first_name} ${profile.last_name} rescheduled to ${parsed.data.scheduled_date} (${parsed.data.time_slot}).`,
-    entity_type: 'appointment',
-    entity_id: appointment.appointment_id,
-    action_url: `/admin/repairs?ticket=${appointment.ticket_id}`,
+    entity_type: 'repair',
+    entity_id: repair.ticket_id,
+    action_url: `/admin/repairs?ticket=${repair.ticket_id}`,
   })
 
-  revalidateCustomerBookingTags(profile.user_id, appointment.technician_id)
+  revalidateCustomerBookingTags(profile.user_id, repair.technician_id)
   return { success: true, message: 'Visit schedule updated.' }
 }
 

@@ -16,13 +16,13 @@ async function BookingDetailContent({
   params: Promise<{ ticketId: string }>
 }) {
   const [profile, { ticketId }] = await Promise.all([requireRole('customer'), params])
-  const { repair, appointment, payments } = await getCustomerBookingDetail(profile.user_id, ticketId)
+  const { repair, payments } = await getCustomerBookingDetail(profile.user_id, ticketId)
 
   if (!repair) {
     notFound()
   }
 
-  return <BookingDetailView repair={repair} appointment={appointment} payments={payments} />
+  return <BookingDetailView repair={repair} payments={payments} />
 }
 
 export default function CustomerBookingDetailPage({

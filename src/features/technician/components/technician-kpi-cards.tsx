@@ -29,8 +29,8 @@ export function TechnicianKpiCards({
         todaysVisits === 0
           ? 'No slots booked today'
           : unconfirmedToday > 0
-            ? `${unconfirmedToday} waiting confirmation`
-            : 'All today slots confirmed',
+            ? `${unconfirmedToday} waiting to start`
+            : 'All today visits underway',
       href: '/technician/jobs?filter=today',
       icon: CalendarClock,
       accent: 'text-sky-700 bg-sky-50',

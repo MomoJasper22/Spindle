@@ -3,7 +3,6 @@ import type { Metadata } from 'next'
 import { requireRole } from '@/lib/auth/session'
 import {
   getCustomerAppliances,
-  getCustomerAppointments,
   getCustomerRepairs,
 } from '@/lib/data/portal-data'
 import { formatAddress } from '@/lib/formatters'
@@ -39,10 +38,9 @@ async function CustomerBookingsContent({
     })
   }
 
-  const [appliances, repairs, appointments] = await Promise.all([
+  const [appliances, repairs] = await Promise.all([
     getCustomerAppliances(profile.user_id),
     getCustomerRepairs(profile.user_id),
-    getCustomerAppointments(profile.user_id),
   ])
 
   const defaultServiceAddress = formatAddress({
@@ -87,7 +85,6 @@ async function CustomerBookingsContent({
       customerId={profile.user_id}
       appliances={appliances}
       repairs={repairs}
-      appointments={appointments}
       defaultServiceAddress={defaultServiceAddress}
       defaultOpen={params.book === '1'}
       defaultApplianceId={params.appliance}

@@ -60,7 +60,7 @@
 
 ## Database Schema & Normalization (ERD)
 
-Spindle uses **6 consolidated core tables** with human-readable alphanumeric IDs (`USR-*`, `APL-*`, `TKT-*`, `APT-*`, `PAY-*`, `NTF-*`) generated via `public.generate_alphanumeric_id`.
+Spindle uses **5 consolidated core tables** with human-readable alphanumeric IDs (`USR-*`, `APL-*`, `TKT-*`, `PAY-*`, `NTF-*`) generated via `public.generate_alphanumeric_id`.
 
 ### Entity Relationship Diagram
 
@@ -101,11 +101,9 @@ erDiagram
     varchar appliance_name
     varchar brand
     varchar category "13 appliance categories CHECK"
-    varchar icon
     varchar model_number
     varchar serial_number UK
-    date purchase_date
-    boolean purchase_date_unknown
+    date purchase_date "NULL = N/A"
     varchar registration_status
   }
 
@@ -116,31 +114,13 @@ erDiagram
     varchar appliance_id FK "-> appliances"
     varchar service_type
     varchar ticket_source "walk_in | phone | app"
-    boolean is_urgent_safety
     varchar status "awaiting_deposit .. cancelled"
     varchar priority "low | normal | high | urgent"
     numeric estimated_cost_php
     numeric final_cost_php
-    numeric service_fee_php
     date scheduled_date
-  }
-
-  APPOINTMENTS {
-    varchar appointment_id PK
-    varchar ticket_id UK "1:1 FK -> repair"
     varchar branch_name "6 PH service hubs CHECK"
-    varchar branch_region
-    varchar branch_street "1NF atomic"
-    varchar branch_barangay "1NF atomic"
-    varchar branch_city "1NF atomic"
-    varchar branch_province "1NF atomic"
-    varchar branch_contact_email
-    varchar branch_contact_phone
-    varchar branch_walk_in_days
-    time branch_opens_at
-    time branch_closes_at
-    varchar time_slot
-    varchar appointment_status
+    varchar time_slot "4 PH visit windows CHECK"
     text remarks
   }
 
@@ -180,21 +160,20 @@ erDiagram
   USERS ||--o{ REPAIR : "requests"
   USERS ||--o{ REPAIR : "assigned_to"
   APPLIANCES ||--o{ REPAIR : "serviced_in"
-  REPAIR ||--|| APPOINTMENTS : "schedules"
   REPAIR ||--o{ PAYMENTS : "settles_or_refunds"
-  USERS ||--o{ PAYMENTS : "collects_or_refunds"
+  USERS ||--o{ PAYMENTS : "collects"
   USERS ||--o{ NOTIFICATIONS : "receives"
 ```
 
 ### Normalization Summary (`users` & Domain Tables)
 - **Consolidated `users` Model**:
   - `users` stores protected identity fields (`first_name`, `middle_name`, `last_name`, `nickname`, `email`, `password` bcrypt hash, normalized `phone`, and 5-part atomic addresses `address_street`, `address_barangay`, `address_city`, `address_province`, `address_zip_code`), atomic avatar crop fields (`avatar_offset_x`, `avatar_offset_y`, `avatar_zoom`), plus consolidated `user_type` (`customer | technician | admin` `CHECK`), `branch_location` (`CHECK`), `specializations` / `proposed_specializations` (`TEXT[]` with 13-category `CHECK` + GIN index), and `admin_permissions` (`TEXT[] NULL`).
-- **Consolidated `appointments` & Domain Tables**:
-  - `appointments` enforces strict 1:1 `UNIQUE(ticket_id)`, consolidates atomic service branch details (`branch_name`, `branch_region`, `branch_street`, `branch_barangay`, `branch_city`, `branch_province`, `branch_contact_email`, `branch_contact_phone`, `branch_walk_in_days`, `branch_opens_at`, `branch_closes_at` auto-populated via `trg_appointments_populate_branch`), and reads `customer_id`, `technician_id`, `scheduled_date`, and `service_address` from `repair`/`users`.
-  - `repair` uses a composite ownership FK `(appliance_id, customer_id)` -> `appliances(appliance_id, customer_id)` and transitions `'awaiting_deposit'` -> `'pending'` on PayMongo checkout completion.
-  - `payments` requires `ticket_id NOT NULL`, unifies classification into `payment_type` (`service_fee | full_payment | balance`), and relies on `repair.service_fee_php` as single source of truth.
+- **Consolidated `repair` & Domain Tables**:
+  - `repair` unifies repair tickets and visit scheduling (`branch_name`, `time_slot`, `remarks`), uses a composite ownership FK `(appliance_id, customer_id)` -> `appliances(appliance_id, customer_id)`, and transitions `'awaiting_deposit'` -> `'pending'` on PayMongo checkout completion.
+  - `appliances` derives icons dynamically from `category` and represents unknown purchase dates with `purchase_date IS NULL`.
+  - `payments` requires `ticket_id NOT NULL`, unifies classification into `payment_type` (`service_fee | full_payment | balance`), and derives the non-refundable service fee deterministically from `repair.service_type` via `public.resolve_service_fee_php(service_type)`.
   - `notifications` derives read/resolved state directly from `read_at` and `resolved_at` timestamps.
-- **Views (`security_invoker = true`)**: `v_repair_details`, `v_appointment_details`, `v_payment_details`.
+- **Views (`security_invoker = true`)**: `v_repair_details`, `v_payment_details`.
 - **Atomic RPCs**:
   - `rpc_create_repair_with_appointment`
   - `rpc_assign_technician_and_confirm_slot`
@@ -210,7 +189,7 @@ erDiagram
   - `rpc_admin_dashboard_summary`
   - `rpc_admin_revenue_breakdown`
 - **Scalability Indexes (`pg_trgm` + GIN + Composite B-Tree)**: GIN trigram search indexes on `users`, `appliances`, `repair`, and `payments`, GIN index on `users.specializations`, plus composite B-tree pagination/range indexes across scheduling, status, and payment ledgers.
-- **Security Triggers & Storage**: `enforce_user_field_locks`, `enforce_user_delete_locks`, and `sync_repair_and_appointment`; public `avatars` bucket (2 MB limit, JPEG/PNG/WebP) with owner-scoped RLS.
+- **Security Triggers & Storage**: `enforce_user_field_locks` and `enforce_user_delete_locks`; public `avatars` bucket (2 MB limit, JPEG/PNG/WebP) with owner-scoped RLS.
 
 ---
 
@@ -262,14 +241,15 @@ src/
 
 supabase/
 └── migrations/
-    ├── 001_spindle_schema.sql                               # Full baseline schema (synced through 008)
-    ├── 002_refactor_operations_notifications.sql            # Unified dispatch, priority, notifications, error handling
-    ├── 003_consolidate_schema_and_refunds.sql               # Consolidation, revenue RBAC, System Admin, synced refunds
-    ├── 004_normalize_users_and_branches.sql                 # 3NF service_branches lookup + users normalization constraints
-    ├── 005_scalability_indexes_and_rpcs.sql                 # pg_trgm + composite indexes & SQL-side admin summary/revenue RPCs
-    ├── 006_erd_normalization_and_atomicity.sql              # 10-table 1NF/3NF normalization, junctions, awaiting_deposit & atomic columns
-    ├── 007_consolidate_lookup_tables.sql                    # Consolidates user_types/specs/permissions -> users & service_branches -> appointments
-    └── 008_rename_customer_appliances_to_appliances.sql     # Renames customer_appliances -> appliances & refreshes dependent objects
+    ├── 001_spindle_schema.sql                                      # Full baseline schema (synced through 009)
+    ├── 002_refactor_operations_notifications.sql                   # Unified dispatch, priority, notifications, error handling
+    ├── 003_consolidate_schema_and_refunds.sql                      # Consolidation, revenue RBAC, System Admin, synced refunds
+    ├── 004_normalize_users_and_branches.sql                        # 3NF service_branches lookup + users normalization constraints
+    ├── 005_scalability_indexes_and_rpcs.sql                        # pg_trgm + composite indexes & SQL-side admin summary/revenue RPCs
+    ├── 006_erd_normalization_and_atomicity.sql                     # 10-table 1NF/3NF normalization, junctions, awaiting_deposit & atomic columns
+    ├── 007_consolidate_lookup_tables.sql                           # Consolidates user_types/specs/permissions -> users & service_branches -> appointments
+    ├── 008_rename_customer_appliances_to_appliances.sql            # Renames customer_appliances -> appliances & refreshes dependent objects
+    └── 009_consolidate_appointments_and_prune_columns.sql          # Consolidates appointments -> repair & prunes redundant/derived columns
 ```
 
 Design tokens, typography, floating toast specifications, and responsive rules are documented in [DESIGN.md](./DESIGN.md). Agent engineering rules live in [AGENTS.md](./AGENTS.md).
@@ -300,7 +280,7 @@ In your Supabase Dashboard:
 
 ### 3. Apply Supabase Schema
 - **Fresh database**: Run [supabase/migrations/001_spindle_schema.sql](./supabase/migrations/001_spindle_schema.sql) in your Supabase SQL Editor or via Supabase CLI.
-- **Existing database**: Run migrations `002`, `003`, `004`, `005`, `006`, `007`, and `008` in sequential order (`002` -> `003` -> `004` -> `005` -> `006` -> `007` -> `008`).
+- **Existing database**: Run migrations `002` through `009` in sequential order (`002` -> `003` -> `004` -> `005` -> `006` -> `007` -> `008` -> `009`).
 
 ### 4. Install & Run Locally
 

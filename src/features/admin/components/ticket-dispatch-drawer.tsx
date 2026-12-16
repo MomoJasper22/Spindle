@@ -40,7 +40,6 @@ import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
 import { toast } from '@/lib/toast'
 import { StatusBadge, TicketSourceBadge } from '@/components/shared/status-badge'
 import {
-  APPOINTMENT_STATUSES,
   PAYMENT_METHODS,
   REPAIR_PRIORITIES,
   REPAIR_STATUSES,
@@ -50,7 +49,6 @@ import {
   TICKET_SOURCE_LABELS,
   TIME_SLOTS,
   getApplianceDisplayName,
-  type AppointmentStatus,
   type PaymentMethod,
   type TimeSlot,
 } from '@/lib/constants'
@@ -67,7 +65,6 @@ import { getTicketPaymentSummary } from '@/lib/payments'
 import { PRIORITY_DEFINITIONS, computeRecommendedPriority } from '@/lib/priority'
 import { cn } from '@/lib/utils'
 import type {
-  AppointmentDetailView,
   PaymentDetailView,
   RepairDetailView,
   UserWithRole,
@@ -99,7 +96,6 @@ export interface BookedSlotItem {
 
 interface TicketDispatchDrawerProps {
   ticket: RepairDetailView | null
-  appointment: AppointmentDetailView | null
   payments: PaymentDetailView[]
   technicians: UserWithRole[]
   bookedSlots: BookedSlotItem[]
@@ -126,7 +122,6 @@ interface TicketDispatchDrawerBodyProps extends TicketDispatchDrawerProps {
 
 function TicketDispatchDrawerBody({
   ticket,
-  appointment,
   payments,
   technicians,
   bookedSlots,
@@ -143,24 +138,13 @@ function TicketDispatchDrawerBody({
   const [selectedTechId, setSelectedTechId] = React.useState(
     () => ticket.technician_id ?? technicians[0]?.user_id ?? ''
   )
-  const [selectedDate, setSelectedDate] = React.useState(
-    () => appointment?.scheduled_date ?? ticket.scheduled_date
-  )
+  const [selectedDate, setSelectedDate] = React.useState(() => ticket.scheduled_date)
   const [selectedSlot, setSelectedSlot] = React.useState<TimeSlot>(
-    () => (appointment?.time_slot ?? ticket.time_slot ?? TIME_SLOTS[0]) as TimeSlot
+    () => (ticket.time_slot ?? TIME_SLOTS[0]) as TimeSlot
   )
-  const [aptStatus, setAptStatus] = React.useState<AppointmentStatus>(
-    () => (appointment?.appointment_status ?? ticket.appointment_status ?? 'requested') as AppointmentStatus
-  )
-  const [aptRemarks, setAptRemarks] = React.useState(
-    () => appointment?.remarks ?? ticket.appointment_remarks ?? ''
-  )
+  const [aptRemarks, setAptRemarks] = React.useState(() => ticket.remarks ?? '')
   const [aptBranch, setAptBranch] = React.useState(
-    () =>
-      appointment?.branch_name ??
-      ticket.service_branch ??
-      ticket.customer_branch ??
-      SERVICE_BRANCHES[0]
+    () => ticket.branch_name ?? ticket.customer_branch ?? SERVICE_BRANCHES[0]
   )
 
   const initialSummary = getTicketPaymentSummary(ticket)
@@ -173,7 +157,6 @@ function TicketDispatchDrawerBody({
       status: ticket.status === 'awaiting_deposit' ? 'pending' : ticket.status,
       priority: ticket.priority,
       ticket_source: ticket.ticket_source ?? 'walk_in',
-      is_urgent_safety: Boolean(ticket.is_urgent_safety),
       diagnostic_notes: ticket.diagnostic_notes ?? '',
       estimated_cost_php: Number(ticket.estimated_cost_php ?? 0),
       final_cost_php: ticket.final_cost_php !== null ? Number(ticket.final_cost_php) : null,
@@ -187,7 +170,6 @@ function TicketDispatchDrawerBody({
       ticket_id: ticket.ticket_id,
       payment_method: 'Cash',
       amount_php: initialSummary.payableRemaining > 0 ? initialSummary.payableRemaining : 0,
-      installment_no: null,
       reference_no: '',
       remarks: '',
       verify_immediately: true,
@@ -204,10 +186,8 @@ function TicketDispatchDrawerBody({
     serviceType: ticket.service_type,
     scheduledDate: ticket.scheduled_date,
     issueDescription: ticket.issue_description,
-    isUrgentSafety: ticket.is_urgent_safety,
   })
   const address =
-    appointment?.service_address ??
     ticket.service_address ??
     formatAddress({
       street: ticket.customer_address_street,
@@ -218,7 +198,6 @@ function TicketDispatchDrawerBody({
     })
 
   const isClosed = ticket.status === 'completed' || ticket.status === 'cancelled'
-  const activeAppointmentId = appointment?.appointment_id ?? ticket.appointment_id ?? null
 
   function getTechDailyLoad(techId: string): number {
     return dateBookedSlots.filter(
@@ -257,12 +236,10 @@ function TicketDispatchDrawerBody({
     })
   }
 
-  function handleAppointmentUpdate(nextStatus?: AppointmentStatus) {
-    if (!activeAppointmentId) return
+  function handleAppointmentUpdate() {
     startTransition(async () => {
       const result = await adminUpdateAppointmentAction({
-        appointment_id: activeAppointmentId,
-        appointment_status: nextStatus ?? aptStatus,
+        ticket_id: ticket.ticket_id,
         scheduled_date: selectedDate,
         time_slot: selectedSlot,
         branch_name: (SERVICE_BRANCHES as readonly string[]).includes(aptBranch)
@@ -299,7 +276,6 @@ function TicketDispatchDrawerBody({
         status: 'cancelled',
         priority: ticket.priority,
         ticket_source: ticket.ticket_source,
-        is_urgent_safety: ticket.is_urgent_safety,
         diagnostic_notes: ticket.diagnostic_notes ?? '',
         estimated_cost_php: Number(ticket.estimated_cost_php ?? 0),
         final_cost_php: ticket.final_cost_php !== null ? Number(ticket.final_cost_php) : null,
@@ -322,7 +298,6 @@ function TicketDispatchDrawerBody({
           ticket_id: ticket!.ticket_id,
           payment_method: 'Cash',
           amount_php: 0,
-          installment_no: null,
           reference_no: '',
           remarks: '',
           verify_immediately: true,
@@ -460,7 +435,7 @@ function TicketDispatchDrawerBody({
                     <CalendarClock className="h-4 w-4 text-primary" aria-hidden="true" />
                     <span>Assign Technician &amp; Lock Time Slot</span>
                   </h3>
-                  {appointment && <StatusBadge status={appointment.appointment_status} />}
+                  <StatusBadge status={ticket.status} />
                 </div>
 
                 <div className="space-y-1.5">
@@ -526,88 +501,55 @@ function TicketDispatchDrawerBody({
                 )}
               </form>
 
-              {activeAppointmentId && (
-                <div className="space-y-3 rounded-xl border border-border bg-card p-4">
-                  <h3 className="font-heading text-sm font-bold text-foreground">
-                    Appointment Status &amp; Arrival Notes
-                  </h3>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="drawer-apt-status">Appointment Status</Label>
-                      <Select
-                        value={aptStatus}
-                        disabled={isClosed}
-                        onValueChange={(v) => setAptStatus(v as AppointmentStatus)}
-                      >
-                        <SelectTrigger id="drawer-apt-status">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {APPOINTMENT_STATUSES.map((st) => (
-                            <SelectItem key={st} value={st}>
-                              {humanizeLabel(st)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="drawer-apt-branch">Service Branch</Label>
-                      <Select
-                        value={aptBranch}
-                        disabled={isClosed}
-                        onValueChange={(v) => setAptBranch(v)}
-                      >
-                        <SelectTrigger id="drawer-apt-branch">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {SERVICE_BRANCHES.map((branch) => (
-                            <SelectItem key={branch} value={branch}>
-                              {branch}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="space-y-1.5 sm:col-span-2">
-                      <Label htmlFor="drawer-apt-remarks">Gate / Arrival Remarks</Label>
-                      <Input
-                        id="drawer-apt-remarks"
-                        value={aptRemarks}
-                        disabled={isClosed}
-                        onChange={(e) => setAptRemarks(e.target.value)}
-                      />
-                    </div>
+              <div className="space-y-3 rounded-xl border border-border bg-card p-4">
+                <h3 className="font-heading text-sm font-bold text-foreground">
+                  Service Branch &amp; Arrival Notes
+                </h3>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label htmlFor="drawer-apt-branch">Service Branch</Label>
+                    <Select
+                      value={aptBranch}
+                      disabled={isClosed}
+                      onValueChange={(v) => setAptBranch(v)}
+                    >
+                      <SelectTrigger id="drawer-apt-branch">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {SERVICE_BRANCHES.map((branch) => (
+                          <SelectItem key={branch} value={branch}>
+                            {branch}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
-                  {!isClosed && (
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={isPending}
-                        onClick={() => handleAppointmentUpdate()}
-                      >
-                        <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Save Appointment Details</span>
-                      </Button>
-                      {aptStatus === 'requested' && (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          disabled={isPending}
-                          onClick={() => handleAppointmentUpdate('confirmed')}
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Confirm Slot</span>
-                        </Button>
-                      )}
-                    </div>
-                  )}
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label htmlFor="drawer-apt-remarks">Gate / Arrival Remarks</Label>
+                    <Input
+                      id="drawer-apt-remarks"
+                      value={aptRemarks}
+                      disabled={isClosed}
+                      onChange={(e) => setAptRemarks(e.target.value)}
+                    />
+                  </div>
                 </div>
-              )}
+                {!isClosed && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={isPending}
+                      onClick={() => handleAppointmentUpdate()}
+                    >
+                      <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Save Schedule Details</span>
+                    </Button>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -689,22 +631,6 @@ function TicketDispatchDrawerBody({
                 </div>
               </div>
 
-              <label className="flex items-center gap-2 rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs cursor-pointer">
-                <Controller
-                  name="is_urgent_safety"
-                  control={repairForm.control}
-                  render={({ field }) => (
-                    <Checkbox
-                      checked={Boolean(field.value)}
-                      onCheckedChange={(v) => field.onChange(v === true)}
-                    />
-                  )}
-                />
-                <span className="font-medium text-foreground">
-                  Urgent Safety / Critical Breakdown Flag
-                </span>
-              </label>
-
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="drw-est">Estimated Cost (PHP)</Label>
@@ -745,7 +671,7 @@ function TicketDispatchDrawerBody({
                       </Button>
                     }
                     title={`Cancel repair ticket ${ticket.ticket_id}?`}
-                    description="Marks this repair ticket and its active appointments as cancelled."
+                    description="Marks this repair ticket as cancelled."
                     confirmLabel="Cancel Ticket"
                     isPending={isPending}
                     onConfirm={handleCancelTicket}

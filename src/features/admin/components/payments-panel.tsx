@@ -52,6 +52,7 @@ import {
   SERVICE_FEE_LABEL,
   getApplianceDisplayName,
   getServiceBookingFeePhp,
+  type ServiceType,
 } from '@/lib/constants'
 import { formatManilaDate, formatPHP, humanizeLabel } from '@/lib/formatters'
 import { getTicketPaymentSummary } from '@/lib/payments'
@@ -207,7 +208,6 @@ export function AdminPaymentsPanel({ initialStatus }: AdminPaymentsPanelProps) {
       ticket_id: '',
       payment_method: 'GCash',
       amount_php: 0,
-      installment_no: null,
       reference_no: '',
       remarks: '',
       verify_immediately: true,
@@ -221,7 +221,6 @@ export function AdminPaymentsPanel({ initialStatus }: AdminPaymentsPanelProps) {
       ticket_id: '',
       payment_method: 'GCash',
       amount_php: 0,
-      installment_no: null,
       reference_no: '',
       remarks: '',
       verify_immediately: true,
@@ -298,10 +297,8 @@ export function AdminPaymentsPanel({ initialStatus }: AdminPaymentsPanelProps) {
 
   function getRefundBreakdown(pay: PaymentDetailView) {
     const linkedRepair = repairsByTicketId[pay.ticket_id]
-    const serviceFee = Number(
-      pay.service_fee_php ||
-      linkedRepair?.service_fee_php ||
-      (pay.service_type ? getServiceBookingFeePhp(pay.service_type) : 0)
+    const serviceFee = getServiceBookingFeePhp(
+      ((linkedRepair?.service_type ?? pay.service_type ?? 'repair') as ServiceType)
     )
     const verifiedTotal = Number(linkedRepair?.verified_paid_php ?? pay.amount_php)
     const refundable =
@@ -556,7 +553,6 @@ export function AdminPaymentsPanel({ initialStatus }: AdminPaymentsPanelProps) {
                               title={pay.reference_no ?? undefined}
                             >
                               {pay.reference_no || 'No ref'}
-                              {pay.installment_no ? ` · Inst #${pay.installment_no}` : ''}
                             </p>
                             {pay.refund_reference_no && (
                               <p
@@ -741,34 +737,16 @@ export function AdminPaymentsPanel({ initialStatus }: AdminPaymentsPanelProps) {
                 </div>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="adm-pay-ref">
-                    Reference No. {selectedMethod !== 'Cash' && <span className="text-destructive">*</span>}
-                  </Label>
-                  <Input id="adm-pay-ref" {...form.register('reference_no')} />
-                  {form.formState.errors.reference_no && (
-                    <p role="alert" className="text-xs text-destructive">
-                      {form.formState.errors.reference_no.message}
-                    </p>
-                  )}
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="adm-pay-inst">Installment No.</Label>
-                  <Input
-                    id="adm-pay-inst"
-                    type="number"
-                    min="1"
-                    {...form.register('installment_no', {
-                      setValueAs: (v) => (v === '' || v === null ? null : Number(v)),
-                    })}
-                  />
-                  {form.formState.errors.installment_no && (
-                    <p role="alert" className="text-xs text-destructive">
-                      {form.formState.errors.installment_no.message}
-                    </p>
-                  )}
-                </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="adm-pay-ref">
+                  Reference No. {selectedMethod !== 'Cash' && <span className="text-destructive">*</span>}
+                </Label>
+                <Input id="adm-pay-ref" {...form.register('reference_no')} />
+                {form.formState.errors.reference_no && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {form.formState.errors.reference_no.message}
+                  </p>
+                )}
               </div>
 
               <div className="space-y-1.5">

@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { useForm, Controller, useWatch } from 'react-hook-form'
+import { useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Laptop, Loader2, Pencil, Plus, Search, ShieldCheck, Trash2, XCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -46,7 +46,6 @@ import {
   APPLIANCE_CATEGORIES,
   REGISTRATION_STATUSES,
   getApplianceDisplayName,
-  getDefaultApplianceIcon,
 } from '@/lib/constants'
 import { formatManilaDate, humanizeLabel } from '@/lib/formatters'
 import type { CustomerApplianceRow } from '@/types/database'
@@ -88,6 +87,7 @@ export function AdminAppliancesPanel({ initialStatus }: AppliancesPanelProps) {
 
   const [dialogOpen, setDialogOpen] = React.useState(false)
   const [editing, setEditing] = React.useState<CustomerApplianceRow | null>(null)
+  const [cannotRecallDate, setCannotRecallDate] = React.useState(false)
   const [isPending, startTransition] = React.useTransition()
 
   const runSearch = React.useCallback(
@@ -171,19 +171,15 @@ export function AdminAppliancesPanel({ initialStatus }: AppliancesPanelProps) {
       model_number: '',
       serial_number: '',
       purchase_date: '',
-      purchase_date_unknown: false,
       registration_status: 'verified',
       notes: '',
     },
   })
 
-  const purchaseDateUnknown = Boolean(
-    useWatch({ control: form.control, name: 'purchase_date_unknown' })
-  )
-
   function openCreate() {
     setEditing(null)
     setSelectedCustomerFallback(null)
+    setCannotRecallDate(false)
     form.reset({
       customer_id: '',
       appliance_name: '',
@@ -192,7 +188,6 @@ export function AdminAppliancesPanel({ initialStatus }: AppliancesPanelProps) {
       model_number: '',
       serial_number: '',
       purchase_date: '',
-      purchase_date_unknown: false,
       registration_status: 'verified',
       notes: '',
     })
@@ -201,6 +196,7 @@ export function AdminAppliancesPanel({ initialStatus }: AppliancesPanelProps) {
 
   function openEdit(item: CustomerApplianceRow) {
     setEditing(item)
+    setCannotRecallDate(!item.purchase_date)
     const owner = ownersById[item.customer_id]
     setSelectedCustomerFallback(
       owner
@@ -219,7 +215,6 @@ export function AdminAppliancesPanel({ initialStatus }: AppliancesPanelProps) {
       model_number: item.model_number,
       serial_number: item.serial_number,
       purchase_date: item.purchase_date ?? '',
-      purchase_date_unknown: Boolean(item.purchase_date_unknown),
       registration_status: item.registration_status,
       notes: item.notes ?? '',
     })
@@ -227,12 +222,9 @@ export function AdminAppliancesPanel({ initialStatus }: AppliancesPanelProps) {
   }
 
   function onSubmit(values: AdminApplianceInput) {
-    const isUnknownDate = Boolean(values.purchase_date_unknown)
     const payload: AdminApplianceInput = {
       ...values,
-      purchase_date: isUnknownDate ? '' : values.purchase_date,
-      purchase_date_unknown: isUnknownDate,
-      icon: getDefaultApplianceIcon(values.category),
+      purchase_date: cannotRecallDate ? '' : values.purchase_date,
     }
     startTransition(async () => {
       const result = await adminUpsertApplianceAction(payload, editing?.appliance_id)
@@ -364,7 +356,7 @@ export function AdminAppliancesPanel({ initialStatus }: AppliancesPanelProps) {
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border bg-primary-tint/35 p-1">
-                          <ApplianceIcon icon={item.icon} category={item.category} className="h-7 w-7" />
+                          <ApplianceIcon category={item.category} className="h-7 w-7" />
                         </div>
                         <div className="min-w-0">
                           <span className="font-mono text-xs font-semibold text-primary">
@@ -378,11 +370,7 @@ export function AdminAppliancesPanel({ initialStatus }: AppliancesPanelProps) {
                           </p>
                           <p className="text-xs text-muted-foreground">
                             SN {item.serial_number} &middot; Purchase:{' '}
-                            {item.purchase_date_unknown
-                              ? 'N/A'
-                              : item.purchase_date
-                                ? formatManilaDate(item.purchase_date)
-                                : 'Not set'}
+                            {item.purchase_date ? formatManilaDate(item.purchase_date) : 'N/A'}
                           </p>
                         </div>
                       </div>
@@ -459,7 +447,7 @@ export function AdminAppliancesPanel({ initialStatus }: AppliancesPanelProps) {
                         <TableCell className="min-w-0">
                           <div className="flex items-center gap-2.5 min-w-0">
                             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-primary-tint/35 p-1">
-                              <ApplianceIcon icon={item.icon} category={item.category} className="h-7 w-7" />
+                              <ApplianceIcon category={item.category} className="h-7 w-7" />
                             </div>
                             <div className="min-w-0 flex-1">
                               <p className="font-semibold text-foreground truncate" title={getApplianceDisplayName(item)}>
@@ -474,11 +462,7 @@ export function AdminAppliancesPanel({ initialStatus }: AppliancesPanelProps) {
                         <TableCell className="min-w-0">
                           <p className="font-mono text-xs truncate" title={item.serial_number}>{item.serial_number}</p>
                           <p className="text-xs text-muted-foreground truncate">
-                            {item.purchase_date_unknown
-                              ? 'N/A'
-                              : item.purchase_date
-                                ? formatManilaDate(item.purchase_date)
-                                : 'No purchase date'}
+                            {item.purchase_date ? formatManilaDate(item.purchase_date) : 'N/A'}
                           </p>
                         </TableCell>
                         <TableCell>
@@ -677,25 +661,19 @@ export function AdminAppliancesPanel({ initialStatus }: AppliancesPanelProps) {
                 <Input
                   id="adm-app-date"
                   type="date"
-                  disabled={purchaseDateUnknown}
+                  disabled={cannotRecallDate}
                   {...form.register('purchase_date')}
                 />
                 <label className="flex items-center gap-2 pt-1 text-xs text-muted-foreground cursor-pointer">
-                  <Controller
-                    name="purchase_date_unknown"
-                    control={form.control}
-                    render={({ field }) => (
-                      <Checkbox
-                        checked={Boolean(field.value)}
-                        onCheckedChange={(v) => {
-                          const checked = v === true
-                          field.onChange(checked)
-                          if (checked) {
-                            form.setValue('purchase_date', '')
-                          }
-                        }}
-                      />
-                    )}
+                  <Checkbox
+                    checked={cannotRecallDate}
+                    onCheckedChange={(v) => {
+                      const checked = v === true
+                      setCannotRecallDate(checked)
+                      if (checked) {
+                        form.setValue('purchase_date', '')
+                      }
+                    }}
                   />
                   <span>Customer cannot recall purchase date (N/A)</span>
                 </label>

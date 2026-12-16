@@ -1,7 +1,6 @@
 'use client'
 
 import type {
-  AppointmentDetailView,
   PaymentDetailView,
   RepairDetailView,
 } from '@/types/database'
@@ -10,7 +9,6 @@ export interface TechnicianPortalCacheData {
   techId?: string
   techDisplayName?: string
   repairs?: RepairDetailView[]
-  appointments?: AppointmentDetailView[]
   payments?: PaymentDetailView[]
 }
 
@@ -47,7 +45,6 @@ export function seedTechnicianCache(patch: TechnicianPortalCacheData): void {
   if (patch.techId !== undefined) next.techId = patch.techId
   if (patch.techDisplayName !== undefined) next.techDisplayName = patch.techDisplayName
   if (patch.repairs !== undefined) next.repairs = patch.repairs
-  if (patch.appointments !== undefined) next.appointments = patch.appointments
   if (patch.payments !== undefined) next.payments = patch.payments
 
   store = next
