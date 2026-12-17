@@ -3,13 +3,11 @@ import Link from 'next/link'
 import {
   ArrowRight,
   CalendarClock,
-  Clock,
   CreditCard,
   Mail,
   MapPin,
   Phone,
   ShieldCheck,
-  Store,
 } from 'lucide-react'
 import { SpindleLogo } from '@/components/shared/spindle-logo'
 import { Button } from '@/components/ui/button'
@@ -170,127 +168,62 @@ export default function LandingPage() {
 
         {/* Supported Service Hubs, Contact Us & Walk-In Details */}
         <section id="service-areas" className="border-t border-border bg-background">
-          <div className="mx-auto max-w-6xl space-y-8 px-4 py-12 sm:px-6 sm:py-16">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-              <div className="max-w-2xl space-y-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-200 bg-primary-tint px-3 py-1 text-xs font-semibold text-primary">
-                  <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Service Network &amp; Hubs</span>
-                </span>
-                <h2 className="font-heading text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-                  Where We Come to You
-                </h2>
-                <p className="text-sm text-muted-foreground">
-                  Dispatch trusted home visits across Metro Manila, Laguna, Cebu, and Davao — or drop by any branch hub below for walk-in assistance.
-                </p>
-              </div>
-              <div className="inline-flex items-center gap-2 self-start rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-semibold text-foreground sm:self-auto">
-                <Clock className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
-                <span>{SUPPORT_CONTACT.walkInHours}</span>
-              </div>
+          <div className="mx-auto max-w-6xl space-y-6 px-4 py-12 sm:px-6 sm:py-16">
+            <div className="max-w-xl space-y-1.5">
+              <h2 className="font-heading text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+                Where We Come to You
+              </h2>
+              <p className="text-sm text-muted-foreground sm:text-base">
+                Home visits and walk-in drop-offs across six service hubs.
+              </p>
             </div>
 
-            <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-              {SERVICE_BRANCH_DETAILS.map((branch) => (
-                <div
-                  key={branch.branch_id}
-                  className="group flex flex-col justify-between gap-3 rounded-2xl border border-border bg-card p-4 shadow-[0_6px_20px_-14px_rgba(20,27,41,0.14)] transition-colors hover:border-primary/45 sm:p-5"
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex rounded-md bg-primary-tint px-2 py-0.5 text-[11px] font-semibold text-primary">
-                        {branch.region}
-                      </span>
-                      <span className="text-[11px] font-medium text-muted-foreground">
-                        Home Visits &middot; Walk-In
-                      </span>
-                    </div>
-                    <h3 className="font-heading text-sm font-bold text-foreground sm:text-base">
+            <div className="overflow-hidden rounded-2xl border border-border bg-border shadow-[0_8px_24px_-12px_rgba(20,27,41,0.08)]">
+              <div className="grid gap-px sm:grid-cols-2 lg:grid-cols-3">
+                {SERVICE_BRANCH_DETAILS.map((branch) => (
+                  <div key={branch.branch_id} className="bg-card p-5">
+                    <p className="text-xs font-semibold text-primary">{branch.region}</p>
+                    <h3 className="mt-1 font-heading text-base font-semibold text-foreground">
                       {branch.branch_name}
                     </h3>
+                    <p className="mt-2 flex items-start gap-1.5 text-sm leading-snug text-muted-foreground">
+                      <MapPin
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <span>{formatBranchWalkInAddress(branch)}</span>
+                    </p>
                   </div>
-
-                  <p className="flex items-start gap-2 border-t border-dashed border-border pt-2.5 text-xs text-muted-foreground">
-                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
-                    <span>{formatBranchWalkInAddress(branch)}</span>
-                  </p>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
 
-            <div className="grid gap-4 md:grid-cols-2">
-              <div className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-[#141B29] p-5 text-[#F8F7F4] shadow-[0_12px_28px_-14px_rgba(20,27,41,0.35)] sm:p-6">
-                <div className="flex items-start gap-3">
-                  <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-500/20 text-teal-300 ring-1 ring-teal-400/30">
-                    <Phone className="h-5 w-5" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-teal-300">
-                      Direct Support Desk
-                    </span>
-                    <h3 className="font-heading text-base font-bold text-white sm:text-lg">
-                      Contact Us
-                    </h3>
-                    <p className="text-sm text-slate-300">
-                      Need help choosing a service, checking parts, or booking by phone? Reach our customer support desk directly.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-5 grid gap-2.5 sm:grid-cols-2">
-                  <a
-                    href={SUPPORT_CONTACT.emailHref}
-                    className="inline-flex min-h-11 items-center gap-2.5 rounded-xl border border-slate-700 bg-slate-900/70 px-3.5 py-2 text-sm font-semibold text-white transition-colors hover:border-teal-400/60 hover:bg-slate-800"
-                  >
-                    <Mail className="h-4 w-4 shrink-0 text-teal-300" aria-hidden="true" />
-                    <span className="truncate">{SUPPORT_CONTACT.email}</span>
-                  </a>
-                  <a
-                    href={SUPPORT_CONTACT.phoneHref}
-                    className="inline-flex min-h-11 items-center gap-2.5 rounded-xl border border-slate-700 bg-slate-900/70 px-3.5 py-2 text-sm font-semibold tabular-nums text-white transition-colors hover:border-teal-400/60 hover:bg-slate-800"
-                  >
-                    <Phone className="h-4 w-4 shrink-0 text-teal-300" aria-hidden="true" />
-                    <span>{SUPPORT_CONTACT.phone}</span>
-                  </a>
-                </div>
+            <div className="flex flex-col gap-4 rounded-2xl border border-slate-800 bg-[#141B29] p-5 text-[#F8F7F4] shadow-[0_12px_28px_-14px_rgba(20,27,41,0.35)] sm:px-7 sm:py-6 lg:flex-row lg:items-center lg:justify-between">
+              <div className="space-y-1">
+                <h3 className="font-heading text-base font-bold text-white sm:text-lg">
+                  Walk-In Counter &amp; Support Desk
+                </h3>
+                <p className="text-sm text-slate-300">
+                  Open <span className="font-semibold text-white">{SUPPORT_CONTACT.walkInHours}</span>{' '}
+                  &middot; Cash, GCash, Maya, QR Ph, Card &amp; Bank Transfer
+                </p>
               </div>
 
-              <div className="flex flex-col justify-between rounded-2xl border border-border bg-card p-5 shadow-[0_8px_24px_-12px_rgba(20,27,41,0.08)] sm:p-6">
-                <div className="flex items-start gap-3">
-                  <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-tint text-primary">
-                    <Store className="h-5 w-5" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-primary">
-                      Counter &amp; Drop-Off
-                    </span>
-                    <h3 className="font-heading text-base font-bold text-foreground sm:text-lg">
-                      Walk-In &amp; Counter Service
-                    </h3>
-                    <p className="text-sm text-muted-foreground">
-                      Prefer to talk in person or bring a smaller unit in? Visit any Spindle service hub above for counter bookings, drop-off diagnostics, or on-site inquiries.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-5 space-y-3 border-t border-dashed border-border pt-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
-                      <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                      <span>Walk-in hours: {SUPPORT_CONTACT.walkInHours}</span>
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {['Cash', 'GCash', 'Maya', 'QR Ph', 'Card', 'Bank Transfer'].map((method) => (
-                      <span
-                        key={method}
-                        className="inline-flex rounded-md border border-border bg-muted/50 px-2 py-0.5 text-[11px] font-medium text-foreground"
-                      >
-                        {method}
-                      </span>
-                    ))}
-                  </div>
-                </div>
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center shrink-0">
+                <a
+                  href={SUPPORT_CONTACT.phoneHref}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-700 bg-slate-900/70 px-4 py-2 text-sm font-semibold tabular-nums text-white transition-colors hover:border-teal-400/60 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-300"
+                >
+                  <Phone className="h-4 w-4 shrink-0 text-teal-300" aria-hidden="true" />
+                  <span>{SUPPORT_CONTACT.phone}</span>
+                </a>
+                <a
+                  href={SUPPORT_CONTACT.emailHref}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-700 bg-slate-900/70 px-4 py-2 text-sm font-semibold text-white transition-colors hover:border-teal-400/60 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-300"
+                >
+                  <Mail className="h-4 w-4 shrink-0 text-teal-300" aria-hidden="true" />
+                  <span>{SUPPORT_CONTACT.email}</span>
+                </a>
               </div>
             </div>
           </div>
