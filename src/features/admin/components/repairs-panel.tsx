@@ -71,7 +71,6 @@ import {
   type TicketSource,
 } from '@/lib/constants'
 import {
-  formatFullName,
   formatManilaDate,
   formatPHP,
   getManilaTodayISO,
@@ -83,19 +82,18 @@ import type {
   CustomerApplianceRow,
   PaymentDetailView,
   RepairDetailView,
-  UserWithRole,
 } from '@/types/database'
 import { adminCreateRepairAction, adminUpdateRepairAction } from '../actions/admin-actions'
 import {
   getCustomerDefaultAddressAction,
   getTicketDispatchContextAction,
-  lookupActiveTechniciansAction,
   lookupCustomerAppliancesAction,
   lookupCustomersAction,
   searchAdminRepairsAction,
   type WorkflowViewTab,
 } from '../actions/admin-query-actions'
 import { adminCreateRepairSchema, type AdminCreateRepairInput } from '../schemas/admin-schemas'
+import { TechnicianSearchSelect } from './technician-search-select'
 import {
   TicketDispatchDrawer,
   type AdminDrawerTab,
@@ -142,27 +140,16 @@ export function AdminRepairsPanel({
   const [customerAppliances, setCustomerAppliances] = React.useState<CustomerApplianceRow[]>([])
   const [customerDefaultAddress, setCustomerDefaultAddress] = React.useState('')
   const [isLoadingAppliances, setIsLoadingAppliances] = React.useState(false)
-  const [technicians, setTechnicians] = React.useState<UserWithRole[]>([])
 
   const [createOpen, setCreateOpen] = React.useState(false)
   const [priorityOverridden, setPriorityOverridden] = React.useState(false)
-  const [drawerTab, setDrawerTab] = React.useState<AdminDrawerTab>('dispatch')
+  const [drawerTab, setDrawerTab] = React.useState<AdminDrawerTab>('manage')
   const [drawerContext, setDrawerContext] = React.useState<{
     ticket: RepairDetailView
     payments: PaymentDetailView[]
     bookedSlots: BookedSlotItem[]
   } | null>(null)
   const [isPending, startTransition] = React.useTransition()
-
-  const ensureTechniciansLoaded = React.useCallback(async () => {
-    if (technicians.length > 0) return
-    try {
-      const list = await lookupActiveTechniciansAction('')
-      setTechnicians(list)
-    } catch {
-      // ignore; drawer still opens
-    }
-  }, [technicians.length])
 
   async function runSearch(
     nextPage = 1,
@@ -214,10 +201,7 @@ export function AdminRepairsPanel({
     async (ticketId: string, tab: AdminDrawerTab) => {
       setDrawerTab(tab)
       try {
-        const [ctx] = await Promise.all([
-          getTicketDispatchContextAction(ticketId),
-          ensureTechniciansLoaded(),
-        ])
+        const ctx = await getTicketDispatchContextAction(ticketId)
         if (ctx.ticket) {
           setDrawerContext({
             ticket: ctx.ticket,
@@ -231,7 +215,7 @@ export function AdminRepairsPanel({
         toast.error('Failed to load ticket workspace.')
       }
     },
-    [ensureTechniciansLoaded]
+    []
   )
 
   React.useEffect(() => {
@@ -259,7 +243,7 @@ export function AdminRepairsPanel({
           setHasSearched(true)
         }
         if (initialTicketId && !cancelled) {
-          await openDrawer(initialTicketId, 'dispatch')
+          await openDrawer(initialTicketId, 'manage')
         }
       } catch {
         if (!cancelled) toast.error('Failed to load repair tickets.')
@@ -373,7 +357,6 @@ export function AdminRepairsPanel({
     setPriorityOverridden(false)
     setCustomerAppliances([])
     setCustomerDefaultAddress('')
-    void ensureTechniciansLoaded()
     createForm.reset({
       customer_id: '',
       appliance_id: '',
@@ -509,7 +492,7 @@ export function AdminRepairsPanel({
         <div>
           <CardTitle>Repairs &amp; Dispatch Board</CardTitle>
           <CardDescription>
-            Unified operations queue for walk-in, phone, and app tickets — filter by date range, prioritize urgent jobs, dispatch technicians, and verify billing.
+            Unified operations queue for walk-in, phone, and app tickets — filter by created date range, prioritize urgent jobs, dispatch technicians, and verify billing.
           </CardDescription>
         </div>
         <Button onClick={openCreate}>
@@ -651,7 +634,7 @@ export function AdminRepairsPanel({
             <div className={cn('flex flex-wrap items-center gap-2', !mobileFiltersOpen && 'hidden lg:flex')}>
               <span className="inline-flex items-center gap-1.5 font-semibold text-muted-foreground mr-1">
                 <CalendarDays className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                <span>Visit Date Range:</span>
+                <span>Created Date Range:</span>
               </span>
 
               <div className="flex flex-wrap items-center gap-1.5">
@@ -659,7 +642,7 @@ export function AdminRepairsPanel({
                   type="date"
                   value={dateFrom}
                   onChange={(e) => setDateFrom(e.target.value)}
-                  aria-label="Filter start date"
+                  aria-label="Filter created start date"
                   className="h-9 w-36 bg-card text-xs"
                 />
                 <span className="text-muted-foreground">to</span>
@@ -667,7 +650,7 @@ export function AdminRepairsPanel({
                   type="date"
                   value={dateTo}
                   onChange={(e) => setDateTo(e.target.value)}
-                  aria-label="Filter end date"
+                  aria-label="Filter created end date"
                   className="h-9 w-36 bg-card text-xs"
                 />
               </div>
@@ -703,13 +686,13 @@ export function AdminRepairsPanel({
           <EmptyState
             icon={Wrench}
             title="Search repair tickets"
-            description="Select a date range, status, priority, channel, or branch — or leave filters blank and click Search to load tickets."
+            description="Select a created date range, status, priority, channel, or branch — or leave filters blank and click Search to load tickets."
           />
         ) : rows.length === 0 ? (
           <EmptyState
             icon={Search}
             title="No matching tickets"
-            description="Try adjusting your date range, workflow tab, or search keywords."
+            description="Try adjusting your created date range, workflow tab, or search keywords."
           />
         ) : (
           <>
@@ -745,6 +728,9 @@ export function AdminRepairsPanel({
                         {formatManilaDate(visitDate)}
                         {timeSlot ? ` · ${timeSlot}` : ''}
                       </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Created {formatManilaDate(t.created_at)}
+                      </p>
                       <p>
                         Tech:{' '}
                         {t.technician_first_name
@@ -766,7 +752,7 @@ export function AdminRepairsPanel({
                         type="button"
                         size="sm"
                         variant={t.technician_id ? 'outline' : 'default'}
-                        onClick={() => void openDrawer(t.ticket_id, t.technician_id ? 'repair' : 'dispatch')}
+                        onClick={() => void openDrawer(t.ticket_id, 'manage')}
                       >
                         <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{t.technician_id ? 'Manage' : 'Dispatch'}</span>
@@ -812,6 +798,9 @@ export function AdminRepairsPanel({
                               {timeSlot}
                             </p>
                           )}
+                          <p className="text-[10px] text-muted-foreground truncate">
+                            Created {formatManilaDate(t.created_at)}
+                          </p>
                         </TableCell>
                         <TableCell className="px-2 py-2.5 min-w-0">
                           <p
@@ -854,7 +843,7 @@ export function AdminRepairsPanel({
                               size="sm"
                               variant="outline"
                               disabled={t.status === 'cancelled' || t.status === 'completed'}
-                              onClick={() => void openDrawer(t.ticket_id, 'dispatch')}
+                              onClick={() => void openDrawer(t.ticket_id, 'manage')}
                               className="h-7 px-2 text-xs border-amber-300 bg-amber-50/70 text-amber-900 hover:bg-amber-100"
                             >
                               <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
@@ -881,7 +870,7 @@ export function AdminRepairsPanel({
                               type="button"
                               size="sm"
                               variant="outline"
-                              onClick={() => void openDrawer(t.ticket_id, 'dispatch')}
+                              onClick={() => void openDrawer(t.ticket_id, 'manage')}
                               className="h-8 px-2 text-xs"
                             >
                               <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1130,7 +1119,7 @@ export function AdminRepairsPanel({
             </div>
 
             {/* Schedule & Optional Immediate Dispatch */}
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="adm-r-date">Scheduled Date</Label>
                 <Input
@@ -1163,28 +1152,20 @@ export function AdminRepairsPanel({
                 />
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 sm:col-span-2">
                 <Label htmlFor="adm-r-tech">Dispatch Technician</Label>
                 <Controller
                   name="technician_id"
                   control={createForm.control}
                   render={({ field }) => (
-                    <Select
-                      value={field.value || '__unassigned__'}
-                      onValueChange={(v) => field.onChange(v === '__unassigned__' ? '' : v)}
-                    >
-                      <SelectTrigger id="adm-r-tech">
-                        <SelectValue placeholder="Leave unassigned" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="__unassigned__">Leave unassigned (Queue)</SelectItem>
-                        {technicians.map((tech) => (
-                          <SelectItem key={tech.user_id} value={tech.user_id}>
-                            {formatFullName(tech)} ({tech.branch_location || 'Unassigned'})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <TechnicianSearchSelect
+                      id="adm-r-tech"
+                      value={field.value ?? ''}
+                      onValueChange={field.onChange}
+                      allowUnassigned
+                      placeholder="Leave unassigned (Queue)"
+                      ariaLabel="Dispatch Technician"
+                    />
                   )}
                 />
               </div>
@@ -1419,7 +1400,6 @@ export function AdminRepairsPanel({
       <TicketDispatchDrawer
         ticket={drawerContext?.ticket ?? null}
         payments={drawerContext?.payments ?? []}
-        technicians={technicians}
         bookedSlots={drawerContext?.bookedSlots ?? []}
         open={Boolean(drawerContext?.ticket)}
         initialTab={drawerTab}

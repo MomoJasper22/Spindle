@@ -211,6 +211,23 @@ export const adminUpdateRepairSchema = z.object({
 
 export type AdminUpdateRepairInput = z.infer<typeof adminUpdateRepairSchema>
 
+export const adminSaveTicketWorkspaceSchema = z.object({
+  ticket_id: z.string().trim().min(1, 'Ticket ID is required.'),
+  technician_id: z.string().trim().optional().or(z.literal('')),
+  scheduled_date: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Select a valid date.'),
+  time_slot: z.enum(TIME_SLOTS),
+  branch_name: z.enum(SERVICE_BRANCHES).optional(),
+  remarks: z.string().trim().max(500).optional().or(z.literal('')),
+  status: z.enum(REPAIR_STATUSES),
+  priority: z.enum(REPAIR_PRIORITIES),
+  ticket_source: z.enum(TICKET_SOURCES).optional(),
+  diagnostic_notes: z.string().trim().max(2000).optional().or(z.literal('')),
+  estimated_cost_php: z.number().min(0).max(1000000),
+  final_cost_php: z.number().min(0).max(1000000).nullable(),
+})
+
+export type AdminSaveTicketWorkspaceInput = z.infer<typeof adminSaveTicketWorkspaceSchema>
+
 export const adminRecordPaymentSchema = z
   .object({
     ticket_id: z.string().trim().min(1, 'Select a ticket.'),
@@ -268,3 +285,21 @@ export const adminProcessRefundSchema = z
   })
 
 export type AdminProcessRefundInput = z.infer<typeof adminProcessRefundSchema>
+
+export const adminUpdatePaymentDetailsSchema = z
+  .object({
+    payment_id: z.string().trim().min(1, 'Payment ID is required.'),
+    payment_method: z.enum(PAYMENT_METHODS),
+    reference_no: z.string().trim().max(100).optional().or(z.literal('')),
+  })
+  .superRefine((data, ctx) => {
+    if (data.payment_method !== 'Cash' && !data.reference_no?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['reference_no'],
+        message: 'Reference number is required for non-cash payments.',
+      })
+    }
+  })
+
+export type AdminUpdatePaymentDetailsInput = z.infer<typeof adminUpdatePaymentDetailsSchema>

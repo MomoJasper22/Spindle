@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   CreditCard,
   Loader2,
+  Pencil,
   Plus,
   RotateCcw,
   Search,
@@ -52,6 +53,7 @@ import {
   SERVICE_FEE_LABEL,
   getApplianceDisplayName,
   getServiceBookingFeePhp,
+  type PaymentMethod,
   type ServiceType,
 } from '@/lib/constants'
 import { formatManilaDate, formatPHP, humanizeLabel } from '@/lib/formatters'
@@ -61,6 +63,7 @@ import {
   adminCancelPaymentAction,
   adminProcessRefundAction,
   adminRecordPaymentAction,
+  adminUpdatePaymentDetailsAction,
   adminVerifyPaymentAction,
 } from '../actions/admin-actions'
 import {
@@ -70,7 +73,9 @@ import {
 } from '../actions/admin-query-actions'
 import {
   adminRecordPaymentSchema,
+  adminUpdatePaymentDetailsSchema,
   type AdminRecordPaymentInput,
+  type AdminUpdatePaymentDetailsInput,
 } from '../schemas/admin-schemas'
 
 interface AdminPaymentsPanelProps {
@@ -86,6 +91,14 @@ const LEDGER_STATUS_OPTIONS = [
   'refunded',
   'cancelled',
 ] as const
+
+function canEditPaymentDetails(pay: PaymentDetailView): boolean {
+  return (
+    !['cancelled', 'refunded'].includes(pay.payment_status) &&
+    !pay.paymongo_checkout_id &&
+    !pay.paymongo_payment_id
+  )
+}
 
 export function AdminPaymentsPanel({ initialStatus }: AdminPaymentsPanelProps) {
   const [search, setSearch] = React.useState('')
@@ -106,6 +119,7 @@ export function AdminPaymentsPanel({ initialStatus }: AdminPaymentsPanelProps) {
   const [isSearchingTickets, setIsSearchingTickets] = React.useState(false)
 
   const [recordOpen, setRecordOpen] = React.useState(false)
+  const [editTarget, setEditTarget] = React.useState<PaymentDetailView | null>(null)
   const [refundTarget, setRefundTarget] = React.useState<PaymentDetailView | null>(null)
   const [usePayMongoRefund, setUsePayMongoRefund] = React.useState(false)
   const [refundRefInput, setRefundRefInput] = React.useState('')
@@ -215,6 +229,43 @@ export function AdminPaymentsPanel({ initialStatus }: AdminPaymentsPanelProps) {
   })
 
   const selectedMethod = useWatch({ control: form.control, name: 'payment_method' })
+
+  const editForm = useForm<AdminUpdatePaymentDetailsInput>({
+    resolver: zodResolver(adminUpdatePaymentDetailsSchema),
+    mode: 'onBlur',
+    defaultValues: {
+      payment_id: '',
+      payment_method: 'Cash',
+      reference_no: '',
+    },
+  })
+
+  const selectedEditMethod = useWatch({ control: editForm.control, name: 'payment_method' })
+
+  function openEditModal(pay: PaymentDetailView) {
+    const defaultMethod = (PAYMENT_METHODS as readonly string[]).includes(pay.payment_method ?? '')
+      ? (pay.payment_method as PaymentMethod)
+      : 'Cash'
+    editForm.reset({
+      payment_id: pay.payment_id,
+      payment_method: defaultMethod,
+      reference_no: pay.reference_no ?? '',
+    })
+    setEditTarget(pay)
+  }
+
+  function onEditSubmit(values: AdminUpdatePaymentDetailsInput) {
+    startTransition(async () => {
+      const result = await adminUpdatePaymentDetailsAction(values)
+      if (result.success) {
+        setEditTarget(null)
+        toast.success(result.message)
+        if (hasSearched) await runSearch(page)
+      } else {
+        toast.error(result.error)
+      }
+    })
+  }
 
   function openRecordModal() {
     form.reset({
@@ -468,6 +519,19 @@ export function AdminPaymentsPanel({ initialStatus }: AdminPaymentsPanelProps) {
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-xs text-muted-foreground">
                         <span>{formatManilaDate(pay.payment_date)}</span>
                         <div className="inline-flex items-center gap-1.5">
+                          {canEditPaymentDetails(pay) && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={isPending}
+                              onClick={() => openEditModal(pay)}
+                              aria-label={`Edit payment method and reference number for ${pay.payment_id}`}
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Edit</span>
+                            </Button>
+                          )}
                           {pay.payment_status === 'pending_verification' && (
                             <Button
                               type="button"
@@ -521,13 +585,13 @@ export function AdminPaymentsPanel({ initialStatus }: AdminPaymentsPanelProps) {
                 <Table regionLabel="Master PHP payment ledger" className="table-fixed w-full">
                   <TableHeader>
                     <TableRow>
-                      <TableHead className="w-[13%] px-2.5">Payment ID</TableHead>
-                      <TableHead className="w-[21%] px-2.5">Ticket &amp; Customer</TableHead>
-                      <TableHead className="w-[17%] px-2.5">Method &amp; Ref No.</TableHead>
-                      <TableHead className="w-[13%] px-2.5">Amount</TableHead>
-                      <TableHead className="w-[14%] px-2.5">Collected / Date</TableHead>
-                      <TableHead className="w-[11%] px-2.5">Status</TableHead>
-                      <TableHead className="w-[11%] px-2.5 text-right">Actions</TableHead>
+                      <TableHead className="w-[11%] px-2.5">Payment ID</TableHead>
+                      <TableHead className="w-[20%] px-2.5">Ticket &amp; Customer</TableHead>
+                      <TableHead className="w-[16%] px-2.5">Method &amp; Ref No.</TableHead>
+                      <TableHead className="w-[11%] px-2.5">Amount</TableHead>
+                      <TableHead className="w-[12%] px-2.5">Collected / Date</TableHead>
+                      <TableHead className="w-[14%] px-2.5">Status</TableHead>
+                      <TableHead className="w-[16%] px-2.5 text-right">Actions</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -586,16 +650,33 @@ export function AdminPaymentsPanel({ initialStatus }: AdminPaymentsPanelProps) {
                             </p>
                             <p className="truncate">{formatManilaDate(pay.payment_date)}</p>
                           </TableCell>
-                          <TableCell className="px-2.5 py-3">
-                            <StatusBadge status={pay.payment_status} />
+                          <TableCell className="px-2.5 py-3 min-w-0">
+                            <StatusBadge
+                              status={pay.payment_status}
+                              className="max-w-full whitespace-normal text-left leading-tight"
+                            />
                           </TableCell>
                           <TableCell className="px-2.5 py-3 text-right">
-                            <div className="inline-flex items-center justify-end gap-1">
+                            <div className="flex flex-wrap items-center justify-end gap-1">
+                              {canEditPaymentDetails(pay) && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-8 w-8 p-0"
+                                  disabled={isPending}
+                                  onClick={() => openEditModal(pay)}
+                                  aria-label={`Edit payment method and reference number for ${pay.payment_id}`}
+                                >
+                                  <Pencil className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                                </Button>
+                              )}
                               {pay.payment_status === 'pending_verification' && (
                                 <Button
                                   type="button"
                                   size="sm"
                                   variant="secondary"
+                                  className="h-8 px-2 text-xs"
                                   disabled={isPending}
                                   onClick={() => handleVerify(pay)}
                                 >
@@ -608,6 +689,7 @@ export function AdminPaymentsPanel({ initialStatus }: AdminPaymentsPanelProps) {
                                   type="button"
                                   size="sm"
                                   variant="outline"
+                                  className="h-8 px-2 text-xs"
                                   onClick={() => openRefundModal(pay)}
                                 >
                                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -621,6 +703,7 @@ export function AdminPaymentsPanel({ initialStatus }: AdminPaymentsPanelProps) {
                                       type="button"
                                       size="sm"
                                       variant="ghost"
+                                      className="h-8 w-8 p-0"
                                       aria-label={`Cancel payment ${pay.payment_id}`}
                                     >
                                       <XCircle className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
@@ -775,6 +858,86 @@ export function AdminPaymentsPanel({ initialStatus }: AdminPaymentsPanelProps) {
                 <Button type="submit" disabled={isPending}>
                   {isPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                   <span>Save Payment</span>
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+
+        {/* Edit Payment Method & Reference Dialog */}
+        <Dialog
+          open={Boolean(editTarget)}
+          onOpenChange={(open) => {
+            if (!open) setEditTarget(null)
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Edit Payment Method &amp; Ref No.</DialogTitle>
+              <DialogDescription>
+                {editTarget
+                  ? `${editTarget.payment_id} · ${editTarget.ticket_id} · ${formatPHP(editTarget.amount_php)}`
+                  : 'Update payment method and reference number for this manual entry.'}
+              </DialogDescription>
+            </DialogHeader>
+
+            <form onSubmit={editForm.handleSubmit(onEditSubmit)} className="space-y-4" noValidate>
+              <div className="space-y-1.5">
+                <Label htmlFor="adm-edit-pay-method">Payment Method</Label>
+                <Controller
+                  name="payment_method"
+                  control={editForm.control}
+                  render={({ field }) => (
+                    <Select value={field.value} onValueChange={field.onChange}>
+                      <SelectTrigger id="adm-edit-pay-method">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {PAYMENT_METHODS.map((m) => (
+                          <SelectItem key={m} value={m}>
+                            {m}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                />
+                {editForm.formState.errors.payment_method && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {editForm.formState.errors.payment_method.message}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="adm-edit-pay-ref">
+                  Reference No.{' '}
+                  {selectedEditMethod !== 'Cash' && <span className="text-destructive">*</span>}
+                </Label>
+                <Input
+                  id="adm-edit-pay-ref"
+                  placeholder={selectedEditMethod === 'Cash' ? 'Optional for Cash' : 'Enter transaction reference'}
+                  {...editForm.register('reference_no')}
+                />
+                {editForm.formState.errors.reference_no && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {editForm.formState.errors.reference_no.message}
+                  </p>
+                )}
+              </div>
+
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isPending}
+                  onClick={() => setEditTarget(null)}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={isPending}>
+                  {isPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                  <span>Save Changes</span>
                 </Button>
               </DialogFooter>
             </form>

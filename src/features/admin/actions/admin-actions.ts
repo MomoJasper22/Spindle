@@ -28,8 +28,10 @@ import {
   adminProcessRefundSchema,
   adminProfileSchema,
   adminRecordPaymentSchema,
+  adminSaveTicketWorkspaceSchema,
   adminTechProfileSchema,
   adminUpdateAppointmentSchema,
+  adminUpdatePaymentDetailsSchema,
   adminUpdateRepairSchema,
   adminUpdateUserSchema,
   type AdminApplianceInput,
@@ -39,8 +41,10 @@ import {
   type AdminProcessRefundInput,
   type AdminProfileInput,
   type AdminRecordPaymentInput,
+  type AdminSaveTicketWorkspaceInput,
   type AdminTechProfileInput,
   type AdminUpdateAppointmentInput,
+  type AdminUpdatePaymentDetailsInput,
   type AdminUpdateRepairInput,
   type AdminUpdateUserInput,
 } from '../schemas/admin-schemas'
@@ -1080,6 +1084,195 @@ export async function adminUpdateAppointmentAction(
   return { success: true, message: `Schedule details for ${parsed.data.ticket_id} updated.` }
 }
 
+export async function adminSaveTicketWorkspaceAction(
+  input: AdminSaveTicketWorkspaceInput
+): Promise<AdminActionResult> {
+  const adminProfile = await requireAdminFeature('repairs')
+  const parsed = adminSaveTicketWorkspaceSchema.safeParse(input)
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message ?? 'Invalid ticket changes.' }
+  }
+
+  const supabase = await createClient()
+  const { data: existing, error: fetchErr } = await supabase
+    .from('v_repair_details')
+    .select(
+      'ticket_id, customer_id, technician_id, status, priority, ticket_source, scheduled_date, time_slot, branch_name, remarks, diagnostic_notes, estimated_cost_php, final_cost_php, completed_at, verified_paid_php'
+    )
+    .eq('ticket_id', parsed.data.ticket_id)
+    .maybeSingle()
+
+  if (fetchErr || !existing) {
+    return { success: false, error: 'Repair ticket not found.' }
+  }
+  if (existing.status === 'awaiting_deposit') {
+    return { success: false, error: 'Unpaid checkout drafts cannot be modified.' }
+  }
+
+  const isClosed = existing.status === 'completed' || existing.status === 'cancelled'
+  const nextTechId = parsed.data.technician_id?.trim() || null
+  const targetDate = parsed.data.scheduled_date
+  const targetSlot = parsed.data.time_slot
+  let didRunAssignRpc = false
+
+  if (
+    !isClosed &&
+    parsed.data.status !== 'cancelled' &&
+    nextTechId &&
+    (nextTechId !== existing.technician_id ||
+      targetDate !== existing.scheduled_date ||
+      targetSlot !== existing.time_slot)
+  ) {
+    const { error: assignError } = await supabase.rpc('rpc_assign_technician_and_confirm_slot', {
+      p_ticket_id: parsed.data.ticket_id,
+      p_technician_id: nextTechId,
+      p_scheduled_date: targetDate,
+      p_time_slot: targetSlot,
+    })
+
+    if (assignError) {
+      await logServerError({
+        source: 'adminSaveTicketWorkspaceAction',
+        error: assignError,
+        userId: adminProfile.user_id,
+        context: { ticketId: parsed.data.ticket_id, technicianId: nextTechId },
+      })
+      return { success: false, error: formatAppError(assignError) }
+    }
+    didRunAssignRpc = true
+  }
+
+  const verifiedPaidPhp = Number(existing.verified_paid_php ?? 0)
+  const finalCostPhp = parsed.data.final_cost_php
+
+  let effectiveStatus = parsed.data.status
+  if (
+    !isClosed &&
+    effectiveStatus !== 'cancelled' &&
+    nextTechId &&
+    (existing.status === 'pending' || existing.status === 'confirmed') &&
+    parsed.data.status === existing.status
+  ) {
+    effectiveStatus = 'assigned'
+  }
+
+  const autoCompletedFromDeposit =
+    effectiveStatus === 'awaiting_payment' &&
+    finalCostPhp !== null &&
+    finalCostPhp > 0 &&
+    verifiedPaidPhp >= finalCostPhp
+
+  if (autoCompletedFromDeposit) {
+    effectiveStatus = 'completed'
+  }
+
+  const scheduleFields = isClosed
+    ? {}
+    : {
+        technician_id: nextTechId,
+        scheduled_date: targetDate,
+        time_slot: targetSlot,
+        ...(parsed.data.branch_name ? { branch_name: parsed.data.branch_name } : {}),
+        remarks: parsed.data.remarks || null,
+      }
+
+  const { error: updateError } = await supabase
+    .from('repair')
+    .update({
+      ...scheduleFields,
+      status: effectiveStatus,
+      priority: parsed.data.priority,
+      ...(parsed.data.ticket_source ? { ticket_source: parsed.data.ticket_source } : {}),
+      diagnostic_notes: parsed.data.diagnostic_notes || null,
+      estimated_cost_php: parsed.data.estimated_cost_php,
+      final_cost_php: finalCostPhp,
+      completed_at:
+        effectiveStatus === 'completed'
+          ? (existing.completed_at ?? new Date().toISOString())
+          : null,
+    })
+    .eq('ticket_id', parsed.data.ticket_id)
+
+  if (updateError) {
+    await logServerError({
+      source: 'adminSaveTicketWorkspaceAction',
+      error: updateError,
+      userId: adminProfile.user_id,
+      context: { ticketId: parsed.data.ticket_id },
+    })
+    return { success: false, error: formatAppError(updateError) }
+  }
+
+  const repairMetaChanged =
+    effectiveStatus !== existing.status ||
+    parsed.data.priority !== existing.priority ||
+    (parsed.data.ticket_source && parsed.data.ticket_source !== existing.ticket_source) ||
+    (parsed.data.diagnostic_notes || null) !== (existing.diagnostic_notes || null) ||
+    Number(parsed.data.estimated_cost_php) !== Number(existing.estimated_cost_php ?? 0) ||
+    (finalCostPhp ?? null) !== (existing.final_cost_php !== null ? Number(existing.final_cost_php) : null)
+
+  const scheduleMetaChanged =
+    !isClosed &&
+    (targetDate !== existing.scheduled_date ||
+      targetSlot !== existing.time_slot ||
+      (parsed.data.branch_name && parsed.data.branch_name !== existing.branch_name) ||
+      (parsed.data.remarks || null) !== (existing.remarks || null))
+
+  const notificationsToSend = []
+  const statusAssignedOnlyByRpc =
+    didRunAssignRpc &&
+    (existing.status === 'pending' || existing.status === 'confirmed') &&
+    effectiveStatus === 'assigned' &&
+    !repairMetaChanged &&
+    !scheduleMetaChanged
+
+  if (!statusAssignedOnlyByRpc && (repairMetaChanged || (!didRunAssignRpc && scheduleMetaChanged))) {
+    const activeTechId = isClosed ? existing.technician_id : nextTechId
+    if (existing.customer_id) {
+      notificationsToSend.push({
+        recipient_id: existing.customer_id,
+        type: repairMetaChanged ? 'ticket_updated' : 'appointment_updated',
+        severity:
+          effectiveStatus === 'completed'
+            ? ('success' as const)
+            : effectiveStatus === 'cancelled'
+              ? ('warning' as const)
+              : ('info' as const),
+        title: `Ticket ${parsed.data.ticket_id} Updated`,
+        message: `Status is now ${effectiveStatus.replace('_', ' ')}${!isClosed ? ` · Visit: ${targetDate} (${targetSlot})` : ''}${finalCostPhp !== null ? ` · Final bill PHP ${finalCostPhp.toLocaleString('en-PH', { minimumFractionDigits: 2 })}` : ''}.`,
+        entity_type: 'repair' as const,
+        entity_id: parsed.data.ticket_id,
+        action_url: `/customer/bookings/${parsed.data.ticket_id}`,
+      })
+    }
+    if (activeTechId) {
+      notificationsToSend.push({
+        recipient_id: activeTechId,
+        type: repairMetaChanged ? 'ticket_updated' : 'appointment_updated',
+        severity: parsed.data.priority === 'urgent' ? ('warning' as const) : ('info' as const),
+        title: `Ticket ${parsed.data.ticket_id} Updated`,
+        message: `Admin updated ticket to ${effectiveStatus.replace('_', ' ')} (${parsed.data.priority} priority)${!isClosed ? ` · ${targetDate} ${targetSlot}` : ''}.`,
+        entity_type: 'repair' as const,
+        entity_id: parsed.data.ticket_id,
+        action_url: `/technician/jobs?ticket=${parsed.data.ticket_id}`,
+      })
+    }
+  }
+  await dispatchNotifications(notificationsToSend)
+
+  revalidateTicketCrossPortalTags({
+    customerId: existing.customer_id,
+    technicianIds: [existing.technician_id, nextTechId],
+  })
+
+  return {
+    success: true,
+    message: autoCompletedFromDeposit
+      ? `Final cost is already settled by verified payments — ticket ${parsed.data.ticket_id} marked Completed!`
+      : `Saved changes for ticket ${parsed.data.ticket_id}.`,
+  }
+}
+
 export async function adminVerifyPaymentAction(
   ticketId: string,
   paymentId: string,
@@ -1255,6 +1448,83 @@ export async function adminCancelPaymentAction(
     includePayments: true,
   })
   return { success: true, message: `Payment ${paymentId} cancelled.` }
+}
+
+export async function adminUpdatePaymentDetailsAction(
+  input: AdminUpdatePaymentDetailsInput
+): Promise<AdminActionResult> {
+  const adminProfile = await requireAdminFeature('payments')
+  const parsed = adminUpdatePaymentDetailsSchema.safeParse(input)
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message ?? 'Invalid payment details.' }
+  }
+
+  const supabase = await createClient()
+  const { data: existing, error: fetchErr } = await supabase
+    .from('payments')
+    .select('payment_id, ticket_id, payment_status, paymongo_checkout_id, paymongo_payment_id')
+    .eq('payment_id', parsed.data.payment_id)
+    .maybeSingle()
+
+  if (fetchErr || !existing) {
+    return { success: false, error: `Payment ${parsed.data.payment_id} not found.` }
+  }
+
+  if (existing.payment_status === 'cancelled' || existing.payment_status === 'refunded') {
+    return {
+      success: false,
+      error: `Cannot edit a ${existing.payment_status} payment entry.`,
+    }
+  }
+
+  if (existing.paymongo_checkout_id || existing.paymongo_payment_id) {
+    return {
+      success: false,
+      error: 'PayMongo-verified online payments cannot be edited manually.',
+    }
+  }
+
+  const cleanRef = parsed.data.reference_no?.trim() || null
+  const { error: updateErr } = await supabase
+    .from('payments')
+    .update({
+      payment_method: parsed.data.payment_method,
+      reference_no: cleanRef,
+    })
+    .eq('payment_id', parsed.data.payment_id)
+
+  if (updateErr) {
+    if (updateErr.code === '23505') {
+      return {
+        success: false,
+        error: 'Another active payment on this ticket already uses that reference number.',
+      }
+    }
+    await logServerError({
+      source: 'adminUpdatePaymentDetailsAction',
+      error: updateErr,
+      userId: adminProfile.user_id,
+      context: { paymentId: parsed.data.payment_id },
+    })
+    return { success: false, error: formatAppError(updateErr) }
+  }
+
+  const { data: repairInfo } = await supabase
+    .from('repair')
+    .select('customer_id, technician_id')
+    .eq('ticket_id', existing.ticket_id)
+    .maybeSingle()
+
+  revalidateTicketCrossPortalTags({
+    customerId: repairInfo?.customer_id,
+    technicianIds: [repairInfo?.technician_id],
+    includePayments: true,
+  })
+
+  return {
+    success: true,
+    message: `Updated payment method and reference number for ${parsed.data.payment_id}.`,
+  }
 }
 
 export async function updateAdminProfileAction(

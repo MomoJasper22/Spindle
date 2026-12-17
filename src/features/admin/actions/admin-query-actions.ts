@@ -476,10 +476,10 @@ export async function searchAdminRepairsAction(
     )
   }
   if (params.dateFrom) {
-    builder = builder.gte('scheduled_date', params.dateFrom)
+    builder = builder.gte('created_at', `${params.dateFrom}T00:00:00+08:00`)
   }
   if (params.dateTo) {
-    builder = builder.lte('scheduled_date', params.dateTo)
+    builder = builder.lte('created_at', `${params.dateTo}T23:59:59.999+08:00`)
   }
 
   for (const token of tokenizeSearch(params.query)) {
@@ -489,7 +489,6 @@ export async function searchAdminRepairsAction(
   }
 
   const { data, count } = await builder
-    .order('scheduled_date', { ascending: false })
     .order('created_at', { ascending: false })
     .range(from, to)
 
@@ -1042,7 +1041,15 @@ export async function lookupCustomerAppliancesAction(
   return (data ?? []) as CustomerApplianceRow[]
 }
 
-export async function lookupActiveTechniciansAction(query = ''): Promise<UserWithRole[]> {
+export interface LookupTechniciansFilters {
+  branch?: string
+  specialization?: string
+}
+
+export async function lookupActiveTechniciansAction(
+  query = '',
+  filters?: LookupTechniciansFilters
+): Promise<UserWithRole[]> {
   const adminProfile = await requireRole('admin')
   if (
     !hasAdminPermission(adminProfile, 'repairs') &&
@@ -1058,6 +1065,13 @@ export async function lookupActiveTechniciansAction(query = ''): Promise<UserWit
     .eq('user_type', 'technician')
     .eq('is_active', true)
     .limit(30)
+
+  if (filters?.branch) {
+    builder = builder.eq('branch_location', filters.branch)
+  }
+  if (filters?.specialization) {
+    builder = builder.overlaps('specializations', [filters.specialization])
+  }
 
   for (const token of tokenizeSearch(query)) {
     builder = builder.or(

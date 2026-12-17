@@ -13,8 +13,7 @@ import {
   Receipt,
   RotateCcw,
   Save,
-  UserCheck,
-  Wrench,
+  SlidersHorizontal,
   XCircle,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -37,6 +36,7 @@ import {
 } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import { ConfirmationDialog } from '@/components/shared/confirmation-dialog'
+import { type ComboboxOption } from '@/components/shared/searchable-combobox'
 import { toast } from '@/lib/toast'
 import { StatusBadge, TicketSourceBadge } from '@/components/shared/status-badge'
 import {
@@ -54,7 +54,6 @@ import {
 } from '@/lib/constants'
 import {
   formatAddress,
-  formatFullName,
   formatManilaDate,
   formatPHPhone,
   formatPHP,
@@ -64,29 +63,25 @@ import {
 import { getTicketPaymentSummary } from '@/lib/payments'
 import { PRIORITY_DEFINITIONS, computeRecommendedPriority } from '@/lib/priority'
 import { cn } from '@/lib/utils'
-import type {
-  PaymentDetailView,
-  RepairDetailView,
-  UserWithRole,
-} from '@/types/database'
+import type { PaymentDetailView, RepairDetailView } from '@/types/database'
 import {
-  adminAssignTechnicianAction,
   adminCancelPaymentAction,
   adminRecordPaymentAction,
   adminRequestRefundAction,
-  adminUpdateAppointmentAction,
+  adminSaveTicketWorkspaceAction,
   adminUpdateRepairAction,
   adminVerifyPaymentAction,
 } from '../actions/admin-actions'
 import { getBookedSlotsForDateAction } from '../actions/admin-query-actions'
 import {
   adminRecordPaymentSchema,
-  adminUpdateRepairSchema,
+  adminSaveTicketWorkspaceSchema,
   type AdminRecordPaymentInput,
-  type AdminUpdateRepairInput,
+  type AdminSaveTicketWorkspaceInput,
 } from '../schemas/admin-schemas'
+import { TechnicianSearchSelect } from './technician-search-select'
 
-export type AdminDrawerTab = 'dispatch' | 'repair' | 'billing'
+export type AdminDrawerTab = 'manage' | 'billing'
 
 export interface BookedSlotItem {
   technician_id: string
@@ -97,7 +92,6 @@ export interface BookedSlotItem {
 interface TicketDispatchDrawerProps {
   ticket: RepairDetailView | null
   payments: PaymentDetailView[]
-  technicians: UserWithRole[]
   bookedSlots: BookedSlotItem[]
   open: boolean
   initialTab?: AdminDrawerTab
@@ -109,7 +103,7 @@ export function TicketDispatchDrawer(props: TicketDispatchDrawerProps) {
   if (!props.ticket) return null
   return (
     <TicketDispatchDrawerBody
-      key={`${props.ticket.ticket_id}:${props.initialTab ?? 'dispatch'}`}
+      key={`${props.ticket.ticket_id}:${props.initialTab ?? 'manage'}`}
       {...props}
       ticket={props.ticket}
     />
@@ -123,10 +117,9 @@ interface TicketDispatchDrawerBodyProps extends TicketDispatchDrawerProps {
 function TicketDispatchDrawerBody({
   ticket,
   payments,
-  technicians,
   bookedSlots,
   open,
-  initialTab = 'dispatch',
+  initialTab = 'manage',
   onOpenChange,
   onMutated,
 }: TicketDispatchDrawerBodyProps) {
@@ -134,26 +127,23 @@ function TicketDispatchDrawerBody({
   const [isPending, startTransition] = React.useTransition()
   const [dateBookedSlots, setDateBookedSlots] = React.useState<BookedSlotItem[]>(bookedSlots)
 
-  // Dispatch form local state initialized directly from props
-  const [selectedTechId, setSelectedTechId] = React.useState(
-    () => ticket.technician_id ?? technicians[0]?.user_id ?? ''
-  )
-  const [selectedDate, setSelectedDate] = React.useState(() => ticket.scheduled_date)
-  const [selectedSlot, setSelectedSlot] = React.useState<TimeSlot>(
-    () => (ticket.time_slot ?? TIME_SLOTS[0]) as TimeSlot
-  )
-  const [aptRemarks, setAptRemarks] = React.useState(() => ticket.remarks ?? '')
-  const [aptBranch, setAptBranch] = React.useState(
-    () => ticket.branch_name ?? ticket.customer_branch ?? SERVICE_BRANCHES[0]
-  )
-
   const initialSummary = getTicketPaymentSummary(ticket)
+  const defaultBranch = (SERVICE_BRANCHES as readonly string[]).includes(
+    ticket.branch_name ?? ticket.customer_branch ?? ''
+  )
+    ? ((ticket.branch_name ?? ticket.customer_branch) as (typeof SERVICE_BRANCHES)[number])
+    : SERVICE_BRANCHES[0]
 
-  const repairForm = useForm<AdminUpdateRepairInput>({
-    resolver: zodResolver(adminUpdateRepairSchema),
+  const workspaceForm = useForm<AdminSaveTicketWorkspaceInput>({
+    resolver: zodResolver(adminSaveTicketWorkspaceSchema),
     mode: 'onBlur',
     defaultValues: {
       ticket_id: ticket.ticket_id,
+      technician_id: ticket.technician_id ?? '',
+      scheduled_date: ticket.scheduled_date,
+      time_slot: (ticket.time_slot ?? TIME_SLOTS[0]) as TimeSlot,
+      branch_name: defaultBranch,
+      remarks: ticket.remarks ?? '',
       status: ticket.status === 'awaiting_deposit' ? 'pending' : ticket.status,
       priority: ticket.priority,
       ticket_source: ticket.ticket_source ?? 'walk_in',
@@ -176,7 +166,25 @@ function TicketDispatchDrawerBody({
     },
   })
 
+  const watchedDate = useWatch({ control: workspaceForm.control, name: 'scheduled_date' })
+  const watchedSlot = useWatch({ control: workspaceForm.control, name: 'time_slot' })
+  const watchedStatus = useWatch({ control: workspaceForm.control, name: 'status' })
   const selectedPayMethod = useWatch({ control: paymentForm.control, name: 'payment_method' })
+
+  const selectedTechFallback = React.useMemo<ComboboxOption | null>(() => {
+    if (!ticket.technician_id) return null
+    const fullName = `${ticket.technician_first_name ?? ''} ${ticket.technician_last_name ?? ''}`.trim()
+    return {
+      value: ticket.technician_id,
+      label: fullName || ticket.technician_id,
+      sublabel: ticket.technician_branch || undefined,
+    }
+  }, [
+    ticket.technician_id,
+    ticket.technician_first_name,
+    ticket.technician_last_name,
+    ticket.technician_branch,
+  ])
 
   const summary = getTicketPaymentSummary(ticket)
   const serviceLabel =
@@ -199,14 +207,16 @@ function TicketDispatchDrawerBody({
 
   const isClosed = ticket.status === 'completed' || ticket.status === 'cancelled'
 
-  function getTechDailyLoad(techId: string): number {
-    return dateBookedSlots.filter(
-      (a) => a.technician_id === techId && a.ticket_id !== ticket?.ticket_id
-    ).length
-  }
+  const getTechDailyLoad = React.useCallback(
+    (techId: string): number => {
+      return dateBookedSlots.filter(
+        (a) => a.technician_id === techId && a.ticket_id !== ticket.ticket_id
+      ).length
+    },
+    [dateBookedSlots, ticket.ticket_id]
+  )
 
   async function handleDateChange(nextDate: string) {
-    setSelectedDate(nextDate)
     if (/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
       try {
         const slots = await getBookedSlotsForDateAction(nextDate)
@@ -217,48 +227,9 @@ function TicketDispatchDrawerBody({
     }
   }
 
-  function handleDispatchSubmit(e: React.FormEvent) {
-    e.preventDefault()
-    if (!ticket || !selectedTechId) return
+  function onWorkspaceSubmit(values: AdminSaveTicketWorkspaceInput) {
     startTransition(async () => {
-      const result = await adminAssignTechnicianAction({
-        ticket_id: ticket.ticket_id,
-        technician_id: selectedTechId,
-        scheduled_date: selectedDate,
-        time_slot: selectedSlot,
-      })
-      if (result.success) {
-        toast.success(result.message)
-        onMutated?.()
-      } else {
-        toast.error(result.error)
-      }
-    })
-  }
-
-  function handleAppointmentUpdate() {
-    startTransition(async () => {
-      const result = await adminUpdateAppointmentAction({
-        ticket_id: ticket.ticket_id,
-        scheduled_date: selectedDate,
-        time_slot: selectedSlot,
-        branch_name: (SERVICE_BRANCHES as readonly string[]).includes(aptBranch)
-          ? (aptBranch as (typeof SERVICE_BRANCHES)[number])
-          : undefined,
-        remarks: aptRemarks,
-      })
-      if (result.success) {
-        toast.success(result.message)
-        onMutated?.()
-      } else {
-        toast.error(result.error)
-      }
-    })
-  }
-
-  function onRepairSubmit(values: AdminUpdateRepairInput) {
-    startTransition(async () => {
-      const result = await adminUpdateRepairAction(values)
+      const result = await adminSaveTicketWorkspaceAction(values)
       if (result.success) {
         toast.success(result.message)
         onMutated?.()
@@ -269,7 +240,6 @@ function TicketDispatchDrawerBody({
   }
 
   function handleCancelTicket() {
-    if (!ticket) return
     startTransition(async () => {
       const result = await adminUpdateRepairAction({
         ticket_id: ticket.ticket_id,
@@ -295,7 +265,7 @@ function TicketDispatchDrawerBody({
       if (result.success) {
         toast.success(result.message)
         paymentForm.reset({
-          ticket_id: ticket!.ticket_id,
+          ticket_id: ticket.ticket_id,
           payment_method: 'Cash',
           amount_php: 0,
           reference_no: '',
@@ -310,7 +280,6 @@ function TicketDispatchDrawerBody({
   }
 
   function handleVerifyPayment(paymentId: string) {
-    if (!ticket) return
     startTransition(async () => {
       const result = await adminVerifyPaymentAction(ticket.ticket_id, paymentId)
       if (result.success) {
@@ -335,7 +304,6 @@ function TicketDispatchDrawerBody({
   }
 
   function handleInitiateRefund() {
-    if (!ticket) return
     startTransition(async () => {
       const result = await adminRequestRefundAction(ticket.ticket_id)
       if (result.success) {
@@ -365,16 +333,15 @@ function TicketDispatchDrawerBody({
           </SheetDescription>
         </SheetHeader>
 
-        {/* Streamlined Tab Strip */}
+        {/* Consolidated 2-Tab Strip */}
         <div
           role="tablist"
           aria-label="Ticket management sections"
-          className="grid grid-cols-3 border-b border-border bg-muted/40 px-4 py-2 gap-1"
+          className="grid grid-cols-2 border-b border-border bg-muted/40 px-4 py-2 gap-1.5"
         >
           {(
             [
-              { id: 'dispatch', label: 'Dispatch & Slot', icon: UserCheck },
-              { id: 'repair', label: 'Ticket & Priority', icon: Wrench },
+              { id: 'manage', label: 'Manage Ticket', icon: SlidersHorizontal },
               { id: 'billing', label: `Billing (${payments.length})`, icon: Receipt },
             ] as const
           ).map((tab) => {
@@ -388,7 +355,7 @@ function TicketDispatchDrawerBody({
                 aria-selected={active}
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  'inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-colors',
+                  'inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors',
                   active
                     ? 'bg-card text-primary shadow-xs border border-border'
                     : 'text-muted-foreground hover:text-foreground'
@@ -406,7 +373,7 @@ function TicketDispatchDrawerBody({
           <div className="rounded-xl border border-border bg-muted/30 p-3.5 text-xs space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold text-foreground">
-                {formatManilaDate(selectedDate)} &middot; {selectedSlot}
+                {formatManilaDate(watchedDate)} &middot; {watchedSlot}
               </span>
               {ticket.customer_phone && (
                 <a
@@ -427,241 +394,248 @@ function TicketDispatchDrawerBody({
             </p>
           </div>
 
-          {activeTab === 'dispatch' && (
-            <div className="space-y-5">
-              <form onSubmit={handleDispatchSubmit} className="space-y-4 rounded-xl border border-border bg-card p-4">
-                <div className="flex items-center justify-between">
+          {activeTab === 'manage' && (
+            <form onSubmit={workspaceForm.handleSubmit(onWorkspaceSubmit)} className="space-y-4" noValidate>
+              {/* Dispatch & Visit Schedule */}
+              <div className="space-y-3.5 rounded-xl border border-border bg-card p-4">
+                <div className="flex items-center justify-between gap-2">
                   <h3 className="font-heading text-sm font-bold text-foreground flex items-center gap-1.5">
                     <CalendarClock className="h-4 w-4 text-primary" aria-hidden="true" />
-                    <span>Assign Technician &amp; Lock Time Slot</span>
+                    <span>Dispatch &amp; Visit Schedule</span>
                   </h3>
-                  <StatusBadge status={ticket.status} />
+                  <StatusBadge status={watchedStatus} />
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="drawer-tech">Technician</Label>
-                  <Select value={selectedTechId} onValueChange={setSelectedTechId} disabled={isClosed}>
-                    <SelectTrigger id="drawer-tech">
-                      <SelectValue placeholder="Select technician" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {technicians.map((tech) => {
-                        const load = getTechDailyLoad(tech.user_id)
-                        return (
-                          <SelectItem key={tech.user_id} value={tech.user_id}>
-                            {formatFullName(tech)} — {tech.branch_location || 'Unassigned'} ({load} visit{load === 1 ? '' : 's'} that day)
-                          </SelectItem>
-                        )
-                      })}
-                    </SelectContent>
-                  </Select>
+                  <Label htmlFor="drawer-tech">Dispatch Technician</Label>
+                  <Controller
+                    name="technician_id"
+                    control={workspaceForm.control}
+                    render={({ field }) => (
+                      <TechnicianSearchSelect
+                        id="drawer-tech"
+                        value={field.value ?? ''}
+                        selectedFallback={selectedTechFallback}
+                        allowUnassigned={!isClosed}
+                        disabled={isClosed}
+                        getDailyLoad={getTechDailyLoad}
+                        placeholder="Search technician to assign..."
+                        onValueChange={(nextTechId) => {
+                          field.onChange(nextTechId)
+                          if (!isClosed) {
+                            const currentStatus = workspaceForm.getValues('status')
+                            if (nextTechId && (currentStatus === 'pending' || currentStatus === 'confirmed')) {
+                              workspaceForm.setValue('status', 'assigned', { shouldValidate: true })
+                            } else if (!nextTechId && currentStatus === 'assigned') {
+                              workspaceForm.setValue(
+                                'status',
+                                ticket.status === 'pending' ? 'pending' : 'confirmed',
+                                { shouldValidate: true }
+                              )
+                            }
+                          }
+                        }}
+                      />
+                    )}
+                  />
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label htmlFor="drawer-date">Visit Date</Label>
-                    <Input
-                      id="drawer-date"
-                      type="date"
-                      min={getManilaTodayISO()}
-                      value={selectedDate}
-                      disabled={isClosed}
-                      onChange={(e) => void handleDateChange(e.target.value)}
+                    <Controller
+                      name="scheduled_date"
+                      control={workspaceForm.control}
+                      render={({ field }) => (
+                        <Input
+                          id="drawer-date"
+                          type="date"
+                          min={getManilaTodayISO()}
+                          value={field.value}
+                          disabled={isClosed}
+                          onChange={(e) => {
+                            field.onChange(e.target.value)
+                            void handleDateChange(e.target.value)
+                          }}
+                        />
+                      )}
                     />
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="drawer-slot">Time Slot (PHT)</Label>
-                    <Select
-                      value={selectedSlot}
-                      disabled={isClosed}
-                      onValueChange={(v) => setSelectedSlot(v as TimeSlot)}
-                    >
-                      <SelectTrigger id="drawer-slot">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {TIME_SLOTS.map((slot) => (
-                          <SelectItem key={slot} value={slot}>
-                            {slot}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-
-                {!isClosed && (
-                  <Button type="submit" disabled={isPending || !selectedTechId} className="w-full">
-                    {isPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                    <UserCheck className="h-4 w-4" aria-hidden="true" />
-                    <span>
-                      {ticket.technician_id ? 'Update Technician & Lock Slot' : 'Assign & Confirm Visit'}
-                    </span>
-                  </Button>
-                )}
-              </form>
-
-              <div className="space-y-3 rounded-xl border border-border bg-card p-4">
-                <h3 className="font-heading text-sm font-bold text-foreground">
-                  Service Branch &amp; Arrival Notes
-                </h3>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <Label htmlFor="drawer-apt-branch">Service Branch</Label>
-                    <Select
-                      value={aptBranch}
-                      disabled={isClosed}
-                      onValueChange={(v) => setAptBranch(v)}
-                    >
-                      <SelectTrigger id="drawer-apt-branch">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {SERVICE_BRANCHES.map((branch) => (
-                          <SelectItem key={branch} value={branch}>
-                            {branch}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <Label htmlFor="drawer-apt-remarks">Gate / Arrival Remarks</Label>
-                    <Input
-                      id="drawer-apt-remarks"
-                      value={aptRemarks}
-                      disabled={isClosed}
-                      onChange={(e) => setAptRemarks(e.target.value)}
+                    <Controller
+                      name="time_slot"
+                      control={workspaceForm.control}
+                      render={({ field }) => (
+                        <Select
+                          value={field.value}
+                          disabled={isClosed}
+                          onValueChange={(v) => field.onChange(v as TimeSlot)}
+                        >
+                          <SelectTrigger id="drawer-slot">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {TIME_SLOTS.map((slot) => (
+                              <SelectItem key={slot} value={slot}>
+                                {slot}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
                     />
                   </div>
                 </div>
-                {!isClosed && (
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={isPending}
-                      onClick={() => handleAppointmentUpdate()}
-                    >
-                      <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Save Schedule Details</span>
-                    </Button>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="drawer-apt-branch">Service Branch</Label>
+                    <Controller
+                      name="branch_name"
+                      control={workspaceForm.control}
+                      render={({ field }) => (
+                        <Select
+                          value={field.value ?? defaultBranch}
+                          disabled={isClosed}
+                          onValueChange={field.onChange}
+                        >
+                          <SelectTrigger id="drawer-apt-branch">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {SERVICE_BRANCHES.map((branch) => (
+                              <SelectItem key={branch} value={branch}>
+                                {branch}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                    />
                   </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'repair' && (
-            <form onSubmit={repairForm.handleSubmit(onRepairSubmit)} className="space-y-4" noValidate>
-              <div className="rounded-xl border border-teal-200 bg-primary-tint/40 p-3 text-xs space-y-1">
-                <p className="font-semibold text-foreground">
-                  Rule-based priority suggestion: <span className="uppercase text-primary">{recommended.priority}</span>{' '}
-                  ({PRIORITY_DEFINITIONS[recommended.priority].slaTarget})
-                </p>
-                <p className="text-muted-foreground">{recommended.reason}</p>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="drw-status">Status</Label>
-                  <Controller
-                    name="status"
-                    control={repairForm.control}
-                    render={({ field }) => (
-                      <Select value={field.value} onValueChange={field.onChange}>
-                        <SelectTrigger id="drw-status">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {REPAIR_STATUSES.map((s) => (
-                            <SelectItem key={s} value={s}>
-                              {humanizeLabel(s)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    )}
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="drw-prio">Priority</Label>
-                  <Controller
-                    name="priority"
-                    control={repairForm.control}
-                    render={({ field }) => (
-                      <Select value={field.value} onValueChange={field.onChange}>
-                        <SelectTrigger id="drw-prio">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {REPAIR_PRIORITIES.map((p) => (
-                            <SelectItem key={p} value={p}>
-                              {PRIORITY_DEFINITIONS[p].label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    )}
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="drw-source">Intake Channel</Label>
-                  <Controller
-                    name="ticket_source"
-                    control={repairForm.control}
-                    render={({ field }) => (
-                      <Select value={field.value ?? 'walk_in'} onValueChange={field.onChange}>
-                        <SelectTrigger id="drw-source">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {TICKET_SOURCES.map((src) => (
-                            <SelectItem key={src} value={src}>
-                              {TICKET_SOURCE_LABELS[src]}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    )}
-                  />
+                  <div className="space-y-1.5">
+                    <Label htmlFor="drawer-apt-remarks">Gate / Arrival Remarks</Label>
+                    <Input
+                      id="drawer-apt-remarks"
+                      disabled={isClosed}
+                      {...workspaceForm.register('remarks')}
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="drw-est">Estimated Cost (PHP)</Label>
-                  <Input
-                    id="drw-est"
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    {...repairForm.register('estimated_cost_php', { valueAsNumber: true })}
-                  />
+              {/* Ticket Status, Priority & Pricing */}
+              <div className="space-y-3.5 rounded-xl border border-border bg-card p-4">
+                <div className="rounded-xl border border-teal-200 bg-primary-tint/40 p-3 text-xs space-y-1">
+                  <p className="font-semibold text-foreground">
+                    Rule-based priority suggestion:{' '}
+                    <span className="uppercase text-primary">{recommended.priority}</span> (
+                    {PRIORITY_DEFINITIONS[recommended.priority].slaTarget})
+                  </p>
+                  <p className="text-muted-foreground">{recommended.reason}</p>
                 </div>
+
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="drw-status">Status</Label>
+                    <Controller
+                      name="status"
+                      control={workspaceForm.control}
+                      render={({ field }) => (
+                        <Select value={field.value} onValueChange={field.onChange}>
+                          <SelectTrigger id="drw-status">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {REPAIR_STATUSES.map((s) => (
+                              <SelectItem key={s} value={s}>
+                                {humanizeLabel(s)}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="drw-prio">Priority</Label>
+                    <Controller
+                      name="priority"
+                      control={workspaceForm.control}
+                      render={({ field }) => (
+                        <Select value={field.value} onValueChange={field.onChange}>
+                          <SelectTrigger id="drw-prio">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {REPAIR_PRIORITIES.map((p) => (
+                              <SelectItem key={p} value={p}>
+                                {PRIORITY_DEFINITIONS[p].label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="drw-source">Intake Channel</Label>
+                    <Controller
+                      name="ticket_source"
+                      control={workspaceForm.control}
+                      render={({ field }) => (
+                        <Select value={field.value ?? 'walk_in'} onValueChange={field.onChange}>
+                          <SelectTrigger id="drw-source">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {TICKET_SOURCES.map((src) => (
+                              <SelectItem key={src} value={src}>
+                                {TICKET_SOURCE_LABELS[src]}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="drw-est">Estimated Cost (PHP)</Label>
+                    <Input
+                      id="drw-est"
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      {...workspaceForm.register('estimated_cost_php', { valueAsNumber: true })}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="drw-final">Final Cost (PHP)</Label>
+                    <Input
+                      id="drw-final"
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      {...workspaceForm.register('final_cost_php', {
+                        setValueAs: (v) => (v === '' || v === null ? null : Number(v)),
+                      })}
+                    />
+                  </div>
+                </div>
+
                 <div className="space-y-1.5">
-                  <Label htmlFor="drw-final">Final Cost (PHP)</Label>
-                  <Input
-                    id="drw-final"
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    {...repairForm.register('final_cost_php', {
-                      setValueAs: (v) => (v === '' || v === null ? null : Number(v)),
-                    })}
-                  />
+                  <Label htmlFor="drw-notes">Diagnostic Notes</Label>
+                  <Textarea id="drw-notes" rows={3} {...workspaceForm.register('diagnostic_notes')} />
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="drw-notes">Diagnostic Notes</Label>
-                <Textarea id="drw-notes" rows={3} {...repairForm.register('diagnostic_notes')} />
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 {!isClosed ? (
                   <ConfirmationDialog
                     trigger={
@@ -683,7 +657,7 @@ function TicketDispatchDrawerBody({
                 <Button type="submit" disabled={isPending}>
                   {isPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                   <Save className="h-4 w-4" aria-hidden="true" />
-                  <span>Save Ticket Changes</span>
+                  <span>Save Changes</span>
                 </Button>
               </div>
             </form>
